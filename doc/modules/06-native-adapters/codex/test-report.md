@@ -1,5 +1,7 @@
 # Codex 适配器测试报告
 
+T-M06-CX-321 / M06-CX-F01：2026-12-05，Windows 97-PC / Node 24.12.0，合并候选基线 b733bf2 上 Codex 定向 8/8。覆盖瞬时占用保留真实心跳、下次更新恢复、其他写入失败不吞错。此前真实 Windows Codex 0.172.0 到独立 Linux DSH 0.2.2-rc.5 两轮完成，断开重连取回原任务，续聊沿用两端原 Session；注入占用各一次，只有两次预期派发。真实链路来自专项修复工作树，不是安装包或反向链路验收。[专项说明](../../../iterations/I08/windows-codex-heartbeat-sharing.md)
+
 T-M06-CX-320 / M06-CX-F01：2026-11-07，alpha.73 基线 e9557b7，Windows 11 10.0.26220 / Node 24.12.0，隔离受控 CLI。CodexHost 6/6 是共享原生回归 86/86 的子集：新增准备 EIO 后只有 job.json、accepted→failed、无原生 Session；同请求及宿主重开不重发，明确新请求成功且旧失败历史不变。原五项继续验证 JSONL 执行、配置继承、去重、原 Session 续聊、错误终态、MCP 范围及取消进程退出。共享 runtime 16/16 同属该回归；真实 Electron/ICU 三组独立通过，不等于真实 Codex 模型或 EXE 验收。外部 CodeAgent 专项未测。[完整证据](../../../iterations/I08/codex-runtime-publish-recovery.md)
 
 T-M06-CX-317：2026-11-03，Windows Codex主对话经真实stdio MCP调用WSL Codex0.166.0，继承用户明确选择的原生默认gpt-6.1-sol；原主CallerContext/Conversation/Native Session保持。真实正文、无工具回忆续聊及执行中观察器关闭/重开后的原结果均通过，另验原取消unknown→原操作confirmed→Task实际cancelled。独立上下文执行中撤销后读权立即拒绝，管理员观察原生任务仍成功完成。这是同一组真实验收、不能按模块重复累加；本轮主会话成功正文3、撤权上下文原生成功1。原三Task、旧CLI模型拒绝和网络失败保留，管理员观察与已撤权调用方读权分开；委派缓存running不能代表原Task仍运行。下文旧轮次保留当时状态。完整已有服务登记/升级链、真实丢提交回应、原生权限/问题转交、产物实体交付、完整适配器/跨机/性能、生产SSH与EXE仍未准出；公开alpha.71保持。[本轮真实证据与限制](../../../iterations/I08/interconnect-development.md#17-原生登录恢复后的真实调用与模型退役门禁)。

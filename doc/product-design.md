@@ -1,5 +1,7 @@
 # AgentBridge 整体功能设计
 
+AB-F07 / M06-CX-F01：当前源码中，Windows Codex worker 心跳文件遇到瞬时占用时跳过该次更新，保留最后一次真实心跳。原任务身份、失联判定和终态证据不变。Windows Codex 到独立 Linux DSH 的真实委派已完成两轮；不代表反向链路或安装包验收。[验收记录](iterations/I08/windows-codex-heartbeat-sharing.md)
+
 产品范围以[产品约束](product-constraints.md)为准。当前公开预发布为 **0.6.0-alpha.76.local.20261123.acp**，冻结源码 8b69f71。[发布与验证](iterations/I08/acp-stdio-runtimes.md#公开预发布)
 
 桌面接入配置使用高对比度导航与分组概况。宽窗口中，机器管理操作与所属 Agent 并列。执行审计按最近更新时间展示原任务，支持机器、状态及原请求 ID 检索。原详情显示请求 ID，并保留显式恢复入口。[界面与验收](iterations/I08/desktop-workbench-20261124.md)

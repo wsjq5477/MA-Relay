@@ -125,6 +125,8 @@ Windows npm 命令包装由共享 `tool-discovery.command()` 解析为受支持�
 
 ## 5. 终态与取消
 
+Windows worker 仍以临时文件原子替换心跳。仅当 heartbeat.json 已存在且重命名遇到 EPERM、EACCES 或 EBUSY 时，丢弃该次心跳并尽力清理本次临时文件，保留原时间戳；下一拍照常尝试。首拍无旧心跳、其他平台、其他错误及非心跳写入仍报错。失联阈值和原任务终态核对不变。[实测边界](../../../iterations/I08/windows-codex-heartbeat-sharing.md)
+
 ```mermaid
 stateDiagram-v2
     [*] --> accepted: 保存请求与任务

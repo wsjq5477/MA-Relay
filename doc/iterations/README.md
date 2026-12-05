@@ -1,5 +1,7 @@
 # 迭代资料目录
 
+- 2026-12-05：[Windows Codex 心跳占用修复与独立 Linux DSH 验收](I08/windows-codex-heartbeat-sharing.md)。
+
 - 2026-11-24：[Windows Hermes ACP 验收](I08/windows-second-acp-acceptance.md)，记录原任务失败状态修复及实机结果。
 
 - 2026-11-24：[接入配置与执行审计更新](I08/desktop-workbench-20261124.md)，含同尺寸截图和交互验收。
