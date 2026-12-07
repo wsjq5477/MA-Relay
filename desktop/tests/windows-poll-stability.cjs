@@ -48,7 +48,7 @@ let browser, preview;
   assert.deepEqual(stable.changes, []); assert(stable.same && stable.details && stable.menu);
   report.checks.push('Five live polls with changing heartbeat: identical card DOM, no visible content replacement; expanded details and menu retained');
   await page.evaluate(() => window.__pollObserver.disconnect());
-  await page.getByRole('button', { name: '关系图', exact: true }).click();
+  await page.getByRole('button', { name: '关系与授权', exact: true }).click();
   await expect(page.locator('.graph-view-tools')).toContainText('布局已保存');
   await page.evaluate(() => {
     window.__graphBefore = [...document.querySelectorAll('.react-flow__node')].map(n => ({ id: n.dataset.id, transform: n.style.transform, text: n.textContent }));

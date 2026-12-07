@@ -30,7 +30,7 @@ function setup(){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
   browser=await chromium.launch({channel:'msedge',headless:true});const page=await browser.newPage({viewport:{width:1440,height:1100}});await page.addInitScript(setup);
   page.on('pageerror',e=>report.pageErrors.push(e.message));page.on('request',r=>{if(!r.url().startsWith(origin))report.externalRequests.push(r.url());});
-  await page.goto(origin);await page.getByRole('button',{name:'概览',exact:true}).click();
+  await page.goto(origin);await page.getByRole('button',{name:'接入配置',exact:true}).click();
   for(const name of ['DSH Desktop','DSH Web']){const row=page.locator('.inventory-node').filter({has:page.getByRole('heading',{name,exact:true})});await expect(row.getByRole('button',{name:'开始会话'})).toBeEnabled();await expect(row).toContainText('可被委派');await expect(row).toContainText('可调用 Bridge MCP');await expect(row).not.toContainText('暂不能调用 Bridge MCP');await expect(row.locator('.agent-brand-icon img').first()).toBeVisible();}
   report.checks.push('Desktop and Web have bundled icons, enabled direct conversations and independent MCP-caller wording; hosted-task binding stays unadapted');await page.screenshot({path:path.join(output,'inventory.png'),fullPage:true});
   await page.getByRole('button',{name:'配置 Windows 本机 / DSH Desktop',exact:true}).click();

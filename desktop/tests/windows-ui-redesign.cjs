@@ -80,7 +80,7 @@ function check(message) {
   await expect(page.locator(".inventory-node")).toHaveCount(3);
   await expect(page.locator(".inventory-start").first()).toBeEnabled();
   await capture("01-machines", "机器概览：机器分组、工具、角色、状态与操作");
-  await click(page.getByRole("button", { name: "关系图", exact: true }));
+  await click(page.getByRole("button", { name: "关系与授权", exact: true }));
   await expect(page.locator(".agent-graph-panel")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "自动整理", exact: true }),
@@ -116,7 +116,7 @@ function check(message) {
   await page.getByLabel("主题", { exact: true }).selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await navigate("机器与 Agent");
-  await click(page.getByRole("button", { name: "概览", exact: true }));
+  await click(page.getByRole("button", { name: "接入配置", exact: true }));
   await capture("08-machines-dark", "深色机器概览");
   await navigate("会话");
   await capture("09-conversation-dark", "深色会话阅读");
@@ -153,7 +153,7 @@ function check(message) {
     check(
       "Machine search and empty state work; sidebar preference survives reload and remains operable",
     );
-    await click(page.getByRole("button", { name: "关系图", exact: true }));
+    await click(page.getByRole("button", { name: "关系与授权", exact: true }));
     const leader = preview.fixture.nodes.find(
       (node) => node.adapter === "claude",
     );
@@ -167,10 +167,10 @@ function check(message) {
     await expect(
       page.getByRole("button", { name: "保存授权", exact: true }),
     ).toBeEnabled();
-    await click(page.getByRole("button", { name: "概览", exact: true }));
+    await click(page.getByRole("button", { name: "接入配置", exact: true }));
     await navigate("任务看板");
     await navigate("机器与 Agent");
-    await click(page.getByRole("button", { name: "关系图", exact: true }));
+    await click(page.getByRole("button", { name: "关系与授权", exact: true }));
     await expect(tool).toContainText("主 Agent");
     await expect(
       page.getByRole("button", { name: "保存授权", exact: true }),
@@ -184,7 +184,7 @@ function check(message) {
     const writes = preview.fixture.calls.filter(
       (call) => call.method === "saveCollaboration",
     ).length;
-    await click(page.getByRole("button", { name: "概览", exact: true }));
+    await click(page.getByRole("button", { name: "接入配置", exact: true }));
     for (const button of await page.locator(".inventory-start").all())
       await expect(button).toBeDisabled();
     await navigate("会话");
@@ -193,7 +193,7 @@ function check(message) {
       page.getByRole("dialog", { name: "新建会话", exact: true }),
     ).toHaveCount(0);
     await navigate("机器与 Agent");
-    await click(page.getByRole("button", { name: "关系图", exact: true }));
+    await click(page.getByRole("button", { name: "关系与授权", exact: true }));
     await preview.fixture.inject("show-receipt");
     await click(
       page.getByRole("button", { name: "查询原授权保存", exact: true }),

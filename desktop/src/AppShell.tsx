@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Monitor,
   GitBranch,
@@ -13,8 +13,8 @@ import {
   Sun,
   PanelLeftClose,
   PanelLeftOpen,
-  ChevronRight,
   Workflow,
+  Users,
 } from "lucide-react";
 import type { Preferences } from "./types";
 
@@ -25,9 +25,14 @@ export const pages = [
     icon: Monitor,
   },
   {
+    id: "relations",
+    label: "关系与授权",
+    icon: GitBranch,
+  },
+  {
     id: "teams",
     label: "小队设置",
-    icon: GitBranch,
+    icon: Users,
   },
   {
     id: "board",
@@ -83,7 +88,31 @@ export default function AppShell({
       return false;
     }
   });
-  const current = pages.find((p) => p.id === page)!;
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [page]);
+  const connectionStatus = loading
+    ? "正在连接后台"
+    : error
+      ? connectionError || "后台连接异常"
+      : `${onlineCount} 台机器在线`;
+
+  function navItem(id: Page) {
+    const item = pages.find((entry) => entry.id === id)!;
+    return (
+      <button
+        key={id}
+        title={item.label}
+        aria-label={item.label}
+        aria-current={page === id ? "page" : undefined}
+        className={"nav-item " + (page === id ? "active" : "")}
+        onClick={() => onPage(id)}
+      >
+        <item.icon size={17} />
+        <span>{item.label}</span>
+        {id === "board" && !!counts[id] && <b>{counts[id]}</b>}
+      </button>
+    );
+  }
   function toggleSidebar() {
     const next = !collapsed;
     setCollapsed(next);
@@ -102,11 +131,7 @@ export default function AppShell({
         "app-shell workbench" + (collapsed ? " sidebar-collapsed" : "")
       }
     >
-      <header className="titlebar">
-        <div className="titlebar-brand">
-          <Workflow size={14} />
-          <span>AgentBridge</span>
-        </div>
+      <header className="titlebar" aria-label="AgentBridge">
         <div className="window-controls">
           <button aria-label="最小化" onClick={() => onWindow("minimize")}>
             <Minus size={15} />
@@ -123,7 +148,7 @@ export default function AppShell({
           </button>
         </div>
       </header>
-      <aside className="sidebar" aria-label="应用导航">
+      <aside id="workspace-sidebar" className="sidebar" aria-label="应用导航">
         <div className="brand">
           <div className="brand-mark">
             <Workflow size={22} />
@@ -133,48 +158,29 @@ export default function AppShell({
           </div>
         </div>
         <nav aria-label="主导航">
-          {pages
-            .filter((p) => p.id !== "settings")
-            .map((p) => (
-              <button
-                key={p.id}
-                title={p.label}
-                aria-label={p.label}
-                aria-current={page === p.id ? "page" : undefined}
-                className={"nav-item " + (page === p.id ? "active" : "")}
-                onClick={() => onPage(p.id)}
-              >
-                <p.icon size={18} />
-                <span>{p.label}</span>
-                {p.id === "board" && !!counts[p.id] && <b>{counts[p.id]}</b>}
-              </button>
-            ))}
+          <div className="nav-group" role="group" aria-label="连接">
+            <p className="nav-label" aria-hidden="true">连接</p>
+            {navItem("machines")}
+            {navItem("relations")}
+          </div>
+          <div className="nav-group" role="group" aria-label="审计">
+            <p className="nav-label" aria-hidden="true">审计</p>
+            {navItem("board")}
+            {navItem("conversations")}
+          </div>
+          <div className="nav-group nav-secondary">{navItem("teams")}</div>
         </nav>
         <div className="sidebar-bottom">
-          <button
-            aria-label="设置"
-            title="设置"
-            aria-current={page === "settings" ? "page" : undefined}
-            className={"nav-item " + (page === "settings" ? "active" : "")}
-            onClick={() => onPage("settings")}
-          >
-            <Settings2 size={18} />
-            <span>设置</span>
-          </button>
+          {navItem("settings")}
           <div
+            title={connectionStatus}
             className={
               "connection-dot " +
               (loading ? "is-loading" : !error && onlineCount ? "online" : "")
             }
           >
             <i />
-            <span>
-              {loading
-                ? "正在连接后台"
-                : error
-                  ? connectionError || "后台连接异常"
-                  : `${onlineCount} 台机器在线`}
-            </span>
+            <span>{connectionStatus}</span>
           </div>
           <div className="sidebar-meta">
             <span>
@@ -201,6 +207,7 @@ export default function AppShell({
               title={collapsed ? "展开侧栏" : "收起侧栏"}
               aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
               aria-expanded={!collapsed}
+              aria-controls="workspace-sidebar"
               onClick={toggleSidebar}
             >
               {collapsed ? (
@@ -209,11 +216,6 @@ export default function AppShell({
                 <PanelLeftClose size={18} />
               )}
             </button>
-            <span className="breadcrumb">
-              工作台
-              <ChevronRight size={13} />
-              <strong>{current.label}</strong>
-            </span>
           </div>
           <div className="topbar-actions">
             <span
@@ -236,7 +238,7 @@ export default function AppShell({
             </button>
           </div>
         </div>
-        <div className="content">{children}</div>
+        <div ref={contentRef} className="content">{children}</div>
       </main>
     </div>
   );

@@ -63,7 +63,7 @@ async function check(text,file){report.checks.push(text);if(file){await page.scr
   for(const name of ['Hermes','Pi','DSH']){const row=page.locator('.inventory-node').filter({has:page.getByRole('heading',{name,exact:true})});await expect(row.getByRole('button',{name:'开始会话'})).toBeEnabled();await expect(row).toContainText('可被委派');await expect(row).toContainText('MCP 调用能力未确认');await expect(row).not.toContainText('暂不能调用 Bridge MCP');}
   for(const name of ['执行能力未知','未知工具'])await expect(page.locator('.inventory-node').filter({has:page.getByRole('heading',{name,exact:true})}).getByRole('button',{name:'开始会话'})).toBeDisabled();
   await check('Direct-only tools keep direct execution and recipient capability; unknown execution or adapter cannot be enabled by availability or forged metadata.','01-inventory.png');
-  await page.getByRole('button',{name:'关系图',exact:true}).click();
+  await page.getByRole('button',{name:'关系与授权',exact:true}).click();
   for(const name of ['Hermes','Pi','DSH','调用能力未知','执行能力未知','未知工具'])await expect(page.locator('.graph-tool').filter({has:page.getByText(name,{exact:true})}).getByRole('button',{name:'设为主 Agent',exact:true})).toBeDisabled();
   const open=page.locator('.graph-tool').filter({has:page.getByText('OpenCode',{exact:true})});await expect(open.getByRole('button',{name:'设为主 Agent',exact:true})).toBeEnabled();await open.getByRole('button',{name:'设为主 Agent',exact:true}).click();
   await expect(page.getByRole('button',{name:'从 OpenCode 允许委派',exact:true})).toBeVisible();
@@ -78,7 +78,7 @@ async function check(text,file){report.checks.push(text);if(file){await page.scr
   const after=await page.evaluate(()=>({graph:JSON.parse(localStorage.getItem('agentbridge.graph.'+window.__capabilityFixture.directory)),counts:window.__capabilityFixture.state}));
   assert.equal(after.counts.saves,1);assert.equal(after.counts.foreignQuery,undefined);assert.equal(after.graph.base.leaderId,'claude');assert.equal(after.graph.draft.leaderId,'opencode');assert.deepEqual(after.graph.draft.memberIds,['hermes']);assert.equal(after.counts.forbidden,0);
   await check('Reload queries the original durable rejection, clears only its pending lock, retains base/draft, and never replays save.','04-original-recovered.png');
-  await page.goto(url+'/?historical');await page.getByRole('button',{name:'概览',exact:true}).click();await expect(page.locator('.inventory-node')).toHaveCount(9);
+  await page.goto(url+'/?historical');await page.getByRole('button',{name:'接入配置',exact:true}).click();await expect(page.locator('.inventory-node')).toHaveCount(9);
   await page.locator('.inventory-node').filter({has:page.getByRole('heading',{name:'Hermes',exact:true})}).getByRole('button',{name:'开始会话'}).click();
   const dialog=page.getByRole('dialog',{name:'新建会话'});await expect(dialog.getByRole('checkbox')).toBeDisabled();await expect(dialog.getByRole('checkbox')).not.toBeChecked();await expect(dialog).toContainText('已有主节点记录保留');await expect(dialog).toContainText('MCP 调用能力未确认');await dialog.getByLabel('需求',{exact:true}).fill('只验证输入条件，不发送需求。');
   await check('An unsupported historical main node remains visible and can compose a direct task; its collaboration checkbox is disabled and no task is sent.','05-historical-leader.png');

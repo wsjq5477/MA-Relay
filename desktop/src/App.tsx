@@ -2570,6 +2570,7 @@ function InstanceModelDialog({
 export function TaskDetail({
   task,
   auditOnly = false,
+  auditRoute,
   readState,
   adapter,
   name,
@@ -2582,6 +2583,7 @@ export function TaskDetail({
 }: {
   task: Task;
   auditOnly?: boolean;
+  auditRoute?: { caller?: string; target: string };
   readState?: DetailRead | null;
   adapter?: Agent["adapter"];
   name: string;
@@ -2597,7 +2599,7 @@ export function TaskDetail({
   onConversation: () => void;
 }) {
   const [recovering,setRecovering]=useState(false);
-  const canControl=!auditOnly||recovering;
+  const canControl = (!auditOnly || recovering) && task.status !== "unknown";
   const drawerRef = useRef<HTMLElement>(null);
   const verification = isVerificationTask(task);
   const events = taskEvents(task, adapter);
@@ -2743,7 +2745,21 @@ export function TaskDetail({
                   {recovering ? "返回只读审计" : "处理这条原执行"}
                 </button>
               </div>
-              <dl><dt>原请求 ID</dt><dd>{task.requestId}</dd></dl>
+              {auditRoute && (
+                <section className="task-audit-route" aria-label="原执行路径">
+                  <ol>
+                    <li><span>调用方</span><strong>{auditRoute.caller || "调用方未记录"}</strong></li>
+                    <li><span>转交</span><strong>AgentBridge</strong></li>
+                    <li><span>绑定目标</span><strong>{auditRoute.target || "目标未记录"}</strong></li>
+                  </ol>
+                  <div className="task-audit-state">
+                    <span>任务状态</span>
+                    <strong>{labels[task.status]}</strong>
+                    {task.waiting && <span>等待处理 · {task.waiting.summary || task.waiting.kind}</span>}
+                  </div>
+                </section>
+              )}
+              <dl><dt>原请求 ID</dt><dd>{task.requestId || "未记录"}</dd></dl>
               {recovering && <p>仅处理当前任务，不会重发。</p>}
             </section>
           )}

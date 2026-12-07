@@ -454,6 +454,10 @@ export default function McpConnectionSettings({
               </div>
             ))}
           </dl>
+          <dl className="mcp-config-source">
+            <dt>配置来源</dt>
+            <dd>{view.ownershipLabel}</dd>
+          </dl>
         </section>
         <div className="mcp-config-path">
           <div>

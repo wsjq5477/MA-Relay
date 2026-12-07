@@ -90,6 +90,7 @@ async function run() {
     await page.addInitScript({ content: `(${mock})({pendingOriginal:true}); (${control})();` });
     await page.goto('http://127.0.0.1:' + server.address().port);
     const metrics = page.locator('.overview-summary strong');
+    const guide = page.getByRole('region', { name: '首次委派' });
     const alert = page.getByRole('alert');
     const connection = page.locator('.connection-dot');
     const version = page.locator('.sidebar-meta');
@@ -97,7 +98,8 @@ async function run() {
 
     await expect(connection).toContainText('正在连接后台');
     await expect(version).toContainText('版本读取中');
-    await expect(metrics).toHaveText(Array(4).fill(baseline ? '0' : '—'));
+    if (baseline) await expect(metrics).toHaveText(Array(4).fill('0'));
+    else await expect(guide).toHaveCount(0);
     await capture('01-startup');
     await page.evaluate(() => window.__startupControl.fail());
     if (baseline) {
@@ -114,7 +116,7 @@ async function run() {
     await expect(alert).not.toContainText('icacls.exe');
     await expect(connection).toContainText('私有目录初始化超时');
     await expect(version).toContainText('版本未读取');
-    await expect(metrics).toHaveText(Array(4).fill('—'));
+    await expect(guide).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '机器与 Agent 尚未读取' })).toBeVisible();
     await capture('02-timeout');
     await page.setViewportSize({ width: 980, height: 660 });
@@ -137,7 +139,7 @@ async function run() {
     await page.evaluate(() => window.__startupControl.recover());
     await expect(alert).toHaveCount(0);
     await expect(page.locator('.inventory-machine')).toHaveCount(2);
-    await expect(metrics).toHaveText(['2', '2', '1', '1']);
+    await expect(guide).toBeVisible();
     await expect(version).toContainText('vsynthetic-api');
     await expect(connection).toContainText('2 台机器在线');
     assert.equal(await page.evaluate(() => window.__startupControl.counts.reconnects), 1);
@@ -146,7 +148,7 @@ async function run() {
 
     await page.evaluate(() => window.__startupControl.fail());
     await expect(alert).toBeVisible();
-    await expect(metrics).toHaveText(['2', '2', '1', '1']);
+    await expect(page.locator('.inventory-machine')).toHaveCount(2);
     await expect(version).toContainText('vsynthetic-api');
     await expect(page.getByText('1 个操作的回应尚未确认。', { exact: false })).toBeVisible();
     await capture('05-disconnected-with-cache');
@@ -154,7 +156,7 @@ async function run() {
     await expect(alert.getByRole('button', { name: '正在连接' })).toBeDisabled();
     await page.evaluate(() => window.__startupControl.recover('empty'));
     await expect(alert).toHaveCount(0);
-    await expect(metrics).toHaveText(['0', '0', '0', '0']);
+    await expect(guide.locator('[aria-current=step]')).toContainText('接入 Agent');
     assert.deepEqual(report.pageErrors, []);
     assert.equal(await page.evaluate(() => window.__testControl.calls.filter(call => call.businessAttempt).length), 0);
     report.checks.push('Connection loss preserves cached metrics, version and the original pending record; zeroes appear after a confirmed empty snapshot');

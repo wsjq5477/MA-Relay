@@ -92,7 +92,7 @@ async function checkContrast(theme) {
         ".sidebar .nav-item.active",
         ".sidebar .nav-item.active",
       ],
-      ["summary label", ".overview-summary span", ".overview-summary > div"],
+      ["guide text", ".access-guide p", ".access-guide"],
       [
         "primary action",
         ".page-heading .btn.primary",
@@ -134,7 +134,7 @@ async function checkContrast(theme) {
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  preview = await startPreview({ port: 0 });
+  preview = await startPreview({ port: 0, baseline: process.env.AGENTBRIDGE_UI_BASELINE });
   browser = await chromium.launch({ ...(process.env.AGENTBRIDGE_TEST_CHROMIUM ? {executablePath: process.env.AGENTBRIDGE_TEST_CHROMIUM} : {channel: "msedge"}), headless: true });
   report.browserVersion = browser.version();
   report.nodeVersion = process.version;
@@ -150,6 +150,38 @@ async function checkContrast(theme) {
     ) {
       report.externalRequests.push(request.url());
     }
+  });
+  if (process.env.AGENTBRIDGE_UI_BASELINE) {
+    await page.goto(preview.url.replace(/\/$/, "") + "/__before/");
+    await expect(page.locator(".inventory-node")).toHaveCount(3);
+    await capture("00-machines-before");
+  }
+  let guideFixture = "initial";
+  const queries = [];
+  await page.route("**/rpc", async route => {
+    const request = route.request().postDataJSON();
+    if (request.method === "ipc" && request.params.op === "reconcile") {
+      queries.push(request.params);
+      return route.fulfill({ json: { ok: true, result: {} } });
+    }
+    if (request.method !== "snapshot" || guideFixture === "initial") return route.continue();
+    const response = await route.fetch();
+    const payload = await response.json();
+    const [caller, target] = payload.result.nodes;
+    const original = payload.result.tasks.find(task => task.status === "succeeded");
+    payload.result.relations = [{
+      relationId: "guide-relation", enabled: true, leaderId: caller.nodeId, memberIds: [target.nodeId], revision: 1,
+    }];
+    payload.result.delegations = [{
+      delegationId: "guide-delegation",
+      leaderId: caller.nodeId,
+      memberId: guideFixture === "success" ? original.nodeId : "other-target",
+      requestId: original.requestId,
+      taskId: original.taskId,
+      conversationId: original.conversationId,
+      state: "succeeded",
+    }];
+    return route.fulfill({ response, json: payload });
   });
   await page.goto(preview.url);
   await expect(page.locator(".inventory-node")).toHaveCount(3);
@@ -186,10 +218,9 @@ async function checkContrast(theme) {
     await installation.locator("summary").click();
   }
   if (!captureOnly) await checkContrast("light");
-  await page.getByRole("button", { name: "关系图", exact: true }).click();
+  await navigate("关系与授权");
   await expect(page.locator(".agent-graph-panel")).toBeVisible();
   await capture("02-graph-light");
-  await page.getByRole("button", { name: "概览", exact: true }).click();
   await navigate("执行审计");
   await expect(page.locator(".workspace-task")).toHaveCount(4);
   await capture("03-audit-light");
@@ -213,6 +244,10 @@ async function checkContrast(theme) {
     await expect(original.getByRole("button", { name: "处理这条原执行" })).toBeVisible();
     await original.getByRole("button", { name: "处理这条原执行" }).click();
     await expect(original.getByRole("button", { name: "返回只读审计" })).toBeVisible();
+    await expect(original.getByRole("region", { name: "原执行路径" })).toContainText("调用方未记录");
+    await expect(original.getByRole("button", { name: "取消本轮", exact: true })).toHaveCount(0);
+    await original.getByRole("button", { name: "核对原任务" }).click();
+    assert.deepEqual(queries.map(({ taskId }) => taskId), ["preview-task-1"]);
     await original.getByRole("button", { name: "返回只读审计" }).click();
     await capture("22-task-audit-detail");
     await original.getByRole("button", { name: "关闭任务详情" }).click();
@@ -261,6 +296,7 @@ async function checkContrast(theme) {
   await page.setViewportSize({ width: 980, height: 660 });
   for (const [label, file] of [
     ["接入配置", "10-machines-compact"],
+    ["关系与授权", "24-graph-compact"],
     ["执行审计", "11-audit-compact"],
     ["会话审计", "12-conversations-compact"],
     ["小队设置", "13-teams-compact"],
@@ -270,15 +306,41 @@ async function checkContrast(theme) {
     await capture(file);
   }
   report.checks.push(
-    "Five pages and graph, light/dark, 1440×960 and 980×660 captured without horizontal overflow",
+    "Six pages, light/dark, 1440×960 and 980×660 captured without horizontal overflow",
   );
   if (!captureOnly)
     report.checks.push(
-      "Representative brand, active navigation, metric label and primary action text contrast is at least 4.5:1 in both themes",
+      "Representative brand, active navigation, guide text and primary action text contrast is at least 4.5:1 in both themes",
     );
 
   if (!captureOnly) {
+    const toggle = page.getByRole("button", { name: "收起侧栏", exact: true });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "展开侧栏", exact: true })).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await page.setViewportSize({ width: 1440, height: 960 });
+    await navigate("接入配置");
+    const guide = page.getByRole("region", { name: "首次委派" });
+    await expect(guide.locator("[aria-current=step]")).toContainText("配置关系");
+    guideFixture = "mismatch";
+    await page.getByRole("button", { name: "刷新数据" }).click();
+    await expect(guide.locator("[aria-current=step]")).toContainText("从原生会话委派");
+    await expect(guide.getByText("已记录一条成功的委派。")).toHaveCount(0);
+    await guide.getByRole("button", { name: "查看执行审计" }).click();
+    await expect(page.getByRole("heading", { name: "执行审计" })).toBeVisible();
+    guideFixture = "success";
+    await navigate("接入配置");
+    await page.getByRole("button", { name: "刷新数据" }).click();
+    await expect(guide.getByText("已记录一条成功的委派。")).toBeVisible();
+    await guide.getByRole("button", { name: "查看原任务" }).click();
+    const delegated = page.getByRole("dialog", { name: "任务详情" });
+    await expect(delegated.locator(".task-audit-origin dd")).toHaveText("preview-request-2");
+    await expect(delegated.getByRole("region", { name: "原执行路径" })).toContainText("绑定目标");
+    await capture("23-delegated-task");
+    await delegated.getByRole("button", { name: "关闭任务详情" }).click();
+    report.checks.push("First delegation advances only on matching original success and opens the original read-only request");
     await navigate("接入配置");
     const search = page.getByRole("searchbox", { name: "搜索机器与 Agent" });
     await search.fill("没有这台机器");

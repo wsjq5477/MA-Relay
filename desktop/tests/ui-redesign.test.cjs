@@ -853,7 +853,7 @@ test('incompatible OpenCode never appears connected or executable; safe history 
  });
 
 test('configuration-only inventory removes execution controls while retaining node configuration',()=>{
- const html=render(MachineInventory,inventoryProps({configurationOnly:true}));assert(!buttons(html).some(b=>b.text==='开始会话'));assert(buttons(html).some(b=>b.text==='配置'));assert.match(html,/可用于协作/);
+ const html=render(MachineInventory,inventoryProps({configurationOnly:true}));assert(!buttons(html).some(b=>b.text==='开始会话'));assert(buttons(html).some(b=>b.text==='配置'));assert.match(html,/已接入/);
 });
 test('execution audit cannot start a task and retains original results',()=>{
  const html=render(TasksPage,{tasks:[task({status:'succeeded',result:{message:'retained result'}})],machineName:()=> 'controlled',nodeFor:()=>node(),onOpen:noop,auditOnly:true});assert.match(html,/执行审计/);assert(!buttons(html).some(b=>b.text==='新建任务'));assert.match(html,/retained result/);

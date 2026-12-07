@@ -32,7 +32,7 @@ async function fresh(options={}){
 }
 async function open(){
  await page.goto('http://127.0.0.1:'+server.address().port);
- await page.getByRole('button',{name:'关系图',exact:true}).click();
+ await page.getByRole('button',{name:'关系与授权',exact:true}).click();
  await expect(page.locator('.graph-tool')).toHaveCount(3);
  await expect(page.locator('.react-flow__edge')).toHaveCount(1);
  // Initial draft persistence precedes the interaction; normal read-only
@@ -57,7 +57,7 @@ async function selectEdge(){await page.locator('.react-flow__edge-textbg').first
   assert.equal(f.calls.filter(c=>c.method==='saveCollaboration').length,1);
   await f.inject('hold-relation'); // Supply an explicitly stale poll after the receipt.
   const call=f.call.bind(f);f.call=async(m,p)=>{const result=await call(m,p);if(m==='snapshot'&&result.ok)result.result.collaboration={leaderId:leader.nodeId,memberIds:[f.nodes[1].nodeId],revision:1};return result;};
-  await page.reload();await page.getByRole('button',{name:'关系图',exact:true}).click();await expect(page.locator('.graph-toolbar')).toContainText('0 条已保存授权');await expect(page.locator('.react-flow__edge')).toHaveCount(0);
+  await page.reload();await page.getByRole('button',{name:'关系与授权',exact:true}).click();await expect(page.locator('.graph-toolbar')).toContainText('0 条已保存授权');await expect(page.locator('.react-flow__edge')).toHaveCount(0);
   assert.equal(f.router.network.collaboration.revision,2);check('revoke, one revision, original intent/history intact, stale poll and reopen: '+JSON.stringify(options));
  }
  for(const options of [{lane:'relation'},{missingSource:true},{corrupt:true},{mode:'read-failure'}]){

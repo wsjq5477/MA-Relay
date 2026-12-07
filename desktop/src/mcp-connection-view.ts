@@ -151,6 +151,11 @@ export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
     unsupported: "不支持管理",
     unknown: "未验证",
   };
+  const ownershipLabel: Record<McpFacts["ownership"], string> = {
+    bridge: "AgentBridge 管理",
+    external: "外部配置",
+    unconfirmed: "来源未确认",
+  };
   const checks: McpCheck[] = [
     {
       label: "MCP 配置",
@@ -212,6 +217,7 @@ export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
   return {
     summary,
     facts,
+    ownershipLabel: ownershipLabel[facts.ownership],
     checks,
     fresh,
     configured,

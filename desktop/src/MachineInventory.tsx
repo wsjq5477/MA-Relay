@@ -381,12 +381,20 @@ export default function MachineInventory(props: Props) {
                         ? "子 Agent"
                         : "";
                   const state = nodeState(node);
+                  const stateLabel = props.configurationOnly && state.label === "可开始会话"
+                    ? "已接入"
+                    : state.label;
                   const resourceBlocked = props.blocked(
                     node.machineId,
                     node.nodeId,
                   );
                   const nodeManagementReason=props.managementReason?.(machine.machineId,node.nodeId)??metadataReason;
                   const nodeManagementLocked = props.busy||props.executionLocked||!!nodeManagementReason||!props.managementSupported||!machine.online||!node.online||node.busy||resourceBlocked;
+                  const needsAttach = !node.connected || node.status === "needs_check";
+                  const canAttach = needsAttach && !nodeManagementLocked && node.healthy
+                    && (canExecuteNode(node) || node.status === "needs_check");
+                  const showConfigure = !canAttach && (props.configurationOnly || needsAttach);
+                  const attachLabel = node.status === "needs_check" ? "检查" : "接入";
                   const canStart =
                     !props.busy &&
                     !props.executionLocked &&
@@ -406,7 +414,7 @@ export default function MachineInventory(props: Props) {
                     <article
                       className="inventory-node"
                       key={node.nodeId}
-                      aria-label={`${node.name} · ${role || "Agent"} · ${props.configurationOnly&&state.label==='可开始会话'?'可用于协作':state.label}`}
+                      aria-label={`${node.name} · ${role || "Agent"} · ${stateLabel}`}
                     >
                       <div
                         className="inventory-node-icon"
@@ -431,11 +439,10 @@ export default function MachineInventory(props: Props) {
                         <div className="inventory-node-meta">
                           {toolLabel(node.adapter)!==node.name&&<span>{toolLabel(node.adapter)}</span>}
                           <span>{node.version || "版本未知"}</span>
-                          <span>{node.status === "version_incompatible" ? "版本不兼容" : node.status === "needs_check" ? "待检查原生 API" : node.connected ? "已接入" : "未接入"}</span>
                         </div>
-                        <small>{connectionCapabilitySummary(node)}</small>
                         <details className="inventory-node-details">
-                          <summary>安装位置</summary>
+                          <summary>接入详情</summary>
+                          <p>{node.connected ? "已接入" : "未接入"} · {connectionCapabilitySummary(node)}</p>
                           <code>{node.executable || "未提供安装位置"}</code>
                         </details>
                         {(node.error || !sshNodeState(node) && node.lastError) && (
@@ -446,37 +453,32 @@ export default function MachineInventory(props: Props) {
                       </div>
                       <div className="inventory-node-status">
                         <span className="ui-status" data-tone={state.tone}>
-                          {props.configurationOnly&&state.label==='可开始会话'?'可用于协作':state.label}
+                          {stateLabel}
                         </span>
                         {resourceBlocked && <button className="text-btn" title={props.executionReason?.(node.machineId,node.nodeId) || metadataReason || '查看原操作与查询结果'} onClick={()=>machine.daemonMaintenance?.state==='unknown'?props.machineAction(machine,'daemon'):props.openSettings?.()}>原操作待核对 · 查看</button>}
                       </div>
                       <div className="inventory-node-actions">
-                        {(node.connected && node.status !== "needs_check") ? (
-                          !props.configurationOnly && <button
-                            className="btn small inventory-start"
-                            title={props.executionReason?.(node.machineId,node.nodeId)}
+                        {canAttach ? (
+                          <button className="btn small primary" onClick={() => props.attach(node.nodeId)}>
+                            <Plug size={14} />{attachLabel}
+                          </button>
+                        ) : showConfigure ? (
+                          <button className="btn small inventory-configure"
+                            aria-label={`配置 ${machine.name} / ${node.name}`}
+                            disabled={!props.configure}
+                            onClick={() => props.configure?.(node)}
+                          >
+                            <Pencil size={14} />配置
+                          </button>
+                        ) : (
+                          <button className="btn small inventory-start"
+                            title={props.executionReason?.(node.machineId, node.nodeId)}
                             disabled={!canStart}
                             onClick={() => props.start?.(node)}
                           >
-                            开始会话
-                            <ArrowUpRight size={14} />
-                          </button>
-                        ) : (
-                          <button
-                            className="btn small"
-                            title={nodeManagementReason||(!node.healthy?'原生工具尚未就绪，请查看节点配置。':'')}
-                            disabled={
-                              nodeManagementLocked ||
-                              !node.healthy ||
-                              (!canExecuteNode(node) && node.status !== "needs_check")
-                            }
-                            onClick={() => props.attach(node.nodeId)}
-                          >
-                            <Plug size={14} />
-                            接入
+                            开始会话 <ArrowUpRight size={14} />
                           </button>
                         )}
-                        <button className="btn small inventory-configure" aria-label={`配置 ${machine.name} / ${node.name}`} title="配置此 Agent" disabled={!props.configure} onClick={()=>props.configure?.(node)}><Pencil size={14}/>配置</button>
                         <details className="inventory-menu">
                           <summary
                             aria-label={`${machine.name} / ${node.name} 的更多操作`}
@@ -484,6 +486,14 @@ export default function MachineInventory(props: Props) {
                             <MoreHorizontal size={18} />
                           </summary>
                           <div className="inventory-menu-content">
+                            {!showConfigure && props.configure && (
+                              <button onClick={() => props.configure?.(node)}><Pencil size={14} />配置</button>
+                            )}
+                            {needsAttach && !canAttach && (
+                              <button disabled title={nodeManagementReason || "请查看 Agent 的配置和检查结果。"}>
+                                <Plug size={14} />{attachLabel}
+                              </button>
+                            )}
                             {node.connected && (
                               <button
                                 title={nodeManagementReason} disabled={nodeManagementLocked}
@@ -513,7 +523,7 @@ export default function MachineInventory(props: Props) {
                     <h3>这台机器还没有 Agent</h3>
                     <p>
                       {machine.online
-                        ? "扫描已安装的原生工具，接入后配置 MCP，并从原生 Agent 会话发起工作。"
+                        ? "扫描这台机器已安装的工具。"
                         : "连接这台机器后，扫描已安装的原生工具。"}
                     </p>
                   </div>

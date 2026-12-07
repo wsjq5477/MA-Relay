@@ -6,12 +6,10 @@ import {
   X,
   ShieldCheck,
   Search,
-  List,
-  Network,
-  Activity,
-  Bot,
+  ArrowRight,
+  Check,
 } from "lucide-react";
-import { bridge, call, invoke, labels } from "./api";
+import { bridge, call, invoke, isVerificationTask, labels } from "./api";
 import { TaskDetail } from "./App";
 import DaemonDialog, {
   type BlockedOperationResult,
@@ -25,6 +23,7 @@ import ConnectionPolicyPanel from "./ConnectionPolicyPanel";
 import RelationConflictPanel from './RelationConflictPanel';
 import AppShell, { type Page } from "./AppShell";
 import MachineInventory from "./MachineInventory";
+import { matchesDelegation } from "./delegation-evidence";
 import AgentConfigurationDialog from './AgentConfigurationDialog';
 import AgentIcon from "./AgentIcon";
 import { TasksPage, ConversationsPage, SettingsPage } from "./WorkspacePages";
@@ -39,7 +38,6 @@ import type {
   Task,
   Journal,
   Preferences,
-  Status,
   Machine,
   SshConnectionState,
   RecoveryItem,
@@ -125,27 +123,10 @@ export default function NetworkApp() {
     return()=>cancelAnimationFrame(frame);
   },[page,settingsSection]);
   const stopping = useRef(false);
-  const [machineView, setMachineView] = useState<"overview" | "graph">(() => {
-    try {
-      return localStorage.getItem("agentbridge.ui.machineView") === "graph"
-        ? "graph"
-        : "overview";
-    } catch {
-      return "overview";
-    }
-  });
   const [machineQuery, setMachineQuery] = useState("");
   const [graphExecutionLocked, setGraphExecutionLocked] = useState(true);
   const executionLocked = busy || !!error || loading || graphExecutionLocked;
   const machineSearch = useRef<HTMLInputElement>(null);
-  function changeMachineView(view: "overview" | "graph") {
-    setMachineView(view);
-    try {
-      localStorage.setItem("agentbridge.ui.machineView", view);
-    } catch {
-      /* Keep view usable without persistence. */
-    }
-  }
   const [customRuntimeOpen, setCustomRuntimeOpen] = useState(false);
   const [addAgent, setAddAgent] = useState<Machine | null>(null),
     [nodeDialog, setNodeDialog] = useState<{
@@ -527,37 +508,21 @@ export default function NetworkApp() {
       !t.verification &&
       (machineFilter === "all" || t.machineId === machineFilter),
   );
-  const scopedNodes = nodes.filter(
-    (n) => machineFilter === "all" || n.machineId === machineFilter,
-  );
   const running = data.tasks.filter(
     (t) =>
       !t.verification && ["queued", "accepted", "running"].includes(t.status),
   ).length;
-  const machineMetrics = page === "machines" ? [
-    {
-      label: "机器总数",
-      icon: Monitor,
-      count: machineFilter === "all" ? machines.length : machines.filter(m => m.machineId === machineFilter).length,
-    },
-    {
-      label: "可用 Agent",
-      icon: Bot,
-      count: scopedNodes.filter(n => n.available && !blocked(n.machineId, n.nodeId)).length,
-    },
-    {
-      label: "进行中任务",
-      icon: Activity,
-      count: visibleTasks.filter(t => ["queued", "accepted", "running"].includes(t.status)).length,
-    },
-    {
-      label: "全局已保存授权",
-      icon: ShieldCheck,
-      count: data.relations
-        ? data.relations.filter(row => row.enabled).reduce((sum, row) => sum + row.memberIds.length, 0)
-        : relationship.memberIds.length,
-    },
-  ] : [];
+  const connected = new Set(nodes.filter(node => node.connected).map(node => node.nodeId));
+  const hasConnectedRelation = (data.relations ?? [{ ...relationship, enabled: true }]).some(
+    relation => relation.enabled && !!relation.leaderId && connected.has(relation.leaderId)
+      && relation.memberIds.some(id => connected.has(id)),
+  );
+  const successfulDelegation = page === "machines" && data.tasks.find(
+    item => item.status === "succeeded" && !isVerificationTask(item)
+      && data.delegations?.some(delegation => matchesDelegation(item, delegation)),
+  );
+  const firstUse = successfulDelegation ? 3 : hasConnectedRelation ? 2 : connected.size ? 1 : 0;
+  const source = task && data.delegations?.find(delegation => matchesDelegation(task, delegation));
   function machineAction(
     m: Machine,
     action:
@@ -698,61 +663,55 @@ export default function NetworkApp() {
               <h1>接入配置</h1>
             </div>
             <div className="page-heading-actions">
-              <button className="btn" disabled={!snapshotReady} onClick={() => setPolicyOpen(true)}>
-                <ShieldCheck size={15} />
-                连接策略与确认
-              </button>
               <button className="btn primary" disabled={!snapshotReady} onClick={() => setSshDialog({})}>
                 <Plus size={15} />
                 添加 Linux 机器
               </button>
             </div>
           </div>
-          <div className="overview-summary" aria-label="接入概况">
-            {machineMetrics.map(({ label, icon: Icon, count }) => (
-              <div key={label}>
-                <Icon size={18} aria-hidden="true" />
-                <div className="summary-copy">
-                  <span>{label}</span>
-                  <strong>{snapshotReady ? count : "—"}</strong>
-                </div>
+          {snapshotReady && (
+            <section className="access-guide" aria-labelledby="access-guide-title">
+              <div className="access-guide-main">
+                <h2 id="access-guide-title">首次委派</h2>
+                <ol>
+                  {["接入 Agent", "配置关系", "从原生会话委派"].map((step, index) => (
+                    <li key={step} aria-current={index === firstUse ? "step" : undefined}>
+                      <span className="access-step-mark" aria-hidden="true">
+                        {index < firstUse ? <Check size={12} /> : index + 1}
+                      </span>
+                      {step}
+                      {index < firstUse && <span className="sr-only">，已完成</span>}
+                    </li>
+                  ))}
+                </ol>
+                <p>{[
+                  "在机器列表接入已检测到的 Agent，或扫描本机已安装的工具。",
+                  "设置主 Agent 与子 Agent，并在主 Agent 的配置里检查 MCP 加载。",
+                  "在主 Agent 的原生会话中，委派一个只读任务，例如列出项目顶层文件。回到执行审计查看原任务。",
+                  "已记录一条成功的委派。",
+                ][firstUse]}</p>
               </div>
-            ))}
-          </div>
-          {snapshotReady && <div className="machine-filterbar">
-            {filters}
-            <div
-              className="ui-segmented"
-              role="group"
-              aria-label="机器显示方式"
-            >
-              <button
-                aria-pressed={machineView === "overview"}
-                onClick={() => changeMachineView("overview")}
-              >
-                <List size={14} />
-                概览
-              </button>
-              <button
-                aria-pressed={machineView === "graph"}
-                onClick={() => changeMachineView("graph")}
-              >
-                <Network size={14} />
-                关系图
-              </button>
-            </div>
-          </div>}
+              {firstUse === 1 && <button className="btn small" onClick={() => setPage("relations")}>
+                设置授权 <ArrowRight size={14} />
+              </button>}
+              {firstUse === 2 && <button className="btn small" onClick={() => setPage("board")}>
+                查看执行审计 <ArrowRight size={14} />
+              </button>}
+              {successfulDelegation && <button className="btn small" onClick={() => {
+                setPage("board");
+                void openTask(successfulDelegation);
+              }}>查看原任务 <ArrowRight size={14} /></button>}
+            </section>
+          )}
           {!snapshotReady ? (
             <div className="ui-empty" role="status">
               <Monitor size={24} aria-hidden="true" />
               <h3>{loading ? "正在读取机器与 Agent" : "机器与 Agent 尚未读取"}</h3>
             </div>
-          ) : machineView === "overview" && (
+          ) : (
             <>
-              <div className="workspace-toolbar">
-                <div className="inventory-section-heading">
-                  <h2>机器与 Agent</h2>
-                </div>
+              <div className="workspace-toolbar inventory-toolbar">
+                {filters}
                 <label className="ui-search">
                   <Search size={15} />
                   <input
@@ -813,6 +772,23 @@ export default function NetworkApp() {
           )}
         </>
       )}
+      {page === "relations" && (
+        <>
+          <div className="page-heading">
+            <h1>关系与授权</h1>
+            <div className="page-heading-actions">
+              <button className="btn primary" disabled={!snapshotReady || !data.directory} onClick={() => setPolicyOpen(true)}>
+                <ShieldCheck size={15} />连接策略与确认
+              </button>
+            </div>
+          </div>
+          {snapshotReady ? <div className="machine-filterbar">{filters}</div> : (
+            <div className="ui-empty" role="status">
+              {loading ? "正在读取关系与授权" : "关系与授权尚未读取"}
+            </div>
+          )}
+        </>
+      )}
       {policyOpen&&data.directory&&<ConnectionPolicyPanel directory={data.directory} nodes={nodes} machineName={machineName} online={!error&&!loading} onClose={()=>setPolicyOpen(false)}/>}
       {data.directory && (
         <AgentGraph
@@ -823,7 +799,7 @@ export default function NetworkApp() {
           relation={relationship}
           relationReason={relationReason}
           onExecutionLockChange={setGraphExecutionLocked}
-          hidden={page !== "machines" || machineView !== "graph"}
+          hidden={page !== "relations"}
           filter={machineFilter}
           online={!error && !loading}
           busy={busy}
@@ -845,46 +821,29 @@ export default function NetworkApp() {
           configure={configureAgent}
         />
       )}
-      {page === "machines" && (
-        <>
-          {(data.delegations || []).length > 0 && (
-            <section className="network-topology">
-              <h3>最近委派</h3>
-              {data.delegations!.map((d) => (
-                <button
-                  className="network-delegation"
-                  key={d.delegationId}
-                  onClick={() => {
-                    const t = data.tasks.find((t) => t.taskId === d.taskId);
-                    if (t) void openTask(t);
-                  }}
-                >
-                  <strong>
-                    {machineName(
-                      nodes.find((n) => n.nodeId === d.leaderId)?.machineId,
-                    )}{" "}
-                    / {nodeName(d.leaderId)} →{" "}
-                    {machineName(
-                      nodes.find((n) => n.nodeId === d.memberId)?.machineId,
-                    )}{" "}
-                    / {nodeName(d.memberId)}
-                  </strong>
-                  <span>{d.message}</span>
-                  <small>
-                    {labels[d.state as Status] ||
-                      (
-                        { pending: "待委派", rejected: "委派未接收" } as Record<
-                          string,
-                          string
-                        >
-                      )[d.state] ||
-                      "待核对"}
-                  </small>
-                </button>
-              ))}
-            </section>
-          )}
-        </>
+      {snapshotReady && page === "relations" && !!data.delegations?.length && (
+        <section className="network-topology" aria-label="最近委派">
+          <h2>最近委派</h2>
+          {data.delegations.slice().reverse().map(delegation => {
+            const original = data.tasks.find(item => matchesDelegation(item, delegation));
+            return (
+              <button className="network-delegation" key={delegation.delegationId}
+                disabled={!original}
+                onClick={() => {
+                  if (!original) return;
+                  setPage("board");
+                  void openTask(original);
+                }}
+              >
+                <strong>{nodeName(delegation.leaderId)} → {nodeName(delegation.memberId)}</strong>
+                <span>{delegation.message}</span>
+                <small>{original ? labels[original.status]
+                  : delegation.state === "pending" ? "待委派"
+                    : delegation.state === "rejected" ? "委派未接收" : "原任务未读取"}</small>
+              </button>
+            );
+          })}
+        </section>
       )}
       {snapshotReady && page === "board" && (
         <TasksPage
@@ -1332,6 +1291,12 @@ export default function NetworkApp() {
           key={JSON.stringify([task.machineId,task.taskId])}
           auditOnly
           task={task}
+          auditRoute={{
+            caller: source ? allNodes.find(node => node.nodeId === source.leaderId)?.name : undefined,
+            target: task.nodeId && nodeFor(task)
+              ? machineName(nodeFor(task)?.machineId) + " / " + nodeName(task.nodeId)
+              : task.targetAgent,
+          }}
           readState={taskRead}
           name={nodeFor(task)?.name || "历史 Agent"}
           adapter={nodeFor(task)?.adapter}

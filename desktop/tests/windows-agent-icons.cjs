@@ -100,7 +100,7 @@ async function main() {
     await page.screenshot({ path: path.join(output, file), animations: "disabled" });
     report.screenshots.push(file);
   }
-  await page.getByRole("button", { name: "关系图", exact: true }).click();
+  await page.getByRole("button", { name: "关系与授权", exact: true }).click();
   await expect(page.locator(".graph-tool")).toHaveCount(6);
   for (const kind of kinds) {
     const mark = page.locator(`.graph-tool [data-agent-kind="${kind}"]`);

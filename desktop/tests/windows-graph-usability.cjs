@@ -23,7 +23,7 @@ let browser,fixture,page,server;
   const context=await browser.newContext({viewport:{width:1440,height:960}});
   await context.exposeFunction('bridgeCall',(m,p)=>fixture.call(m,p));
   await context.addInitScript(version=>{window.agentbridge={call:(m,p)=>window.bridgeCall(m,p),preferences:async()=>({theme:'light',version,platform:'win32'}),pending:async()=>[],recoverPending:async()=>({resolved:0}),window:async()=>{},savePreferences:async p=>p};},report.version);
-  const open=async()=>{page=await context.newPage();await page.goto(frontendUrl);await page.getByRole('button',{name:'关系图',exact:true}).click();await expect(page.locator('.graph-tool')).toHaveCount(3);await expect(page.locator('.graph-view-tools').getByText('布局已保存',{exact:true})).toBeVisible();};
+  const open=async()=>{page=await context.newPage();await page.goto(frontendUrl);await page.getByRole('button',{name:'关系与授权',exact:true}).click();await expect(page.locator('.graph-tool')).toHaveCount(3);await expect(page.locator('.graph-view-tools').getByText('布局已保存',{exact:true})).toBeVisible();};
   await open();await page.getByRole('button',{name:'适配全图',exact:true}).click();await expect(page.locator('.graph-view-tools').getByText('布局已保存',{exact:true})).toBeVisible();await page.waitForTimeout(300);
   const snapshot=await fixture.router.snapshot(),leader=snapshot.nodes.find(n=>snapshot.machines.find(m=>m.machineId===n.machineId)?.kind==='wsl'),child=snapshot.nodes.find(n=>snapshot.machines.find(m=>m.machineId===n.machineId)?.kind==='windows');
   const tool=id=>page.locator('.react-flow__node[data-id="'+id+'"]');

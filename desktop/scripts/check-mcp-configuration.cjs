@@ -42,7 +42,7 @@ async function compare(state) {
   await dialog().screenshot({ path: implementation });
   const reference = path.resolve(
     __dirname,
-    "../../todo",
+    process.env.AGENTBRIDGE_MCP_REFERENCE_DIR || "../../todo",
     state === "ready"
       ? "AgentBridge_Claude_Code_已连接参考图.png"
       : "AgentBridge_Claude_Code_简洁版参考图.png",
@@ -304,6 +304,7 @@ function visual(state, extra = {}) {
   await open();
   await summary("尚未配置 Bridge MCP");
   await expect(card().locator(".mcp-advanced")).not.toHaveAttribute("open", "");
+  await expect(card().locator(".mcp-config-source dd")).toHaveText("来源未确认");
   await expect(
     card().locator(".mcp-connection-footer > button.primary"),
   ).toHaveCount(1);
@@ -504,6 +505,14 @@ function visual(state, extra = {}) {
     await shot("visual-" + state + "-light-1440");
     if (["configured", "ready"].includes(state)) await compare(state);
   }
+  await expect(card().locator(".mcp-config-source dd")).toHaveText("AgentBridge 管理");
+  projection = visual("configured");
+  projection.facts.ownership = "external";
+  await reopen();
+  await expect(card().locator(".mcp-config-source dd")).toHaveText("外部配置");
+  await summary("Bridge MCP 已配置，待验证");
+  await shot("external-config-source");
+  report.checks.push("Bridge-managed, external, and unconfirmed ownership each display the native configuration source");
   report.checks.push(
     "Four summary/primary-button states render from controlled independent native-client facts; the visual ready fixture is not a real native-tool acceptance",
   );

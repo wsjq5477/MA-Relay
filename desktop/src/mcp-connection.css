@@ -112,6 +112,22 @@
   font-size: 11px;
   color: var(--secondary);
 }
+.mcp-config-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 11px 0 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.mcp-config-source dt {
+  color: var(--muted);
+}
+.mcp-config-source dd {
+  margin: 0;
+}
 .mcp-status-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

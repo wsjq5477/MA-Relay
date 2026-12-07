@@ -213,7 +213,7 @@ export interface GraphLayout {
   warning?:string;
 }
 export interface GraphReceipt<T> {operationId:string;state:'confirmed'|'not_found'|'rejected';fingerprint?:string;data?:T;error?:{code:string;message:string};}
-export interface Delegation {delegationId:string;leaderId:string;memberId:string;parentRequestId:string;parentTaskId?:string;taskId?:string;conversationId?:string;state:string;message:string;createdAt:string;}
+export interface Delegation {delegationId:string;requestId?:string;leaderId:string;memberId:string;parentRequestId:string;parentTaskId?:string;taskId?:string;conversationId?:string;state:string;message:string;createdAt:string;}
 export interface Machine {
   busy?:boolean;
   daemonMaintenance?:{operationId:string;state:string;action:string;error?:{code?:string;message?:string;details?:{gate?:'tasks'|'receipts';tasks?:unknown[];agents?:unknown[];receipts?:unknown[]}}};

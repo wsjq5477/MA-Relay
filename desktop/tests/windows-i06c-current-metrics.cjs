@@ -55,7 +55,7 @@ const percentile = (values, fraction) => [...values].sort((a, b) => a - b)[Math.
     recoverPending: async () => ({resolved: 0}), savePreferences: async value => value, closeWindow: async () => {}, stop: async () => {},
   };}, report.version);
   await page.goto('http://127.0.0.1:' + server.address().port);
-  await page.getByRole('button', {name: '关系图', exact: true}).click();
+  await page.getByRole('button', {name: '关系与授权', exact: true}).click();
   await expect(page.locator('.graph-machine')).toHaveCount(20);
   await expect(page.locator('.graph-tool')).toHaveCount(60);
   await expect(page.locator('.react-flow__edge')).toHaveCount(59);
