@@ -60,3 +60,8 @@
 - 关系图隐藏时不生成新布局操作，旧草稿保留、原布局和授权查询仍可分别结算。受控复现从原先一次非用户触发的布局保存降为零；重开图仍能保存。
 - 97-PC 生产构建通过；最终 59 项专项回归、27 组工作台检查通过（含 Windows 本机回环 SSH 和隔离 RPC），无真实 Agent 或外部请求。初次界面运行发现模拟端缺少已保存布局的原收据回包，补全后复测通过。证据：front-final-regression.tap、workbench-final-closeout-r2/report.json。
 - 最终版本首屏请求的 JS：基线 731250 B，候选 669324 B，减少 8.5%；首次进入小队另请求 73737 B。静态响应字节，不是启动耗时或安装包大小。证据：front-final-perf.json。本轮未做系统安装或发布。
+
+## 关系图拖动松手后保存
+
+拖动时坐标仅供画布预览，按住不动不触发布局保存。松手后只按最终坐标开始防抖；隐藏或已有原布局操作时仍不发新写入，授权不受影响。无协议或数据格式变化。
+97-PC 生产构建、49 项布局与原操作回归、28 组工作台验证通过。合成机器组实测暂停 1250 ms：基线在松手前写 1 次；候选为 0 次，松手后只写 1 次最终位置。见 week-graph-drag-baseline.log、week-graph-drag-after.log、week-drag-regression.tap 和 workbench-week-drag/report.json。无外部服务或真实 Agent。

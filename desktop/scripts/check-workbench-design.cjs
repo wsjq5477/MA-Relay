@@ -6,6 +6,7 @@ const { chromium, expect } = require("../node_modules/@playwright/test");
 const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
 const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
+const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
 const { startPreview } = require("./preview-ui.cjs");
 
@@ -812,6 +813,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
     await checkAuditNavigation();
+    await checkGraphDrag(browser, preview.url);
+    report.checks.push("A held graph pointer drag saves only the final position after release");
     await checkHiddenGraphLayout(browser, preview.url);
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
     await checkDetailFreshness(browser, preview.url);

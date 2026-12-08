@@ -53,10 +53,21 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
   const [storageError,setStorageError]=useState(false);
   const mounted=useRef(true);
   const layoutVisible=useRef(false);
+  const layoutDragging=useRef(false);
+  const layoutSaveTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const [layoutDragEnd,setLayoutDragEnd]=useState(0);
   useLayoutEffect(()=>{
     layoutVisible.current=!layoutHidden;
     return()=>{layoutVisible.current=false;};
   },[layoutHidden]);
+  function setLayoutDragging(active:boolean){
+    if(active&&(!layoutVisible.current||!loaded||current.current.layoutPending))return false;
+    if(active===layoutDragging.current)return false;
+    layoutDragging.current=active;
+    if(active)clearTimeout(layoutSaveTimer.current);
+    else setLayoutDragEnd(end=>end+1);
+    return true;
+  }
   function remember(next:State){localStorage.setItem(storageKey,JSON.stringify(next));}
   function update(fn:(s:State)=>State){setState(s=>{const next=fn(s);current.current=next;return next;});}
   useEffect(()=>{try{remember(state);setStorageError(false);}catch{setStorageError(true);notify('本机无法保存图草稿；请检查桌面存储空间。');}},[state,storageKey]);
@@ -119,7 +130,7 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
   const pendingKey=(state.relationPending?.operationId||'')+':'+(state.layoutPending?.operationId||'');
   useEffect(()=>{if(!state.relationPending&&!state.layoutPending)return;void reconcile('relation');void reconcile('layout');const timer=setInterval(()=>{void reconcile('relation');void reconcile('layout');},5000);return()=>clearInterval(timer);},[pendingKey,online]);
   async function save(lane:'relation'|'layout'){
-    if(lane==='layout'&&!layoutVisible.current)return;
+    if(lane==='layout'&&(!layoutVisible.current||layoutDragging.current))return;
     const s=current.current;
     if(!online||storageError||(lane==='relation'?s.relationPending||sameRelation(s.base,s.draft)||remote.revision>s.base.revision:!loaded||!layoutAvailable||s.layoutPending||!s.layoutDirty||s.layout.layoutRevision!==serverLayout.layoutRevision))return;
     const id=crypto.randomUUID();
@@ -142,8 +153,16 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
       notify((e as Error).message);
     }
   }
-  useEffect(()=>{if(layoutHidden||!loaded||!layoutAvailable||!state.layoutDirty||state.layoutPending||layoutConflict||layoutFailure||!online)return;const timer=setTimeout(()=>void save('layout'),650);return()=>clearTimeout(timer);},[state.layout,loaded,layoutAvailable,state.layoutDirty,state.layoutPending,layoutConflict,layoutFailure,online,layoutHidden]);
-  return {state,loaded,layoutAvailable,layoutError,storageError,dirty,conflict,layoutConflict,
+  useLayoutEffect(()=>{
+    if(layoutHidden||layoutDragging.current||!loaded||!layoutAvailable||!state.layoutDirty||state.layoutPending||layoutConflict||layoutFailure||!online)return;
+    const timer=setTimeout(()=>void save('layout'),650);
+    layoutSaveTimer.current=timer;
+    return()=>{
+      clearTimeout(timer);
+      layoutSaveTimer.current=undefined;
+    };
+  },[state.layout,loaded,layoutAvailable,state.layoutDirty,state.layoutPending,layoutConflict,layoutFailure,online,layoutHidden,layoutDragEnd]);
+  return {state,loaded,layoutAvailable,layoutError,storageError,dirty,conflict,layoutConflict,setLayoutDragging,
     edit:(fn:(r:Collaboration)=>Collaboration)=>{
       if(current.current.relationPending||!online)return false;
       const next={...current.current,draft:fn(current.current.draft)};
