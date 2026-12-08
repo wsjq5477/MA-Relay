@@ -1,6 +1,6 @@
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {sshNodeState} from './ssh-node-state';
-import {ReactFlow,Background,BaseEdge,Handle,Position,MarkerType,getSmoothStepPath,useStoreApi,useUpdateNodeInternals,type EdgeProps,type Node,type NodeProps,type ReactFlowInstance,type Connection,type NodeChange,type Viewport} from '@xyflow/react';
+import {ReactFlow,Background,BaseEdge,Handle,Position,MarkerType,getSmoothStepPath,getViewportForBounds,useStoreApi,useUpdateNodeInternals,type EdgeProps,type Node,type NodeProps,type ReactFlowInstance,type Connection,type NodeChange,type Viewport} from '@xyflow/react';
 import {Crown,Monitor,Terminal,Plus,Minus,Maximize,LayoutGrid,RefreshCw,Pencil} from 'lucide-react';
 import {routeAroundNodes,type Obstacle} from './graph-routing';
 import {sshStageLabel} from './AddMachineDialog';
@@ -9,7 +9,7 @@ import {PrimaryAgentButton} from './CollaborationChoice';
 import {bridgeCallerReason,canCallBridge,canExecuteNode,canReceiveDelegation,connectionCapabilitySummary,dshServicePendingLabel} from './connection-capabilities';
 import {connectionError,relationAdmissionTargets,relationCapabilityError,useGraphDraft} from './graph-state';
 import type {NodeAction} from './node-management';
-import type {AgentNode,Collaboration,Machine} from './types';
+import type {AgentNode,Collaboration,GraphLayout,Machine} from './types';
 import '@xyflow/react/dist/style.css';
 import './graph.css';
 export const graphNodeStatus=(n:AgentNode)=>sshNodeState(n)||(!n.online?'机器离线':n.status==='upgrade_required'?'后台需要升级':n.status==='version_incompatible'?'版本不兼容，需要 OpenCode 2.x':n.status==='needs_check'?'需要检查原生 API':n.status==='configuration_required'?dshServicePendingLabel:n.status==='tool_error'?'工具检查异常':!n.executionSupported?'尚未支持执行':!n.connected?'已发现，待接入':n.unconfirmed||n.uncertain?'执行待核对':n.waiting?'等待你处理':n.busy?'正在工作':n.lastError?'最近执行失败':'已接入');
@@ -79,6 +79,35 @@ const edgeTypes={routed:RoutedEdge};
 function ConnectionCancellation(){
   const store=useStoreApi();
   useEffect(()=>{const cancel=()=>store.getState().cancelConnection(),key=(e:KeyboardEvent)=>{if(e.key==='Escape')cancel();};window.addEventListener('blur',cancel);window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('blur',cancel);window.removeEventListener('keydown',key,true);};},[store]);
+  return null;
+}
+function ScopeViewport({flow,filter,hidden,loaded,layout,dirty,pending,targetReady}:{
+  flow:ReactFlowInstance<FlowNode>|null;filter:string;hidden:boolean;loaded:boolean;
+  layout:GraphLayout;dirty:boolean;pending:boolean;targetReady:boolean;
+}){
+  const store=useStoreApi<FlowNode>(),applied=useRef<string|null>(null);
+  useEffect(()=>{
+    if(!flow||!loaded||hidden||layout.layoutRevision===0)return;
+    const previous=applied.current,{panZoom,domNode,minZoom,transform}=store.getState();
+    if(!panZoom)return;
+    const sync=(v:Viewport)=>{
+      if(v.x===transform[0]&&v.y===transform[1]&&v.zoom===transform[2])return;
+      // Mirror React Flow's controlled-viewport synchronization.
+      panZoom.syncViewport(v);
+      store.setState({transform:[v.x,v.y,v.zoom]});
+    };
+    if(filter==='all'){
+      applied.current=filter;
+      if((previous!==null&&previous!=='all')||(!dirty&&!pending))sync(layout.viewport);
+      return;
+    }
+    if(previous===filter||!targetReady||!domNode?.offsetWidth||!domNode.offsetHeight)return;
+    const id='machine:'+filter;
+    const ids=flow.getNodes().filter(n=>n.id===id||n.parentId===id).map(n=>n.id);
+    if(!ids.includes(id))return;
+    applied.current=filter;
+    sync(getViewportForBounds(flow.getNodesBounds(ids),domNode.offsetWidth,domNode.offsetHeight,minZoom,1,.16));
+  },[flow,loaded,hidden,filter,layout.viewport,layout.layoutRevision,dirty,pending,targetReady,store]);
   return null;
 }
 interface Props{
@@ -308,8 +337,8 @@ export default function AgentGraph(props:Props){
     }else commitPositions(positions);
   }
   function viewport(v:Viewport){if(!layoutLocked&&!pan.current)editor.move(l=>({...l,viewport:v}));}
-  useEffect(()=>{if(!flow||!editor.loaded||props.hidden||focusedFilter.current===props.filter)return;const first=focusedFilter.current===null;focusedFilter.current=props.filter;if(first&&(state.layout.layoutRevision>0||state.layoutDirty||state.layoutPending))return;const timer=setTimeout(()=>{if(props.filter==='all')void flow.fitView({padding:.12,maxZoom:1});else void flow.fitView({nodes:flowNodes.filter(n=>n.id==='machine:'+props.filter||n.parentId==='machine:'+props.filter),padding:.16,maxZoom:1});},50);return()=>clearTimeout(timer);},[flow,editor.loaded,props.filter,props.hidden]);
-  useEffect(()=>{if(flow&&editor.loaded&&!state.layoutDirty&&!state.layoutPending&&JSON.stringify(flow.getViewport())!==JSON.stringify(state.layout.viewport))void flow.setViewport(state.layout.viewport);},[flow,editor.loaded,state.layout.layoutRevision,state.layoutPending,props.hidden]);
+  useEffect(()=>{if(state.layout.layoutRevision>0)return;if(!flow||!editor.loaded||props.hidden||focusedFilter.current===props.filter)return;const first=focusedFilter.current===null;focusedFilter.current=props.filter;if(first&&(state.layout.layoutRevision>0||state.layoutDirty||state.layoutPending))return;const timer=setTimeout(()=>{if(props.filter==='all')void flow.fitView({padding:.12,maxZoom:1});else void flow.fitView({nodes:flowNodes.filter(n=>n.id==='machine:'+props.filter||n.parentId==='machine:'+props.filter),padding:.16,maxZoom:1});},50);return()=>clearTimeout(timer);},[flow,editor.loaded,props.filter,props.hidden,state.layout.layoutRevision]);
+  useEffect(()=>{if(state.layout.layoutRevision>0)return;if(flow&&editor.loaded&&!state.layoutDirty&&!state.layoutPending&&JSON.stringify(flow.getViewport())!==JSON.stringify(state.layout.viewport))void flow.setViewport(state.layout.viewport);},[flow,editor.loaded,state.layout.layoutRevision,state.layoutPending,props.hidden]);
   const selectedNode=nodes.find(n=>n.nodeId===selection),selectedMachine=selectedNode?machineById(selectedNode.machineId):null,selectedEdge=edges.find(e=>e.id===edge);
   const capabilityError=relationCapabilityError(state.draft,nodes,state.base);
   function removeEdge(){if(!selectedEdge||locked||selectedEdge.data.removed)return;if(editor.edit(r=>({...r,memberIds:r.memberIds.filter(id=>id!==selectedEdge.target)}))){setEdge(null);notify('已移除授权草稿，保存后生效。');}}
@@ -388,10 +417,12 @@ export default function AgentGraph(props:Props){
         onConnect={(c:Connection)=>connect(c.source,c.target)} onConnectStart={()=>{cancelled.current=false;}}
         onConnectEnd={(_,s)=>{if(!s.isValid&&!cancelled.current&&s.toNode)notify(connectionError(state.draft,nodes,s.fromNode?.id||null,s.toNode.id)||'请从主输出端点连接到子输入端点。');}}
         isValidConnection={c=>!locked&&!cancelled.current&&!relationReasonFor(nodes.find(n=>n.nodeId===c.target))&&!connectionError(state.draft,nodes,c.source,c.target)&&c.sourceHandle==='output'&&c.targetHandle==='input'}
-        onMoveEnd={(_,v)=>viewport(v)} minZoom={.25} maxZoom={2} deleteKeyCode={null} nodesConnectable={!locked}
+        onMoveEnd={(event,v)=>{if(!(event&&'sync' in event&&event.sync===true))viewport(v);}}
+        minZoom={.25} maxZoom={2} deleteKeyCode={null} nodesConnectable={!locked}
         panOnDrag={!layoutLocked} zoomOnScroll={!layoutLocked} zoomOnPinch={!layoutLocked} zoomOnDoubleClick={false} defaultViewport={state.layout.viewport}
         ariaLabelConfig={{'node.a11yDescription.default':'用方向键移动节点；端点回车开始连线，方向键选择目标，回车连接，Esc 取消。','edge.a11yDescription.default':'按 Delete 删除授权草稿，保存后生效。'}}>
         <Background gap={22} size={1}/>
+        <ScopeViewport flow={flow} filter={props.filter} hidden={props.hidden} loaded={editor.loaded} layout={state.layout} dirty={state.layoutDirty} pending={!!state.layoutPending} targetReady={machines.some(m=>m.machineId===props.filter)}/>
         <ConnectionCancellation/>
       </ReactFlow>
     </div>

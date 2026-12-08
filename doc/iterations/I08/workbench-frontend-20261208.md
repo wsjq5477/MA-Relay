@@ -111,3 +111,9 @@ Windows 97-PC 本地受控生产 Edge：基线先确认修订 8，迟到的修�
 从任务详情主动跳到原会话审计时，焦点落在会话页标题；普通关闭仍回原任务行，普通导航和轮询不会主动搬动焦点。接入页关键词未匹配任何机器或 Agent 时，切换状态筛选仍解释为关键词未命中；若匹配记录但没有待设置或异常，则继续提示状态筛选。原 ID、机器范围、授权及 RPC 行为保持。
 
 97-PC 生产 Edge 受控证据：基线原任务链接成功跳转但焦点丢到 BODY；候选 800×600、390×600 都正确交接，Esc 返回原位置，普通导航和轮询保留焦点。搜索基线切换状态后错误提示清除状态即可，候选两状态都正确指向关键词。详见 week-audit-hop-focus-baseline.log、week-audit-hop-focus-after.log、week-inventory-empty-baseline.log、week-inventory-empty-after.log。无外部服务或真实 Agent。
+
+## 筛选不改写已经保存的关系图布局
+
+已有保存修订时，单机范围只做临时视口定位；返回全部机器恢复已读取或后来由原收据确认的视口，不触发布局写入。主动 zoom、拖动和真实布局编辑仍走原保存门禁。未保存布局的首次定位沿用原流程。
+
+同一 97-PC 生产 Edge 受控双机图从基线 2 次误保存降到 0 次，准确恢复 0.85 倍与 45/45 平移，见 week-graph-filter-view-baseline.log 与 week-graph-positive-proof.log。合成测试覆盖同一原布局收据和操作，不接触真实 Agent 或外部服务。

@@ -9,6 +9,7 @@ const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
+const { checkGraphFilterViewport } = require("./check-graph-filter-viewport.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
 const { startPreview } = require("./preview-ui.cjs");
 
@@ -1098,6 +1099,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkFirstUseReadiness();
     await checkAuditNavigation();
     await checkGraphDrag(browser, preview.url);
+    await checkGraphFilterViewport(browser, preview.url);
+    report.checks.push("Saved graph viewport survives scoped navigation; deliberate zoom and original receipts preserve behavior");
     report.checks.push("A held graph pointer drag saves only the final position after release");
     await checkHiddenGraphLayout(browser, preview.url);
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
