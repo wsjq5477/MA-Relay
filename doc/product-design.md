@@ -1,5 +1,7 @@
 # AgentBridge 整体功能设计
 
+桌面 Agent 配置的 MCP 状态区在证据支持时给出一条「下一步」，例如重新加载原生配置或核对授权。不自动执行，也不把旧证据当作当前状态。轮询仅为有差异的分支构造替换数据，原任务状态不变。[迭代与验证](iterations/I08/desktop-mcp-next-step-polling.md)
+
 AB-F07 / M06-CX-F01：当前源码中，Windows Codex worker 心跳文件遇到瞬时占用时跳过该次更新，保留最后一次真实心跳。原任务身份、失联判定和终态证据不变。Windows Codex 到独立 Linux DSH 的真实委派已完成两轮；不代表反向链路或安装包验收。[验收记录](iterations/I08/windows-codex-heartbeat-sharing.md)
 
 产品范围以[产品约束](product-constraints.md)为准。当前公开预发布为 **0.6.0-alpha.76.local.20261123.acp**，冻结源码 8b69f71。[发布与验证](iterations/I08/acp-stdio-runtimes.md#公开预发布)

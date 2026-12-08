@@ -1,5 +1,7 @@
 # M01 桌面界面与交互设计
 
+MCP「下一步」由与状态卡共享的事实计算。原生目标变化、配置冲突或禁用、撤销优先；旧原生观测不作为故障结论。周期轮询仅为变更分支构造替换数据，保留等值子分支、数组长度和原请求状态。[设计与证据](../../iterations/I08/desktop-mcp-next-step-polling.md)
+
 ACP 待处理工具权限复用原任务详情。执行类请求显示完整命令才开放「仅允许本次」。DSH ACP 的 PowerShell 和 Bash 也适用。拒绝及原操作查询沿用现有入口。[ACP 工具权限](../../iterations/I08/acp-permission-reply.md)
 
 Windows 安装包启动时，新版桌面自动切换同一 profile 的旧 Coordinator；首次读取等待后台切换，随后展示新版本及原数据。旧后台退出无法确认时显示可重试的升级错误。[覆盖升级](../../iterations/I08/windows-coordinator-profile-startup.md#覆盖升级)

@@ -1,5 +1,9 @@
 # 迭代资料目录
 
+## 2026-12-08：桌面 MCP 接入提示与轮询优化
+
+[设计、验收和下一轮候选](I08/desktop-mcp-next-step-polling.md)
+
 - 2026-12-05：[Windows Codex 心跳占用修复与独立 Linux DSH 验收](I08/windows-codex-heartbeat-sharing.md)。
 
 - 2026-11-24：[Windows Hermes ACP 验收](I08/windows-second-acp-acceptance.md)，记录原任务失败状态修复及实机结果。
