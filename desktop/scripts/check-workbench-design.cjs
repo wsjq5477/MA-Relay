@@ -11,6 +11,7 @@ const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
+const { checkDeferredGraphCanvas } = require("./check-deferred-graph-canvas.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkGraphFilterViewport } = require("./check-graph-filter-viewport.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
@@ -1110,6 +1111,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Saved graph viewport survives scoped navigation; deliberate zoom and original receipts preserve behavior");
     report.checks.push("A held graph pointer drag saves only the final position after release");
     await checkHiddenGraphLayout(browser, preview.url);
+    await checkDeferredGraphCanvas(browser, preview.url);
+    report.checks.push("Graph canvas mounts on first visit; pending recovery is already live and reopening reuses the canvas");
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
     await checkDetailFreshness(browser, preview.url);
     await checkTaskDetailSync(browser, preview.url);

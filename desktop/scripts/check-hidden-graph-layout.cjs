@@ -104,6 +104,7 @@ async function checkHiddenGraphLayout(browser, url) {
       const stored = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), "agentbridge.graph." + directory);
       await expect(graph).toHaveClass(/graph-hidden/);
       await expect(graph).toBeHidden();
+      if (!baseline) await expect(graph.locator(".react-flow")).toHaveCount(0);
       await expect.poll(() => requests("graphLayout").length).toBeGreaterThan(0);
       await expect.poll(() => requests("graphPending").length).toBeGreaterThan(0);
       if (recovering) {
