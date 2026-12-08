@@ -845,6 +845,7 @@ export default function NetworkApp() {
                 </label>
               </div>
                 <MachineInventory
+                  directory={data.directory}
                   openSettings={() => showSettings('recovery')}
                   configure={configureAgent}
                   machines={machines}

@@ -8,6 +8,7 @@ const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
+const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkGraphFilterViewport } = require("./check-graph-filter-viewport.cjs");
@@ -1098,6 +1099,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
     await checkMissingMachineScope(browser, preview.url);
+    report.inventoryReveal = await checkInventoryReveal(browser, preview.url);
+    report.checks.push("Large inventory progressively reveals ordinary cards and retains operational exceptions and complete search");
     report.checks.push("Inventory and audit retain a missing machine scope and allow an explicit reset");
     await checkFirstUseReadiness();
     await checkAuditNavigation();

@@ -43,6 +43,7 @@ interface Props {
   nodes: AgentNode[];
   relation: Collaboration;
   filter: string;
+  directory: string;
   machineScopeUnavailable?: boolean;
   query: string;
   busy: boolean;
@@ -109,8 +110,16 @@ function nodeState(node: AgentNode): {
     : { label: "暂不可执行", tone: "neutral" };
 }
 
+const routineCardsPerBatch = 12;
+
 export default function MachineInventory(props: Props) {
   const [attentionOnly, setAttentionOnly] = useState(false);
+  const revealKey = JSON.stringify([props.directory, props.filter]);
+  const [reveal, setReveal] = useState(() => ({key: revealKey, limits: new Map<string, number>()}));
+  const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+  useEffect(() => {
+    setReveal(previous => previous.key === revealKey ? previous : {key: revealKey, limits: new Map()});
+  }, [revealKey]);
   const menuRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
@@ -200,9 +209,25 @@ export default function MachineInventory(props: Props) {
 
   const scopeCount = scopedGroups.reduce((count, group) => count + group.scoped.length, 0);
   const attentionCount = scopedGroups.reduce((count, group) => count + group.attention.length, 0);
-  const groups = attentionOnly
-    ? scopedGroups.filter((group) => group.attention.length > 0)
-    : scopedGroups;
+  const roles = new Set(props.relation.memberIds);
+  if (props.relation.leaderId) roles.add(props.relation.leaderId);
+  const groups = (attentionOnly ? scopedGroups.filter(group => group.attention.length > 0) : scopedGroups).map(group => {
+    const matching = attentionOnly ? group.attention : group.scoped;
+    const limit = (reveal.key === revealKey ? reveal.limits.get(group.machine.machineId) : undefined) ?? routineCardsPerBatch;
+    let regular = 0;
+    const visible = query || attentionOnly || props.stale || matching.length <= limit ? matching : matching.filter(({node, state}) => {
+      const needsImmediateView = !node.online || !node.connected || !node.available || !node.healthy ||
+        state.needsAttention || state.tone !== "success" || node.busy || node.waiting || node.unconfirmed ||
+        node.uncertain || !!node.activeTasks || !!node.error || !!node.errorCode || !!node.lastError || roles.has(node.nodeId) ||
+        node.nodeId === focusedCardId || !!props.managementReason?.(node.machineId, node.nodeId) || props.blocked(node.machineId, node.nodeId);
+      if (needsImmediateView) return true;
+      return regular++ < limit;
+    });
+    const unrevealed = matching.length - visible.length;
+    return {...group, visible, unrevealed, showReveal: !query && !attentionOnly && !props.stale && (unrevealed > 0 || limit > routineCardsPerBatch)};
+  });
+  const mountedCount = groups.reduce((count, group) => count + group.visible.length, 0);
+  const matchingCount = attentionOnly ? attentionCount : scopeCount;
   const noSearchMatches = query.length > 0 && scopedGroups.length === 0;
 
   return (
@@ -210,6 +235,8 @@ export default function MachineInventory(props: Props) {
       ref={menuRoot}
       className="inventory-list"
       aria-label="机器与 Agent 列表"
+      onFocusCapture={event => setFocusedCardId(event.target.closest<HTMLElement>("[data-inventory-node-id]")?.dataset.inventoryNodeId ?? null)}
+      onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setFocusedCardId(null); }}
       onClick={(event) => {
         const summary = (event.target as Element).closest('summary');
         const menu = summary?.parentElement;
@@ -235,7 +262,8 @@ export default function MachineInventory(props: Props) {
           </button>
         </div>
         <p role="status">
-          显示 {attentionOnly ? attentionCount : scopeCount} / {scopeCount} 个 Agent，
+          显示 {mountedCount} / {scopeCount} 个 Agent，
+          {mountedCount < matchingCount && <>匹配 {matchingCount} 个，</>}
           {attentionCount} 个有待设置或异常记录。
         </p>
         <p className="inventory-status-source">
@@ -260,8 +288,7 @@ export default function MachineInventory(props: Props) {
           </p>
         </div>
       )}
-      {groups.map(({ machine, owned, scoped, attention }) => {
-        const visible = attentionOnly ? attention : scoped;
+      {groups.map(({ machine, owned, visible, unrevealed, showReveal }) => {
         const metadataReason=props.managementReason?.(machine.machineId)??(props.metadataBusy?"原管理操作进行中或待核对。":"");
         const MachineIcon =
           machine.kind === "windows"
@@ -482,6 +509,7 @@ export default function MachineInventory(props: Props) {
                   return (
                     <article
                       className="inventory-node"
+                      data-inventory-node-id={node.nodeId}
                       key={node.nodeId}
                       aria-label={`${node.name} · ${role || "Agent"} · ${stateLabel}`}
                     >
@@ -602,6 +630,21 @@ export default function MachineInventory(props: Props) {
                     </article>
                   );
                 })}
+                {showReveal && (
+                  <button className="btn small inventory-reveal" type="button"
+                    aria-label={machine.name + "：" + (unrevealed ? "再显示 " + Math.min(routineCardsPerBatch, unrevealed) + " 个 Agent" : "已显示全部 Agent")}
+                    aria-disabled={!unrevealed}
+                    onClick={() => {
+                      if (!unrevealed) return;
+                      setReveal(previous => {
+                        const limits = previous.key === revealKey ? new Map(previous.limits) : new Map<string, number>();
+                        limits.set(machine.machineId, (limits.get(machine.machineId) ?? routineCardsPerBatch) + routineCardsPerBatch);
+                        return {key: revealKey, limits};
+                      });
+                    }}>
+                    {unrevealed ? "再显示 " + Math.min(routineCardsPerBatch, unrevealed) + " 个 Agent" : "已显示全部 Agent"}
+                  </button>
+                )}
                 {!owned.length && (
                   <div className="ui-empty inventory-empty inventory-empty-machine">
                     <Bot size={24} />
