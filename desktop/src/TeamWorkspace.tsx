@@ -21,8 +21,11 @@ const initial: TeamSnapshot = { stage: 'I07C1', agents: [], teams: [], runs: [],
 const status: Record<string, string> = { dispatching: '准备提交', queued: '等待执行', accepted: '已接收', running: '执行中', succeeded: '本轮已完成', failed: '本轮失败', cancelled: '本轮已取消', unknown: '原执行待核对', rejected: '未派发' };
 
 export default function TeamWorkspace({ nodes, directory, settingsOnly = false }: { nodes: AgentNode[]; directory: string; settingsOnly?: boolean }) {
-  const [snapshot, setSnapshot] = useState<TeamSnapshot | 'unavailable' | null>(null);
+  const [snapshot, setSnapshot] = useState<TeamSnapshot | null>(null);
   const [context, setContext] = useState<TeamContext | null>(null);
+  const [snapshotReadFailed, setSnapshotReadFailed] = useState(false);
+  const [failedRunRead, setFailedRunRead] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const [tab, setTab] = useState<'work' | 'agents' | 'teams'>('work');
   const [runId, setRunId] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const [storageError,setStorageError]=useState(false);
@@ -36,30 +39,44 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
   const setupHeading = useRef<HTMLHeadingElement>(null);
   const focusSetupHeading = useRef(false);
   const key = 'agentbridge.team.pending.' + directory;
-  const snapshotReady = snapshot !== null && snapshot !== 'unavailable';
-  const data = snapshotReady ? snapshot : initial;
+  const snapshotReady = snapshot !== null;
+  const data = snapshot ?? initial;
+  const workReadFailed = tab === 'work' && failedRunRead === runId;
   const agents = data.agents.filter(a => !a.disabled);
   const manualNodes = nativeTeamNodes(nodes);
   const manualMembers = context?.members.filter(a => a.kind === 'native' && manualNodes.some(n => n.nodeId === a.nodeId)) || [];
   const name = (id: string) => id === 'user' ? '你' : id === 'system' ? 'Bridge' : data.agents.find(a => a.agentId === id)?.name || '已撤权成员';
   selected.current = runId;
   async function refresh() {
-    if (refreshing.current) return; refreshing.current = true;
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReading(true);
     try {
-      const snapshot = await call<TeamSnapshot>('team.snapshot');
-      if (!alive.current) return; setSnapshot(snapshot);
+      try {
+        const nextSnapshot = await call<TeamSnapshot>('team.snapshot');
+        if (!alive.current) return;
+        setSnapshot(nextSnapshot);
+        setSnapshotReadFailed(false);
+      } catch {
+        if (alive.current) setSnapshotReadFailed(true);
+        return;
+      }
+
       const id = selected.current;
-      if (id) {
+      if (!id) return;
+      try {
         const view = await call<TeamContext>('team.refresh', { runId: id });
-        if (alive.current && selected.current === id) setContext(view);
+        if (alive.current && selected.current === id) {
+          setContext(view);
+          setFailedRunRead(null);
+        }
+      } catch {
+        if (alive.current && selected.current === id) setFailedRunRead(id);
       }
-    } catch (e) {
-      if (alive.current) {
-        setSnapshot(previous => previous ?? 'unavailable');
-        setNotice((e as Error).message);
-      }
+    } finally {
+      refreshing.current = false;
+      if (alive.current) setReading(false);
     }
-    finally { refreshing.current = false; }
   }
   useEffect(() => {
     alive.current = true;
@@ -67,7 +84,7 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     void refresh(); const timer = setInterval(() => void refresh(), 2500);
     return () => { alive.current = false; clearInterval(timer); };
   }, [key]);
-  useEffect(() => { setContext(null); setAllMessages(null); setEditingDoc(false); setReplyTo(''); setMessage(''); setNotifyIds([]); void refresh(); }, [runId]);
+  useEffect(() => { setContext(null); setFailedRunRead(null); setAllMessages(null); setEditingDoc(false); setReplyTo(''); setMessage(''); setNotifyIds([]); void refresh(); }, [runId]);
   useEffect(() => {
     if (focusSetupHeading.current) {
       focusSetupHeading.current = false;
@@ -134,7 +151,14 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     {notice && <div className="notice-banner" role="status">{notice}<button className="text-btn" onClick={() => setNotice('')}>关闭提示</button></div>}
     {storageError&&<div className="notice-banner" role="alert">本机原意图不可安全读取，配置写入暂停；原记录已保留。</div>}
     {pending && <div className="notice-banner" role="status">原小队操作尚待确认，其他写入暂停。<button className="btn small" disabled={busy} onClick={() => void queryOriginal()}>查询原小队操作</button></div>}
-    {!snapshotReady && <p role="status">{snapshot === 'unavailable' ? '暂无法读取小队设置。' : '正在读取小队设置…'}</p>}
+    {!snapshotReady && !snapshotReadFailed && <p role="status">正在读取小队设置…</p>}
+    {(snapshotReadFailed || workReadFailed) && <div className="notice-banner">
+      <div role="status">
+        {snapshotReadFailed && <div>{snapshotReady ? '暂无法刷新小队设置。当前显示上次读取的内容。' : '暂无法读取小队设置。'}</div>}
+        {workReadFailed && <div>{context ? '暂无法刷新当前工作。当前显示上次读取的内容。' : '暂无法读取当前工作。'}</div>}
+      </div>
+      <button type="button" className="btn small" disabled={reading} onClick={() => void refresh()}>重试读取</button>
+    </div>}
     {snapshotReady && tab === 'agents' && <div className="team-columns team-setup">
       <form className="team-card" onSubmit={e => {
         const element = e.currentTarget;
@@ -189,7 +213,7 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
         <label>完成标准<textarea aria-label="完成标准" name="acceptance" rows={3} maxLength={8000} required/></label>
         <button type="submit" className="btn primary" disabled={disabled}>{settingsOnly ? '建立工作范围' : '建立工作空间'}</button>
       </form>}
-      {runId && !context && <p role="status">正在读取工作空间…</p>}
+      {runId && !context && !workReadFailed && <p role="status">正在读取工作空间…</p>}
       {context && <>
         <article className="team-card"><div className="team-row"><h2>{context.run.name}</h2><span>{active ? context.run.paused ? '暂停新执行' : '工作进行中' : context.run.state === 'stopping' ? '正在停止并核对原执行' : context.run.state === 'completed' ? '总工作已验收' : '已归档'}</span><div className="team-actions"><button className="btn small" disabled={disabled || !active} onClick={() => void act('team.pause', { runId, paused: !context.run.paused })}>{context.run.paused ? '允许后续执行' : '暂停新执行'}</button><button className="btn small" disabled={disabled || !active || !context.stopSupported} onClick={() => { if (confirm('停止本项工作将阻止新调度、撤销成员访问，并取消Bridge关联的原生执行。外部MCP成员自身的运行需在原入口停止。已有记录保留，是否继续？')) void act('team.stopRun', { runId, expectedRevision: context.run.revision }); }}>停止本项工作</button><button className="btn small" disabled={disabled || !active} onClick={() => { if (confirm('归档将结束成员访问，已有消息与文档保留。请先核对所有原执行。')) void act('team.closeRun', { runId }); }}>结束并归档</button></div></div><p>{context.run.goal}</p><h3>完成标准</h3><pre>{context.run.acceptance}</pre><details><summary>小队公共约定</summary><pre>{context.run.charter || '未填写'}</pre></details></article>
         <div className="team-members">{context.members.map(a => <article className="team-card" key={a.agentId}><h3>{a.name} · {a.role === 'leader' ? '主智能体' : '队员'}</h3><p>{a.purpose}</p><small>{a.limitations || '未说明职责边界'}</small><div className="team-actions"><button className="btn small" disabled={disabled || !active} onClick={() => void act('team.connect', { runId, agentId: a.agentId })}>生成接入配置</button><button className="text-btn" disabled={disabled || !active} onClick={() => { if (confirm('撤销该成员后，原接入配置立即失效；已有执行不会自动取消。')) void act('team.revokeMember', { runId, agentId: a.agentId, expectedRevision: context.run.revision }); }}>撤销本次访问</button></div></article>)}</div>

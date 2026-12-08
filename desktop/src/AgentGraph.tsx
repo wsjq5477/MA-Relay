@@ -129,6 +129,12 @@ export default function AgentGraph(props:Props){
   },[flow]);
   useEffect(()=>{if(props.hidden||layoutLocked)finishPan.current();},[props.hidden,layoutLocked]);
   const machineById=(id:string)=>machines.find(m=>m.machineId===id);
+  const savedEndpointLabel=(id:string)=>{
+    const node=nodes.find(n=>n.nodeId===id);
+    if(!node)return '节点名称和所属机器暂不可见';
+    const machineName=machineById(node.machineId)?.name?.trim();
+    return `${node.name?.trim()||'节点名称暂不可见'} · ${machineName?'机器 '+machineName:'机器名称暂不可见'}`;
+  };
   function main(id:string){
     const node=nodes.find(n=>n.nodeId===id);if(!node?.connected||relationReasonFor(node))return;
     if(!canExecuteNode(node)||node.busy){notify('目标节点当前不可执行或仍有运行任务。');return;}
@@ -306,6 +312,16 @@ export default function AgentGraph(props:Props){
           <li>选择「设为主 Agent」后，从主输出端点连到子输入端点。保存授权后，草稿才生效。</li>
           <li>聚焦主输出端点，按回车开始连线。方向键切换目标，回车连接，Esc 取消。</li>
         </ul>
+      </details>
+      <details className="graph-saved-relations">
+        <summary>已保存授权列表</summary>
+        <p className="graph-saved-relations-scope">全部机器 · 后台关系快照</p>
+        {relation.leaderId ? <>
+          <p><strong>主 Agent</strong> · {savedEndpointLabel(relation.leaderId)}</p>
+          {relation.memberIds.length ? <ul aria-label="已授权的目标">
+            {relation.memberIds.map(id=><li key={id}>允许委派给 {savedEndpointLabel(id)}</li>)}
+          </ul> : <p>尚无已保存的委派授权。</p>}
+        </> : <p>当前没有可显示的已保存授权。</p>}
       </details>
     </div>
     <p className="graph-instructions graph-keyboard-hint" role="status">

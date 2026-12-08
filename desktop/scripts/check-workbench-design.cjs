@@ -42,6 +42,132 @@ async function navigate(label) {
     .click();
 }
 
+async function checkTaskTimeline() {
+  const longHistory = [
+    { kind: "accepted" },
+    { kind: "started" },
+    ...Array.from({ length: 120 }, (_, i) => ({
+      kind: "progress", text: `正在检查第 ${i + 1} 个文件。`,
+    })),
+    { kind: "progress", text: "工具 Read · src/relay.ts" },
+    { kind: "output", text: "已读取 src/relay.ts" },
+    { kind: "waiting", text: "等待文件修改授权。" },
+    { kind: "unknown", reason: "连接中断，等待沿原请求核对执行结果。" },
+  ];
+  const failure = [
+    { kind: "accepted" },
+    { kind: "started" },
+    { kind: "failed", error: { message: "Adapter exited with code 2" } },
+  ];
+  const eventsById = {
+    "preview-task-1": longHistory,
+    "preview-task-2": [],
+    "preview-task-3": failure,
+  };
+  const stamp = Date.parse("2026-12-08T03:00:00Z");
+  const timelinePage = await browser.newPage();
+  const origin = new URL(preview.url).origin;
+  const calls = [];
+  const external = [];
+
+  try {
+    await timelinePage.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) {
+        external.push(url.href);
+        return route.abort();
+      }
+      if (url.pathname !== "/rpc") return route.continue();
+
+      const { method, params } = route.request().postDataJSON();
+      calls.push({ method, params });
+      if (method !== "ipc" || params.op !== "task") return route.continue();
+
+      const response = await route.fetch();
+      const reply = await response.json();
+      const entries = eventsById[params.taskId];
+      assert.ok(reply.ok && entries);
+      assert.equal(reply.result.taskId, params.taskId);
+      const events = entries.map((event, index) => ({
+        seq: index + 1,
+        timestamp: new Date(stamp + index * 1000).toISOString(),
+        event,
+      }));
+      return route.fulfill({
+        response,
+        json: { ...reply, result: { ...reply.result, events, lastSeq: events.length } },
+      });
+    });
+
+    await timelinePage.goto(preview.url);
+    await timelinePage.locator(".sidebar")
+      .getByRole("button", { name: "执行审计", exact: true }).click();
+
+    const detail = timelinePage.getByRole("dialog", { name: "任务详情" });
+    const timeline = detail.getByRole("region", { name: "执行事件" });
+    const status = timeline.getByRole("status");
+    const rows = timeline.locator(".event");
+    const filter = timeline.getByRole("combobox", { name: "筛选事件类型" });
+    const search = timeline.getByRole("searchbox", { name: "搜索执行事件" });
+    const requestId = detail.locator(".task-audit-request-id code");
+
+    async function open(index, count) {
+      await timelinePage.getByRole("searchbox", { name: "搜索任务" }).fill(`preview-task-${index}`);
+      await timelinePage.getByRole("list", { name: "原任务列表" }).getByRole("button").click();
+      await expect(requestId).toHaveText(`preview-request-${index}`);
+      await detail.getByRole("button", { name: /^执行过程/ }).click();
+      await expect(rows).toHaveCount(count);
+    }
+
+    await open(1, 126);
+    await expect(filter).toHaveValue("all");
+    await expect(rows.first().locator("small")).toContainText("已接收");
+    await expect(rows.nth(124).locator("small")).toContainText("等待处理");
+    await expect(rows.last().locator("small")).toContainText("结果待核对");
+    await filter.selectOption("activity");
+    await expect(status).toHaveText("显示 122 条，共 126 条。");
+    await search.fill("  SRC/RELAY.TS  ");
+    await expect(rows.locator("pre")).toHaveText(["工具 Read · src/relay.ts", "已读取 src/relay.ts"]);
+    await search.fill("  READ  ");
+    await expect(rows.locator("pre")).toHaveText(["工具 Read · src/relay.ts"]);
+
+    await filter.selectOption("outcomes");
+    await expect(rows).toHaveCount(0);
+    await expect(status).toHaveText("没有匹配的执行事件。共 126 条。");
+    await search.fill("连接中断");
+    await expect(rows.locator("pre")).toHaveText(["连接中断，等待沿原请求核对执行结果。"]);
+    await detail.getByRole("button", { name: "清除事件筛选" }).click();
+    await expect(search).toHaveValue("");
+    await expect(filter).toHaveValue("all");
+    await expect(rows).toHaveCount(126);
+    await expect(requestId).toHaveText("preview-request-1");
+
+    const close = detail.getByRole("button", { name: "关闭任务详情" });
+    await close.click();
+    await open(2, 0);
+    await expect(status).toHaveText("暂无执行事件。");
+    await expect(filter).toHaveCount(0);
+    await close.click();
+
+    await open(3, 3);
+    await expect(filter).toHaveValue("all");
+    await filter.selectOption("outcomes");
+    await search.fill(" CODE 2 ");
+    await expect(rows.locator("pre")).toHaveText(["Adapter exited with code 2"]);
+    assert.deepEqual(external, []);
+    assert.deepEqual(calls.filter(({ method, params }) =>
+      method === "ipc" ? params.op !== "task" :
+        ["nodeRequest", "team.execute", "replyPermission", "cancelTask"].includes(method),
+    ), []);
+    assert.deepEqual([...new Set(calls.filter(({ method }) => method === "ipc")
+      .map(({ params }) => params.taskId))], Object.keys(eventsById));
+
+    report.checks.push("Task timeline: 126 ordered events, activity and outcomes, tool and diagnostic search, empty states, reset, and original task reads");
+  } finally {
+    await timelinePage.close();
+  }
+}
+
 async function capture(name) {
   await expect(page.locator(".workbench")).toBeVisible();
   await page.evaluate(async () => {
@@ -458,6 +584,7 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     payload.result.relations = [{
       relationId: "guide-relation", enabled: true, leaderId: caller.nodeId, memberIds: [target.nodeId], revision: 1,
     }];
+    payload.result.collaboration = { leaderId: caller.nodeId, memberIds: [target.nodeId], revision: 1 };
     payload.result.delegations = [{
       delegationId: "guide-delegation",
       leaderId: caller.nodeId,
@@ -796,6 +923,17 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await capture("23-delegated-task");
     await delegated.getByRole("button", { name: "关闭任务详情" }).click();
     report.checks.push("First delegation advances only on matching original success and opens the original read-only request");
+    await navigate("关系与授权");
+    const saved = page.locator(".graph-saved-relations");
+    const disclosure = saved.locator("summary");
+    await disclosure.focus();
+    await disclosure.press("Enter");
+    await expect(saved).toContainText("全部机器 · 后台关系快照");
+    await expect(saved.getByRole("list", { name: "已授权的目标" }).getByRole("listitem")).toHaveCount(1);
+    await expect(saved.getByRole("listitem")).toContainText("允许委派给");
+    await expect(saved.getByRole("listitem")).toContainText("机器");
+    await disclosure.press("Enter");
+    report.checks.push("Saved delegation relationships are shown in a read-only keyboard disclosure");
     await navigate("接入配置");
     const search = page.getByRole("searchbox", { name: "搜索机器与 Agent" });
     await search.fill("没有这台机器");
@@ -890,6 +1028,7 @@ async function checkContrast(theme, audit = false, targetPage = page) {
       "Configuration/audit remains read-only for execution: no start/follow-up controls or execution requests",
     );
   }
+  if (!captureOnly) await checkTaskTimeline();
   assert.deepEqual(report.pageErrors, []);
   assert.deepEqual(report.externalRequests, []);
   if (!captureOnly)

@@ -2575,6 +2575,118 @@ function InstanceModelDialog({
     </Modal>
   );
 }
+type TimelineFilter = "all" | "activity" | "outcomes";
+
+const timelineLabels = new Map([
+  ["accepted", "已接收"],
+  ["started", "开始执行"],
+  ["progress", "进度"],
+  ["output", "输出"],
+  ["waiting", "等待处理"],
+  ["completed", "完成"],
+  ["failed", "失败"],
+  ["cancelled", "已取消"],
+  ["unknown", "结果待核对"],
+]);
+
+function timelineRows(
+  events: NonNullable<Task["events"]>,
+  filter: TimelineFilter,
+  search: string,
+) {
+  const query = search.trim().toLowerCase();
+  return events.flatMap(({ seq, timestamp, event }) => {
+    const { kind, reason, error } = event;
+    if (filter === "activity" && kind !== "progress" && kind !== "output") {
+      return [];
+    }
+    if (
+      filter === "outcomes" &&
+      !["waiting", "completed", "failed", "cancelled", "unknown"].includes(kind) &&
+      !reason &&
+      !error?.message
+    ) {
+      return [];
+    }
+
+    const label = timelineLabels.get(kind) ?? "执行事件";
+    const text = readable(event.text || reason || error?.message || "状态已更新");
+    if (
+      query &&
+      ![kind, label, String(text)].some((value) => value.toLowerCase().includes(query))
+    ) {
+      return [];
+    }
+    return [{ seq, timestamp, label, text }];
+  });
+}
+
+function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
+  const [filter, setFilter] = useState<TimelineFilter>("all");
+  const [search, setSearch] = useState("");
+  const searchControl = useRef<HTMLInputElement>(null);
+  const rows = timelineRows(events, filter, search);
+
+  return (
+    <section className="task-timeline" aria-label="执行事件">
+      {events.length > 0 && (
+        <div className="task-timeline-controls">
+          <select
+            aria-label="筛选事件类型"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as TimelineFilter)}
+          >
+            <option value="all">全部事件</option>
+            <option value="activity">进度与输出</option>
+            <option value="outcomes">结果与诊断</option>
+          </select>
+          <input
+            ref={searchControl}
+            type="search"
+            aria-label="搜索执行事件"
+            placeholder="搜索工具名、事件类型或说明…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {(filter !== "all" || search) && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setFilter("all");
+                setSearch("");
+                searchControl.current?.focus();
+              }}
+            >
+              清除事件筛选
+            </button>
+          )}
+        </div>
+      )}
+      <p className="task-timeline-status" role="status">
+        {events.length === 0
+          ? "暂无执行事件。"
+          : rows.length === 0
+            ? `没有匹配的执行事件。共 ${events.length} 条。`
+            : `显示 ${rows.length} 条，共 ${events.length} 条。`}
+      </p>
+      {rows.length > 0 && (
+        <div className="event-list">
+          {rows.map(({ seq, timestamp, label, text }) => (
+            <div className="event" key={seq}>
+              <span className="event-dot" />
+              <div>
+                <small>{time(timestamp)} · {label}</small>
+                <pre>{text}</pre>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function TaskDetail({
   task,
   auditOnly = false,
@@ -2980,37 +3092,10 @@ export function TaskDetail({
               )}
             </div>
           ) : (
-            <div className="event-list">
-              {events.map((e) => (
-                  <div className="event" key={e.seq}>
-                    <span className="event-dot" />
-                    <div>
-                      <small>
-                        {time(e.timestamp)} ·{" "}
-                        {{
-                          accepted: "已接收",
-                          started: "开始执行",
-                          progress: "进度",
-                          output: "输出",
-                          waiting: "等待处理",
-                          completed: "完成",
-                          failed: "失败",
-                          cancelled: "已取消",
-                          unknown: "结果待核对",
-                        }[e.event.kind] || "执行事件"}
-                      </small>
-                      <pre>
-                        {readable(
-                          e.event.text ||
-                            e.event.reason ||
-                            e.event.error?.message ||
-                            "状态已更新",
-                        )}
-                      </pre>
-                    </div>
-                  </div>
-                ))}
-            </div>
+            <TaskTimeline
+              key={JSON.stringify([task.machineId, task.taskId, task.executionId])}
+              events={events}
+            />
           )}
           <details className="technical-details">
             <summary>

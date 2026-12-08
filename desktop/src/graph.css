@@ -78,6 +78,13 @@
 }
 .graph-help[open]{flex-basis:100%}
 .graph-help .graph-instructions{padding:4px 0 0 1.5em}
+.graph-saved-relations{min-width:0;color:var(--text);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.graph-saved-relations[open]{flex-basis:100%}
+.graph-saved-relations summary{width:fit-content;padding:5px 4px;cursor:pointer}
+.graph-saved-relations summary:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.graph-saved-relations p{margin:4px 0 0}
+.graph-saved-relations-scope{color:var(--secondary)}
+.graph-saved-relations ul{margin:4px 0 0;padding-inline-start:1.5em}
 .graph-keyboard-hint{
   background:var(--orange-soft);
   color:var(--text);

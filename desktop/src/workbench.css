@@ -1361,3 +1361,24 @@
 .runtime-selected { background: transparent; }
 .custom-runtime-dialog .runtime-help { margin: 0; color: var(--secondary); }
 @media (max-width: 600px) { .runtime-type-grid { grid-template-columns: 1fr; } }
+
+.task-timeline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.task-timeline-controls select,
+.task-timeline-controls input {
+  max-width: 100%;
+  color: var(--text);
+}
+.task-timeline-controls input {
+  flex: 1 1 180px;
+}
+.task-timeline-status {
+  margin: 0 0 10px;
+  color: var(--secondary);
+  font-size: 13px;
+}
