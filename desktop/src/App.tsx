@@ -15,6 +15,7 @@ import {
   ChevronRight,
   CircleHelp,
   Clock3,
+  Copy,
   Folder,
   GitBranch,
   LayoutDashboard,
@@ -2620,6 +2621,37 @@ export function TaskDetail({
     [pendingError, setPendingError] = useState(""),
     [cancelConfirm, setCancelConfirm] = useState(false),
     [tab, setTab] = useState("answer");
+  const originalRequestId =
+    typeof task.requestId === "string" && task.requestId.trim()
+      ? task.requestId
+      : null;
+  const copySource = JSON.stringify([
+    task.machineId,
+    task.taskId,
+    originalRequestId,
+  ]);
+  const [copyStatus, setCopyStatus] = useState<{
+    source: string;
+    result: "copied" | "failed";
+  } | null>(null);
+  const copyAttempt = useRef(0);
+  const copyResult =
+    copyStatus?.source === copySource ? copyStatus.result : null;
+
+  async function copyOriginalRequestId() {
+    if (!originalRequestId) return;
+    const attempt = ++copyAttempt.current;
+    setCopyStatus(null);
+    let result: "copied" | "failed" = "copied";
+    try {
+      await navigator.clipboard.writeText(originalRequestId);
+    } catch {
+      result = "failed";
+    }
+    if (attempt === copyAttempt.current) {
+      setCopyStatus({ source: copySource, result });
+    }
+  }
   useEffect(() => {
     let alive = true;
     async function update() {
@@ -2766,7 +2798,44 @@ export function TaskDetail({
                   </div>
                 </section>
               )}
-              <dl><dt>原请求 ID</dt><dd>{task.requestId || "未记录"}</dd></dl>
+              <dl>
+                <dt>原请求 ID</dt>
+                <dd>
+                  {originalRequestId ? (
+                    <div className="task-audit-request-id">
+                      <code
+                        tabIndex={0}
+                        onFocus={(event) => {
+                          const selection = window.getSelection();
+                          if (!selection) return;
+                          const range = document.createRange();
+                          range.selectNodeContents(event.currentTarget);
+                          selection.removeAllRanges();
+                          selection.addRange(range);
+                        }}
+                      >
+                        {originalRequestId}
+                      </code>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label="复制原请求 ID"
+                        title="复制原请求 ID"
+                        onClick={() => void copyOriginalRequestId()}
+                      >
+                        <Copy size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : (
+                    "未记录"
+                  )}
+                </dd>
+              </dl>
+              <p role="status">
+                {copyResult === "copied" && "已复制原请求 ID。"}
+                {copyResult === "failed" &&
+                  "复制失败，请选中原请求 ID 手动复制。"}
+              </p>
               {recovering && <p>仅处理当前任务，不会重发。</p>}
             </section>
           )}

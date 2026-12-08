@@ -292,6 +292,12 @@
 .workbench .audit-record-state small { color: var(--warning); font-size: 12px; }
 .workbench .audit-record time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .workbench .audit-record-open { color: var(--secondary); }
+.workbench .audit-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+}
 .workbench .audit-empty { padding: 24px; text-align: center; border-block: 1px solid var(--border); }
 .workbench .audit-empty .ui-empty-compact { min-height: 100px; padding: 8px; }
 

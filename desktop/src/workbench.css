@@ -1099,6 +1099,21 @@
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow);
 }
+.task-audit-request-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.task-audit-request-id > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+.task-audit-request-id > code:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
 .workbench .team-workspace {
   max-width: none;
 }

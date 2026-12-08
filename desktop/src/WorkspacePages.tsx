@@ -1,7 +1,7 @@
 import type {DetailRead} from './types';
 import { BrowserSettings } from './BrowserSettings';
 import {laneNames,redactedOperation,recoveryKey,type RecoveryRow,type QueryOutcome,type ManagementLane} from './management-recovery';
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {managementLabel, type ManagementRecord} from './operation-recovery';
 import {
   ArrowUpRight,
@@ -172,6 +172,7 @@ export interface TasksPageProps extends SourceProps {
   auditOnly?: boolean;
 }
 
+const auditPageSize = 50;
 const auditFilters = [
   { id: "all", label: "全部" },
   { id: "attention", label: "待处理" },
@@ -190,50 +191,75 @@ function auditGroup(task: Task): typeof auditFilters[number]["id"] {
 function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPageProps) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<typeof auditFilters[number]["id"]>("all");
+  const [limit, setLimit] = useState(auditPageSize);
   const allStatuses = useRef<HTMLButtonElement>(null);
+  const firstNewRow = useRef<HTMLButtonElement>(null);
+  const focusNewRow = useRef(false);
+  const listId = useId();
   const query = search.trim().toLocaleLowerCase();
+
+  useLayoutEffect(() => {
+    if (!focusNewRow.current) return;
+    focusNewRow.current = false;
+    (firstNewRow.current ?? allStatuses.current)?.focus();
+  }, [limit]);
+
+  function changeSearch(value: string) {
+    setSearch(value);
+    if (value.trim().toLocaleLowerCase() !== query) setLimit(auditPageSize);
+  }
+
+  function changeFilter(value: typeof filter) {
+    if (value === filter) return;
+    setFilter(value);
+    setLimit(auditPageSize);
+  }
+
   const records = tasks.map(task => {
     const node = nodeFor(task);
     const ids = [task.taskId, task.requestId, task.executionId, task.conversationId];
-    return { task, node, ids, machine: machineName(task.machineId), group: auditGroup(task) };
+    const exact = !!query && ids.some(id => id?.toLocaleLowerCase() === query);
+    return { task, node, ids, exact, machine: machineName(task.machineId), group: auditGroup(task) };
   });
   const matching = records.filter(({ task, node, ids, machine }) =>
     !query || [task.message, ...ids, node?.name || "历史 Agent", machine]
       .some(value => value?.toLocaleLowerCase().includes(query)),
   );
-  const visible = matching.filter(row => filter === "all" || row.group === filter)
-    .sort((a, b) => (Date.parse(b.task.updatedAt) || 0) - (Date.parse(a.task.updatedAt) || 0));
+  const filtered = matching.filter(row => filter === "all" || row.group === filter)
+    .sort((a, b) => Number(b.exact) - Number(a.exact)
+      || (Date.parse(b.task.updatedAt) || 0) - (Date.parse(a.task.updatedAt) || 0));
+  const shown = filtered.slice(0, limit);
+  const remaining = filtered.length - shown.length;
   const hiddenExact = filter !== "all" && query
-    ? matching.filter(row => row.group !== filter &&
-        row.ids.some(id => id?.toLocaleLowerCase() === query)).length
+    ? matching.filter(row => row.group !== filter && row.exact).length
     : 0;
-  const hiddenByStatus = visible.length === 0 && matching.length > 0;
+  const hiddenByStatus = filtered.length === 0 && matching.length > 0;
 
   return (
     <section className="workspace-page execution-audit">
       <div className="page-heading workspace-page-heading audit-heading">
         <h1>执行审计</h1>
-        <SearchField value={search} onChange={setSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
+        <SearchField value={search} onChange={changeSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
       </div>
       <div className="workspace-audit-controls">
         {scope != null && <div className="workspace-scope">{scope}</div>}
         <div className="audit-filters" role="group" aria-label="按任务状态筛选">
           {auditFilters.map(({ id, label }) => (
             <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}
-              aria-pressed={filter === id} onClick={() => setFilter(id)}>
+              aria-pressed={filter === id} onClick={() => changeFilter(id)}>
               {label}<span>{id === "all" ? matching.length : matching.filter(row => row.group === id).length}</span>
             </button>
           ))}
         </div>
         <div className="workspace-audit-summary">
           <p role="status">
-            当前机器范围内显示 {visible.length} 个任务，共 {tasks.length} 个。
+            当前机器范围内显示 {shown.length} 个任务，{remaining > 0 && `符合筛选 ${filtered.length} 个，`}共 {tasks.length} 个。
             {hiddenExact > 0 ? `当前状态隐藏了 ${hiddenExact} 个 ID 完全匹配的任务。`
               : hiddenByStatus && `其他状态有 ${matching.length} 个可显示的任务。`}
           </p>
           {(hiddenExact > 0 || hiddenByStatus) && (
             <button type="button" className="text-btn" onClick={() => {
-              setFilter("all");
+              changeFilter("all");
               allStatuses.current?.focus();
             }}>
               查看范围内全部状态
@@ -241,17 +267,19 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPag
           )}
         </div>
       </div>
-      {visible.length ? (
+      {shown.length ? (
         <div className="audit-records">
           <div className="audit-record-head" aria-hidden="true">
             <span>任务与最新结果</span><span>执行目标</span><span>状态</span><span>最近更新</span>
           </div>
-          <ul aria-label="原任务列表">
-            {visible.map(({ task, node, machine }) => {
+          <ul id={listId} aria-label="原任务列表">
+            {shown.map(({ task, node, machine }, index) => {
               const summary = task.error?.message || task.result?.message || task.waiting?.summary || task.lastSummary;
               return (
                 <li key={(task.machineId || "") + ":" + task.taskId}>
-                  <button className="workspace-task audit-record" onClick={() => onOpen(task)}>
+                  <button type="button" className="workspace-task audit-record"
+                    ref={index === limit - auditPageSize ? firstNewRow : undefined}
+                    onClick={() => onOpen(task)}>
                     <span className="audit-record-body">
                       <strong>{task.message}</strong>
                       {summary && <span className="audit-record-summary">{summary}</span>}
@@ -272,6 +300,16 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPag
               );
             })}
           </ul>
+          {remaining > 0 && (
+            <div className="audit-more">
+              <button type="button" className="btn" aria-controls={listId} onClick={() => {
+                focusNewRow.current = true;
+                setLimit(limit + auditPageSize);
+              }}>
+                再显示 {Math.min(remaining, auditPageSize)} 个任务
+              </button>
+            </div>
+          )}
         </div>
       ) : tasks.length ? (
         <div className="audit-empty">

@@ -63,6 +63,162 @@ async function capture(name) {
   report.screenshots.push({ file, viewport: page.viewportSize(), overflow });
 }
 
+async function checkLargeAudit() {
+  const total = 525;
+  const deep = total - 1;
+  const taskId = "large-task-" + deep;
+  const requestId = "large-request-" + deep;
+  const executionId = "large-execution-" + deep;
+  const conversationId = "large-conversation-" + deep;
+  const title = (index) => index === deep
+    ? "合成历史任务 " + index + " · " + "原执行记录".repeat(24)
+    : "合成历史任务 " + index + " · 引用 " + executionId;
+  const refreshedSummary = "预览已刷新第 51 条记录。";
+  const auditPage = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  auditPage.on("pageerror", (error) => report.pageErrors.push(error.message));
+
+  try {
+    let history;
+    let refreshed = false;
+    let auditCalls;
+    await auditPage.route("**/rpc", async (route) => {
+      const request = route.request().postDataJSON();
+      auditCalls?.push(request);
+      const { method, params } = request;
+      if (method === "ipc" && params.op === "task" && params.taskId === taskId) {
+        return route.fulfill({ json: { ok: true, result: history[deep] } });
+      }
+      if (method !== "snapshot") return route.continue();
+      const response = await route.fetch();
+      const payload = await response.json();
+      if (!history) {
+        const original = payload.result.tasks.find(task => task.taskId === "preview-task-1");
+        assert.ok(original, "A preview task supplies the machine and node identities");
+        const statuses = ["succeeded", "running", "failed", "cancelled", "unknown"];
+        const stamp = Date.parse(original.updatedAt);
+        history = Array.from({ length: total }, (_, index) => ({
+          ...original,
+          taskId: "large-task-" + index,
+          requestId: "large-request-" + index,
+          executionId: "large-execution-" + index,
+          conversationId: "large-conversation-" + index,
+          message: title(index),
+          status: statuses[index % statuses.length],
+          updatedAt: new Date(stamp - index * 1000).toISOString(),
+          lastSummary: "",
+        }));
+      }
+      payload.result.tasks = history.map((task, index) =>
+        refreshed && index === 50 ? { ...task, lastSummary: refreshedSummary } : task,
+      ).reverse();
+      return route.fulfill({ response, json: payload });
+    });
+
+    const audit = auditPage.locator(".execution-audit");
+    const rows = audit.locator(".audit-records li > button");
+    const states = audit.getByRole("group", { name: "按任务状态筛选" });
+    const status = audit.getByRole("status");
+    const search = audit.getByRole("searchbox", { name: "搜索任务" });
+    const more = audit.getByRole("button", { name: /^再显示 \d+ 个任务$/ });
+    const all = states.getByRole("button", { name: /全部/ });
+    const finished = states.getByRole("button", { name: /已完成/ });
+
+    async function openAudit(url, mounted) {
+      await auditPage.goto(url);
+      await auditPage.locator(".sidebar").getByRole("button", { name: "执行审计", exact: true }).click();
+      await expect(rows).toHaveCount(mounted);
+      await expect(states.locator("button span")).toHaveText(["525", "105", "105", "105", "210"]);
+      return { initialRows: await rows.count() };
+    }
+
+    async function findExact(id) {
+      await search.fill(" " + id.toUpperCase() + " ");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText(title(deep));
+      return await rows.count();
+    }
+
+    const evidence = { fixtureRows: total, baseline: null };
+    report.largeAudit = evidence;
+    if (process.env.AGENTBRIDGE_UI_BASELINE) {
+      evidence.baseline = await openAudit(new URL("/__before/", preview.url).href, total);
+      evidence.baseline.exactRequestRows = await findExact(requestId);
+    } else {
+      report.unverified.push("Large-audit baseline DOM count and exact-ID lookup require a baseline renderer build");
+    }
+
+    evidence.candidate = await openAudit(preview.url, 50);
+    auditCalls = [];
+    await expect(status).toHaveText("当前机器范围内显示 50 个任务，符合筛选 525 个，共 525 个。");
+    await expect(rows.first()).toContainText(title(0));
+    await expect(rows.filter({ hasText: title(deep) })).toHaveCount(0);
+
+    await more.focus();
+    await more.press("Enter");
+    await expect(rows).toHaveCount(100);
+    await expect(rows.nth(50)).toBeFocused();
+    await expect(rows.nth(50)).toContainText(title(50));
+    refreshed = true;
+    await expect(rows.nth(50)).toContainText(refreshedSummary);
+    await expect(rows).toHaveCount(100);
+    await expect(rows.nth(50)).toBeFocused();
+    await auditPage.keyboard.press("Tab");
+    await expect(rows.nth(51)).toBeFocused();
+
+    await finished.click();
+    await expect(rows).toHaveCount(50);
+    await expect(status).toHaveText("当前机器范围内显示 50 个任务，符合筛选 105 个，共 525 个。");
+    await more.press("Enter");
+    await expect(rows).toHaveCount(100);
+    await expect(more).toHaveText("再显示 5 个任务");
+    await more.press("Enter");
+    await expect(rows).toHaveCount(105);
+    await expect(rows.nth(100)).toBeFocused();
+    await expect(more).toHaveCount(0);
+
+    await search.fill(executionId);
+    await expect(rows).toHaveCount(50);
+    await expect(status).toContainText("当前状态隐藏了 1 个 ID 完全匹配的任务。");
+    await audit.getByRole("button", { name: "查看范围内全部状态" }).press("Enter");
+    await expect(all).toBeFocused();
+    await expect(search).toHaveValue(executionId);
+    await expect(rows).toHaveCount(50);
+    await expect(rows.first()).toContainText(title(deep));
+    await expect(states.locator("button span")).toHaveText(["525", "105", "105", "105", "210"]);
+
+    evidence.candidate.exactRequestRows = await findExact(requestId);
+    await findExact(taskId);
+    await findExact(conversationId);
+    await search.press("Escape");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(rows).toHaveCount(50);
+
+    await auditPage.setViewportSize({ width: 390, height: 750 });
+    await expect(audit.locator(".audit-record-head")).toBeHidden();
+    await expect(more).toBeVisible();
+    assert.ok(await audit.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+    await findExact(requestId);
+    await rows.press("Enter");
+    const detail = auditPage.getByRole("dialog", { name: "任务详情" });
+    await expect(detail.locator(".task-audit-origin dd")).toHaveText(requestId);
+    await expect.poll(() => auditCalls.some(({ method, params }) =>
+      method === "ipc" && params.op === "task" && params.taskId === taskId,
+    )).toBe(true);
+    await auditPage.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await expect(rows).toBeFocused();
+    assert.deepEqual(auditCalls.filter(({ method, params }) =>
+      method === "ipc" ? params.op !== "task" :
+        ["nodeRequest", "team.execute", "team.configureAutomation", "replyPermission", "cancelTask"].includes(method),
+    ), []);
+
+    report.checks.push("525-task execution audit: mounted rows, full counts, deep exact IDs, progressive keyboard focus, snapshot refresh, and original detail at 390 px");
+  } finally {
+    await auditPage.close();
+  }
+}
+
 async function checkContrast(theme, audit = false) {
   const samples = await page.evaluate((audit) => {
     function paintedBackground(selector) {
@@ -297,6 +453,29 @@ async function checkContrast(theme, audit = false) {
     await rows.click();
     const original = page.getByRole("dialog", { name: "任务详情" });
     await expect(original.locator(".task-audit-origin dd")).toHaveText("preview-request-1");
+    // Keep the real Windows clipboard untouched during the fixture.
+    await page.evaluate(() => {
+      window.auditClipboard = { values: [], reject: false };
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async text => {
+          if (window.auditClipboard.reject) throw new Error("fixture denied");
+          window.auditClipboard.values.push(text);
+        } },
+      });
+    });
+    const copyId = original.getByRole("button", { name: "复制原请求 ID", exact: true });
+    await copyId.focus();
+    await copyId.press("Enter");
+    await expect(copyId).toBeFocused();
+    await expect(original.getByText("已复制原请求 ID。", { exact: true })).toBeVisible();
+    assert.deepEqual(await page.evaluate(() => window.auditClipboard.values), ["preview-request-1"]);
+    await page.evaluate(() => { window.auditClipboard.reject = true; });
+    await copyId.press("Enter");
+    await expect(original.getByText("复制失败，请选中原请求 ID 手动复制。", { exact: true })).toBeVisible();
+    await expect(original.locator(".task-audit-request-id code")).toHaveText("preview-request-1");
+    await page.evaluate(() => { delete navigator.clipboard; delete window.auditClipboard; });
+    report.checks.push("Exact original request ID copies explicitly and remains selectable if copying fails");
     await expect(original.getByRole("button", { name: "处理这条原执行" })).toBeVisible();
     await original.getByRole("button", { name: "处理这条原执行" }).click();
     await expect(original.getByRole("button", { name: "返回只读审计" })).toBeVisible();
@@ -364,6 +543,7 @@ async function checkContrast(theme, audit = false) {
     auditTaskSucceeded = false;
     await machineTabs.getByRole("button", { name: "全部机器", exact: true }).click();
     report.checks.push("Audit Escape restores the connected row or the selected status filter after an original task refresh, with no execution writes");
+    await checkLargeAudit();
   }
   await navigate("会话审计");
   await page
