@@ -120,7 +120,7 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
   const active = context?.run.state === 'active';
   const registryEmpty = <section className="team-card team-onboarding">
     <div>
-      <h2>尚未登记小队智能体</h2>
+      <h2>暂无可用的小队智能体</h2>
       <p>小队名册记录智能体的职责、输入、交付和边界，供组队时选用。</p>
       <p>{manualNodes.length
         ? '可选择已接入的原生节点，或登记支持 MCP 的外部智能体。'

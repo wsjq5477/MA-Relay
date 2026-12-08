@@ -1,7 +1,7 @@
 import type {DetailRead} from './types';
 import { BrowserSettings } from './BrowserSettings';
 import {laneNames,redactedOperation,recoveryKey,type RecoveryRow,type QueryOutcome,type ManagementLane} from './management-recovery';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import {managementLabel, type ManagementRecord} from './operation-recovery';
 import {
   ArrowUpRight,
@@ -78,13 +78,16 @@ function SearchField({
   onChange,
   label,
   placeholder,
+  inputRef,
 }: {
   value: string;
   onChange: (value: string) => void;
   label: string;
   placeholder: string;
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const localInput = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? localInput;
   function clear() {
     onChange("");
     input.current?.focus();
@@ -192,6 +195,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPag
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<typeof auditFilters[number]["id"]>("all");
   const [limit, setLimit] = useState(auditPageSize);
+  const searchInput = useRef<HTMLInputElement>(null);
   const allStatuses = useRef<HTMLButtonElement>(null);
   const firstNewRow = useRef<HTMLButtonElement>(null);
   const focusNewRow = useRef(false);
@@ -234,12 +238,13 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPag
     ? matching.filter(row => row.group !== filter && row.exact).length
     : 0;
   const hiddenByStatus = filtered.length === 0 && matching.length > 0;
+  const searchMiss = !!query && tasks.length > 0 && matching.length === 0;
 
   return (
     <section className="workspace-page execution-audit">
       <div className="page-heading workspace-page-heading audit-heading">
         <h1>执行审计</h1>
-        <SearchField value={search} onChange={changeSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
+        <SearchField inputRef={searchInput} value={search} onChange={changeSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
       </div>
       <div className="workspace-audit-controls">
         {scope != null && <div className="workspace-scope">{scope}</div>}
@@ -263,6 +268,15 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPag
               allStatuses.current?.focus();
             }}>
               查看范围内全部状态
+            </button>
+          )}
+          {searchMiss && (
+            <button type="button" className="text-btn" onClick={() => {
+              changeSearch("");
+              changeFilter("all");
+              searchInput.current?.focus();
+            }}>
+              清除搜索和状态筛选
             </button>
           )}
         </div>
@@ -514,6 +528,7 @@ export function ConversationsPage({
   blocked,
 }: ConversationsPageProps) {
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const checksInput = useRef<HTMLInputElement>(null);
   const composerId = useId();
   const query = search.trim().toLocaleLowerCase();
@@ -548,6 +563,7 @@ export function ConversationsPage({
     conversation.conversationId.toLocaleLowerCase() === query,
   );
   const revealChecks = hiddenChecks > 0 && (!visible.length || hiddenExactCheck);
+  const searchMiss = !!query && conversations.length > 0 && matching.length === 0;
   const node = selected ? nodeFor(selected) : undefined;
   const verification = selected ? isVerificationConversation(selected) : false;
   const isBlocked = !!selected && blocked(selected.machineId, node?.nodeId);
@@ -594,7 +610,7 @@ export function ConversationsPage({
                     : "";
 
   const searchField = (
-    <SearchField value={search} onChange={setSearch} label="搜索会话"
+    <SearchField inputRef={searchInput} value={search} onChange={setSearch} label="搜索会话"
       placeholder={auditOnly ? "搜索会话、来源或原会话 ID…" : "搜索会话或来源…"} />
   );
   const checksFilter = (
@@ -633,6 +649,14 @@ export function ConversationsPage({
                 checksInput.current?.focus();
               }}>
                 显示匹配的连接验证记录
+              </button>
+            )}
+            {searchMiss && (
+              <button type="button" className="text-btn" onClick={() => {
+                setSearch("");
+                searchInput.current?.focus();
+              }}>
+                清除搜索
               </button>
             )}
           </div>

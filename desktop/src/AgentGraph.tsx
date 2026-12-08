@@ -256,6 +256,7 @@ export default function AgentGraph(props:Props){
   const capabilityError=relationCapabilityError(state.draft,nodes,state.base);
   function removeEdge(){if(!selectedEdge||locked||selectedEdge.data.removed)return;if(editor.edit(r=>({...r,memberIds:r.memberIds.filter(id=>id!==selectedEdge.target)}))){setEdge(null);notify('已移除授权草稿，保存后生效。');}}
   const draftLeader=nodes.find(n=>n.nodeId===state.draft.leaderId);
+  const leaderOnGraph=flowNodes.find(n=>n.type==='agent'&&n.id===state.draft.leaderId);
   const relationStatus=state.relationPending?'原授权保存待核对':editor.conflict?'授权修订冲突':editor.dirty?'授权草稿待保存':'无未保存的授权更改';
   return <section className={'agent-graph-panel '+(props.hidden?'graph-hidden':'')} aria-label="机器分组节点图" data-key-source={keySource||''} data-key-target={keyTarget||''} data-draft-members={state.draft.memberIds.join(',')}>
     <div className="graph-toolbar">
@@ -282,7 +283,7 @@ export default function AgentGraph(props:Props){
       <div className="graph-navigation">
         <div className="graph-navigation-actions" role="group" aria-label="定位与整理">
           <button className="btn small" onClick={()=>void flow?.fitView({padding:.12,maxZoom:1})}><Maximize size={14}/>适配全图</button>
-          <button className="btn small" disabled={!state.draft.leaderId} onClick={()=>void flow?.fitView({nodes:flowNodes.filter(n=>n.id===state.draft.leaderId),maxZoom:1})}>定位主节点</button>
+          <button className="btn small" disabled={!leaderOnGraph} onClick={()=>{if(leaderOnGraph)void flow?.fitView({nodes:[leaderOnGraph],maxZoom:1});}}>定位主节点</button>
           <button className="text-btn" disabled={layoutLocked} onClick={()=>{editor.move(l=>({...l,groups:Object.fromEntries(Object.entries(arrangedGroups).filter(([id])=>!id.startsWith('draft-'))),nodes:arrangedNodes}));void flow?.fitView({padding:.12,maxZoom:1});}}><LayoutGrid size={14}/>自动整理</button>
         </div>
         <div className="graph-zoom" role="group" aria-label="画布缩放">

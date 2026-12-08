@@ -49,7 +49,7 @@ const count = (names, root) => {
     await expect(page.getByRole("status").filter({ hasText: "正在加载小队设置" })).toBeVisible();
   } finally { release(); }
   await expect(page.getByRole("heading", { name: "小队设置", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "尚未登记小队智能体" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "暂无可用的小队智能体" })).toBeVisible();
   const later = new Set([...names].filter(file => !initial.has(file)));
   assert.ok([...later].some(file => chunk.test(file)), "TeamWorkspace chunk missing on first visit");
   report.scripts.teamVisit = count(later, current);
