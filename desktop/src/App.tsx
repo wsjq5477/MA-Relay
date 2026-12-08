@@ -2,6 +2,7 @@ import {
   useState,
   useEffect,
   useRef,
+  useMemo,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -2622,11 +2623,19 @@ function timelineRows(
   });
 }
 
+const TIMELINE_PAGE_SIZE = 200;
+
 function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
   const [filter, setFilter] = useState<TimelineFilter>("all");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const searchControl = useRef<HTMLInputElement>(null);
-  const rows = timelineRows(events, filter, search);
+  const rows = useMemo(() => timelineRows(events, filter, search), [events, filter, search]);
+  const lastPage = Math.max(0, Math.ceil(rows.length / TIMELINE_PAGE_SIZE) - 1);
+  const currentPage = Math.min(page, lastPage);
+  if (currentPage !== page) setPage(currentPage);
+  const start = currentPage * TIMELINE_PAGE_SIZE;
+  const visibleRows = rows.slice(start, start + TIMELINE_PAGE_SIZE);
 
   return (
     <section className="task-timeline" aria-label="执行事件">
@@ -2635,7 +2644,10 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
           <select
             aria-label="筛选事件类型"
             value={filter}
-            onChange={(e) => setFilter(e.target.value as TimelineFilter)}
+            onChange={(e) => {
+              setFilter(e.target.value as TimelineFilter);
+              setPage(0);
+            }}
           >
             <option value="all">全部事件</option>
             <option value="activity">进度与输出</option>
@@ -2647,7 +2659,10 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
             aria-label="搜索执行事件"
             placeholder="搜索工具名、事件类型或说明…"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
           />
           {(filter !== "all" || search) && (
             <button
@@ -2656,6 +2671,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
               onClick={() => {
                 setFilter("all");
                 setSearch("");
+                setPage(0);
                 searchControl.current?.focus();
               }}
             >
@@ -2669,11 +2685,41 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
           ? "暂无执行事件。"
           : rows.length === 0
             ? `没有匹配的执行事件。共 ${events.length} 条。`
-            : `显示 ${rows.length} 条，共 ${events.length} 条。`}
+            : lastPage > 0
+              ? `显示第 ${start + 1}–${start + visibleRows.length} 条，符合筛选 ${rows.length} 条，共 ${events.length} 条。`
+              : `显示 ${rows.length} 条，共 ${events.length} 条。`}
       </p>
-      {rows.length > 0 && (
+      {lastPage > 0 && (
+        <div className="task-timeline-controls" role="group" aria-label="执行事件分页">
+          <button
+            type="button"
+            className="btn small"
+            aria-disabled={currentPage === 0}
+            onClick={() => setPage(Math.max(0, currentPage - 1))}
+          >
+            上一页
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            aria-disabled={currentPage === lastPage}
+            onClick={() => setPage(Math.min(lastPage, currentPage + 1))}
+          >
+            下一页
+          </button>
+          <button
+            type="button"
+            className="btn small"
+            aria-disabled={currentPage === lastPage}
+            onClick={() => setPage(lastPage)}
+          >
+            跳到最新
+          </button>
+        </div>
+      )}
+      {visibleRows.length > 0 && (
         <div className="event-list">
-          {rows.map(({ seq, timestamp, label, text }) => (
+          {visibleRows.map(({ seq, timestamp, label, text }) => (
             <div className="event" key={seq}>
               <span className="event-dot" />
               <div>

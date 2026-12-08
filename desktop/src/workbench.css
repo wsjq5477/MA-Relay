@@ -1401,3 +1401,8 @@
   color: var(--secondary);
   font-size: 13px;
 }
+
+.task-timeline-controls button[aria-disabled="true"] {
+  opacity: 0.48;
+  cursor: default;
+}

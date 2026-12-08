@@ -46,7 +46,7 @@ async function navigate(label) {
     .click();
 }
 
-async function checkTaskTimeline() {
+async function checkTaskTimeline(compareBaseline = false) {
   const longHistory = [
     { kind: "accepted" },
     { kind: "started" },
@@ -69,7 +69,17 @@ async function checkTaskTimeline() {
     "preview-task-3": failure,
   };
   const stamp = Date.parse("2026-12-08T03:00:00Z");
+  const streamText = (number) => `${number <= 201 ? "First batch · " : ""}Stream entry ${number}.`;
+  const stream = Array.from({ length: 5000 }, (_, index) => ({
+    kind: "progress", text: streamText(index + 1),
+  }));
+  let appended = false;
+  function advanceStream(task) {
+    task.updatedAt = new Date(Date.parse(task.updatedAt) + 1000).toISOString();
+    task.lastSeq = stream.length;
+  }
   const timelinePage = await browser.newPage();
+  timelinePage.on("pageerror", (error) => report.pageErrors.push(error.message));
   const origin = new URL(preview.url).origin;
   const calls = [];
   const external = [];
@@ -85,10 +95,18 @@ async function checkTaskTimeline() {
 
       const { method, params } = route.request().postDataJSON();
       calls.push({ method, params });
-      if (method !== "ipc" || params.op !== "task") return route.continue();
+      const taskRead = method === "ipc" && params.op === "task";
+      const streamSnapshot = method === "snapshot" && appended;
+      if (!taskRead && !streamSnapshot) return route.continue();
 
       const response = await route.fetch();
       const reply = await response.json();
+      if (streamSnapshot) {
+        const task = reply.result.tasks.find(({ taskId }) => taskId === "preview-task-1");
+        assert.ok(task);
+        advanceStream(task);
+        return route.fulfill({ response, json: reply });
+      }
       const entries = eventsById[params.taskId];
       assert.ok(reply.ok && entries);
       assert.equal(reply.result.taskId, params.taskId);
@@ -97,15 +115,17 @@ async function checkTaskTimeline() {
         timestamp: new Date(stamp + index * 1000).toISOString(),
         event,
       }));
-      return route.fulfill({
-        response,
-        json: { ...reply, result: { ...reply.result, events, lastSeq: events.length } },
-      });
+      const result = { ...reply.result, events, lastSeq: events.length };
+      if (appended && params.taskId === "preview-task-1") advanceStream(result);
+      return route.fulfill({ response, json: { ...reply, result } });
     });
 
-    await timelinePage.goto(preview.url);
-    await timelinePage.locator(".sidebar")
-      .getByRole("button", { name: "执行审计", exact: true }).click();
+    async function goToAudit(url) {
+      await timelinePage.goto(url);
+      await timelinePage.locator(".sidebar")
+        .getByRole("button", { name: "执行审计", exact: true }).click();
+    }
+    await goToAudit(preview.url);
 
     const detail = timelinePage.getByRole("dialog", { name: "任务详情" });
     const timeline = detail.getByRole("region", { name: "执行事件" });
@@ -142,6 +162,7 @@ async function checkTaskTimeline() {
     await expect(rows.locator("pre")).toHaveText(["连接中断，等待沿原请求核对执行结果。"]);
     await detail.getByRole("button", { name: "清除事件筛选" }).click();
     await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
     await expect(filter).toHaveValue("all");
     await expect(rows).toHaveCount(126);
     await expect(requestId).toHaveText("preview-request-1");
@@ -158,6 +179,62 @@ async function checkTaskTimeline() {
     await filter.selectOption("outcomes");
     await search.fill(" CODE 2 ");
     await expect(rows.locator("pre")).toHaveText(["Adapter exited with code 2"]);
+    await close.click();
+
+    eventsById["preview-task-1"] = stream;
+    const evidence = report.largeTaskTimeline = { fixtureEvents: stream.length, before: null };
+    const countDOM = async () => ({
+      rows: await rows.count(),
+      rowElements: await timeline.locator(".event-list *").count(),
+    });
+    if (compareBaseline && process.env.AGENTBRIDGE_UI_BASELINE) {
+      await goToAudit(new URL("/__before/", preview.url).href);
+      await open(1, 5000);
+      evidence.before = await countDOM();
+      assert.deepEqual(evidence.before, { rows: 5000, rowElements: 25000 });
+      await goToAudit(preview.url);
+    } else if (compareBaseline) {
+      report.unverified.push("Task timeline baseline DOM counts require --task-timeline-only with the original renderer build");
+    }
+
+    await open(1, 200);
+    evidence.after = await countDOM();
+    assert.deepEqual(evidence.after, { rows: 200, rowElements: 1000 });
+    await expect(status).toHaveText("显示第 1–200 条，符合筛选 5000 条，共 5000 条。");
+    await expect(rows.first().locator("pre")).toHaveText(streamText(1));
+    await expect(rows.last().locator("pre")).toHaveText(streamText(200));
+    const next = timeline.getByRole("button", { name: "下一页", exact: true });
+    const previous = timeline.getByRole("button", { name: "上一页", exact: true });
+    await next.press("Enter");
+    await expect(rows.first().locator("pre")).toHaveText(streamText(201));
+
+    stream.push({ kind: "progress", text: streamText(5001) });
+    appended = true;
+    await expect(status).toHaveText("显示第 201–400 条，符合筛选 5001 条，共 5001 条。");
+    await expect(rows).toHaveCount(200);
+    await expect(rows.first().locator("pre")).toHaveText(streamText(201));
+    await expect(rows.last().locator("pre")).toHaveText(streamText(400));
+    await expect(next).toBeFocused();
+    const latest = timeline.getByRole("button", { name: "跳到最新", exact: true });
+    await latest.press("Enter");
+    await expect(rows.locator("pre")).toHaveText([streamText(5001)]);
+    await expect(latest).toBeFocused();
+    await search.fill("  ENTRY 5001.  ");
+    await expect(rows.locator("pre")).toHaveText([streamText(5001)]);
+    await expect(search).toBeFocused();
+    await expect(requestId).toHaveText("preview-request-1");
+
+    await search.fill(" FIRST BATCH ");
+    await expect(rows).toHaveCount(200);
+    await next.press("Enter");
+    await expect(rows.locator("pre")).toHaveText([streamText(201)]);
+    await expect(next).toHaveAttribute("aria-disabled", "true");
+    await expect(next).toBeFocused();
+    await previous.press("Enter");
+    await expect(rows).toHaveCount(200);
+    await expect(previous).toBeFocused();
+    report.checks.push("Task timeline: 5,000 loaded events, bounded DOM, ordered keyboard paging, append stability, and search beyond the visible page");
+
     assert.deepEqual(external, []);
     assert.deepEqual(calls.filter(({ method, params }) =>
       method === "ipc" ? params.op !== "task" :
@@ -1001,6 +1078,12 @@ async function checkContrast(theme, audit = false, targetPage = page) {
   browser = await chromium.launch({ ...(process.env.AGENTBRIDGE_TEST_CHROMIUM ? {executablePath: process.env.AGENTBRIDGE_TEST_CHROMIUM} : {channel: "msedge"}), headless: true });
   report.browserVersion = browser.version();
   report.nodeVersion = process.version;
+  if (process.argv.includes("--task-timeline-only")) {
+    await checkTaskTimeline(true);
+    assert.deepEqual(report.pageErrors, []);
+    report.status = "passed";
+    return;
+  }
   if (!captureOnly) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
