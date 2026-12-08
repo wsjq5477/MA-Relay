@@ -262,27 +262,29 @@ export default function AgentGraph(props:Props){
   nodeActions.current={main,keyboard,move,start:props.start,configure:props.configure,attach:props.attach,addAgent:props.addAgent,nodeAction:props.nodeAction,warning:notify};
   // Coordinate updates must not replace every card's data and rerender all
   // machines/tools. Stable callbacks dispatch through the latest editor state.
-  const machineData=useMemo(()=>new Map(machines.map(m=>[m.machineId,{machine:m,hostName:machineById(m.parentMachineId||'')?.name,count:nodes.filter(n=>n.machineId===m.machineId).length,browseLocked:props.busy,managementLocked:props.busy||!!metadataReasonFor(m.machineId)||!props.managementSupported||!m.online||props.blocked(m.machineId),machineName:metadataReasonFor(m.machineId),addAgent:(m:Machine)=>nodeActions.current.addAgent(m),locked:layoutLocked,move:(...args:Parameters<typeof move>)=>nodeActions.current.move(...args)}])),[machines,nodes,layoutLocked,props.managementReason,props.busy,props.managementSupported,props.blocked]);
-  const toolData=useMemo(()=>new Map(nodes.map(n=>[n.nodeId,{node:n,configurationOnly:props.configurationOnly,machineName:machineById(n.machineId)?.name,configure:(node:AgentNode)=>nodeActions.current.configure?.(node),executionReason:props.executionReason?.(n.machineId,n.nodeId),keyboardTarget:keyTarget===n.nodeId,role:n.nodeId===state.draft.leaderId?'主 Agent':state.draft.memberIds.includes(n.nodeId)?'子 Agent':'节点',locked:executionLocked||props.blocked(n.machineId,n.nodeId),managementReason:metadataReasonFor(n.machineId,n.nodeId),managementLocked:executionLocked||!!metadataReasonFor(n.machineId,n.nodeId)||!props.managementSupported||props.blocked(n.machineId,n.nodeId),nodeAction:(n:AgentNode,a:NodeAction)=>nodeActions.current.nodeAction(n,a),relationReason:relationReasonFor(n),sourceLocked:locked||!n.connected||!canCallBridge(n),relationLocked:!!relationReasonFor(n)||!canExecuteNode(n)||n.busy, start:(node:AgentNode)=>nodeActions.current.start?.(node),attach:(id:string)=>nodeActions.current.attach(id),setMain:(id:string)=>nodeActions.current.main(id),keyboard:(...args:Parameters<typeof keyboard>)=>nodeActions.current.keyboard(...args),move:(...args:Parameters<typeof move>)=>nodeActions.current.move(...args),warning:(message:string)=>nodeActions.current.warning(message)}])),[machines,nodes,state.draft,locked,executionLocked,keyTarget,props.blocked,props.managementSupported,props.managementReason,props.executionReason,props.relationReason,props.configurationOnly,editor.layoutAvailable]);
-  const flowNodes=useMemo<FlowNode[]>(()=>[
+  const machineData=useMemo(()=>mountCanvas?new Map(machines.map(m=>[m.machineId,{machine:m,hostName:machineById(m.parentMachineId||'')?.name,count:nodes.filter(n=>n.machineId===m.machineId).length,browseLocked:props.busy,managementLocked:props.busy||!!metadataReasonFor(m.machineId)||!props.managementSupported||!m.online||props.blocked(m.machineId),machineName:metadataReasonFor(m.machineId),addAgent:(m:Machine)=>nodeActions.current.addAgent(m),locked:layoutLocked,move:(...args:Parameters<typeof move>)=>nodeActions.current.move(...args)}])):null,[mountCanvas,machines,nodes,layoutLocked,props.managementReason,props.busy,props.managementSupported,props.blocked]);
+  const toolData=useMemo(()=>mountCanvas?new Map(nodes.map(n=>[n.nodeId,{node:n,configurationOnly:props.configurationOnly,machineName:machineById(n.machineId)?.name,configure:(node:AgentNode)=>nodeActions.current.configure?.(node),executionReason:props.executionReason?.(n.machineId,n.nodeId),keyboardTarget:keyTarget===n.nodeId,role:n.nodeId===state.draft.leaderId?'主 Agent':state.draft.memberIds.includes(n.nodeId)?'子 Agent':'节点',locked:executionLocked||props.blocked(n.machineId,n.nodeId),managementReason:metadataReasonFor(n.machineId,n.nodeId),managementLocked:executionLocked||!!metadataReasonFor(n.machineId,n.nodeId)||!props.managementSupported||props.blocked(n.machineId,n.nodeId),nodeAction:(n:AgentNode,a:NodeAction)=>nodeActions.current.nodeAction(n,a),relationReason:relationReasonFor(n),sourceLocked:locked||!n.connected||!canCallBridge(n),relationLocked:!!relationReasonFor(n)||!canExecuteNode(n)||n.busy, start:(node:AgentNode)=>nodeActions.current.start?.(node),attach:(id:string)=>nodeActions.current.attach(id),setMain:(id:string)=>nodeActions.current.main(id),keyboard:(...args:Parameters<typeof keyboard>)=>nodeActions.current.keyboard(...args),move:(...args:Parameters<typeof move>)=>nodeActions.current.move(...args),warning:(message:string)=>nodeActions.current.warning(message)}])):null,[mountCanvas,machines,nodes,state.draft,locked,executionLocked,keyTarget,props.blocked,props.managementSupported,props.managementReason,props.executionReason,props.relationReason,props.configurationOnly,editor.layoutAvailable]);
+  const flowNodes=useMemo<FlowNode[]>(()=>mountCanvas&&machineData&&toolData?[
     ...sortedMachines.map(m=>({id:'machine:'+m.machineId,type:'machine' as const,position:dragPositions?.get('machine:'+m.machineId)||state.layout.groups[m.machineId]||defaultGroups[m.machineId]!,dragHandle:'.graph-machine',draggable:!layoutLocked,selectable:false,width,height:150+Math.max(1,nodes.filter(n=>n.machineId===m.machineId).length)*155,measured:measurements['machine:'+m.machineId],data:machineData.get(m.machineId)!})),
     ...nodes.filter(n=>machineById(n.machineId)).map(n=>({id:n.nodeId,type:'agent' as const,parentId:'machine:'+n.machineId,extent:'parent' as const,position:dragPositions?.get(n.nodeId)||state.layout.nodes[n.nodeId]||defaultNodes[n.nodeId]!,draggable:!layoutLocked,selected:selection===n.nodeId,ariaLabel:machineById(n.machineId)?.name+' / '+n.name,width:nodeWidth,height:nodeHeight,measured:measurements[n.nodeId],data:toolData.get(n.nodeId)!}))
-  ],[machines,nodes,state.layout,layoutLocked,selection,machineData,toolData,measurements,dragPositions]);
+  ]:[],[mountCanvas,machines,nodes,state.layout,layoutLocked,selection,machineData,toolData,measurements,dragPositions]);
   const confirmed=state.base.revision>relation.revision?state.base:relation;
   // Machines precede Agents. Keep the first match for each parent ID.
-  const parentPositions=new Map<string,Point>();
-  for(const n of flowNodes){
+  const parentPositions=mountCanvas?new Map<string,Point>():null;
+  if(parentPositions)for(const n of flowNodes){
     if(n.type!=='machine')break;
     if(!parentPositions.has(n.id))parentPositions.set(n.id,n.position);
   }
-  const obstacleKey=flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=parentPositions.get(n.parentId!)!;return [n.id,parent.x+n.position.x,parent.y+n.position.y].join(':');}).join('|');
-  const obstacles=useMemo<Obstacle[]>(()=>flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=parentPositions.get(n.parentId!)!;return {x:parent.x+n.position.x,y:parent.y+n.position.y,width:nodeWidth,height:nodeHeight};}),[obstacleKey]);
-  const savedEdges=confirmed.leaderId?confirmed.memberIds.map(id=>({source:confirmed.leaderId!,target:id})):[],draftEdges=state.draft.leaderId?state.draft.memberIds.map(id=>({source:state.draft.leaderId!,target:id})):[];
-  const edges=[...savedEdges,...draftEdges.filter(e=>!savedEdges.some(s=>s.source===e.source&&s.target===e.target))].filter(e=>nodes.some(n=>n.nodeId===e.source)&&nodes.some(n=>n.nodeId===e.target)).map(e=>{
-    const added=!savedEdges.some(s=>s.source===e.source&&s.target===e.target),removed=!draftEdges.some(s=>s.source===e.source&&s.target===e.target);
-    const id=e.source+'->'+e.target,offline=!nodes.find(n=>n.nodeId===e.target)?.online;
-    return {id,...e,type:'routed',zIndex:2,sourceHandle:'output',targetHandle:'input',selected:edge===id,focusable:true,ariaLabel:'允许委派 '+nodes.find(n=>n.nodeId===e.source)?.name+' 到 '+nodes.find(n=>n.nodeId===e.target)?.name+(added?' 待保存':removed?' 待移除':''),label:added?'待保存':removed?'待移除':offline?'授权已保存 · 离线':'授权已保存',markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:removed?'var(--red)':offline?'var(--muted)':'var(--orange)',strokeDasharray:added||removed?'6 4':undefined},data:{removed,obstacles}};
-  });
+  const obstacleKey=parentPositions?flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=parentPositions.get(n.parentId!)!;return [n.id,parent.x+n.position.x,parent.y+n.position.y].join(':');}).join('|'):'';
+  const obstacles=useMemo<Obstacle[]>(()=>parentPositions?flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=parentPositions.get(n.parentId!)!;return {x:parent.x+n.position.x,y:parent.y+n.position.y,width:nodeWidth,height:nodeHeight};}):[],[mountCanvas,obstacleKey]);
+  const edges=mountCanvas?(()=>{
+    const savedEdges=confirmed.leaderId?confirmed.memberIds.map(id=>({source:confirmed.leaderId!,target:id})):[],draftEdges=state.draft.leaderId?state.draft.memberIds.map(id=>({source:state.draft.leaderId!,target:id})):[];
+    return [...savedEdges,...draftEdges.filter(e=>!savedEdges.some(s=>s.source===e.source&&s.target===e.target))].filter(e=>nodes.some(n=>n.nodeId===e.source)&&nodes.some(n=>n.nodeId===e.target)).map(e=>{
+      const added=!savedEdges.some(s=>s.source===e.source&&s.target===e.target),removed=!draftEdges.some(s=>s.source===e.source&&s.target===e.target);
+      const id=e.source+'->'+e.target,offline=!nodes.find(n=>n.nodeId===e.target)?.online;
+      return {id,...e,type:'routed',zIndex:2,sourceHandle:'output',targetHandle:'input',selected:edge===id,focusable:true,ariaLabel:'允许委派 '+nodes.find(n=>n.nodeId===e.source)?.name+' 到 '+nodes.find(n=>n.nodeId===e.target)?.name+(added?' 待保存':removed?' 待移除':''),label:added?'待保存':removed?'待移除':offline?'授权已保存 · 离线':'授权已保存',markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:removed?'var(--red)':offline?'var(--muted)':'var(--orange)',strokeDasharray:added||removed?'6 4':undefined},data:{removed,obstacles}};
+    });
+  })():[];
   function commitPositions(positions:Map<string,Point>){
     if(!positions.size)return;
     editor.move(l=>{
@@ -353,6 +355,7 @@ export default function AgentGraph(props:Props){
   function removeEdge(){if(!selectedEdge||locked||selectedEdge.data.removed)return;if(editor.edit(r=>({...r,memberIds:r.memberIds.filter(id=>id!==selectedEdge.target)}))){setEdge(null);notify('已移除授权草稿，保存后生效。');}}
   const draftLeader=nodes.find(n=>n.nodeId===state.draft.leaderId);
   const leaderOnGraph=flowNodes.find(n=>n.type==='agent'&&n.id===state.draft.leaderId);
+  const canLocateLeader=mountCanvas?!!leaderOnGraph:nodes.some(n=>n.nodeId===state.draft.leaderId&&!!machineById(n.machineId));
   const relationStatus=state.relationPending?'原授权保存待核对':editor.conflict?'授权修订冲突':editor.dirty?'授权草稿待保存':'无未保存的授权更改';
   return <section className={'agent-graph-panel '+(props.hidden?'graph-hidden':'')} aria-label="机器分组节点图" data-key-source={keySource||''} data-key-target={keyTarget||''} data-draft-members={state.draft.memberIds.join(',')}>
     <div className="graph-toolbar">
@@ -379,7 +382,7 @@ export default function AgentGraph(props:Props){
       <div className="graph-navigation">
         <div className="graph-navigation-actions" role="group" aria-label="定位与整理">
           <button className="btn small" onClick={()=>void flow?.fitView({padding:.12,maxZoom:1})}><Maximize size={14}/>适配全图</button>
-          <button className="btn small" disabled={!leaderOnGraph} onClick={()=>{if(leaderOnGraph)void flow?.fitView({nodes:[leaderOnGraph],maxZoom:1});}}>定位主节点</button>
+          <button className="btn small" disabled={!canLocateLeader} onClick={()=>{if(leaderOnGraph)void flow?.fitView({nodes:[leaderOnGraph],maxZoom:1});}}>定位主节点</button>
           <button className="text-btn" disabled={layoutLocked} onClick={()=>{editor.move(l=>({...l,groups:Object.fromEntries(Object.entries(arrangedGroups).filter(([id])=>!id.startsWith('draft-'))),nodes:arrangedNodes}));void flow?.fitView({padding:.12,maxZoom:1});}}><LayoutGrid size={14}/>自动整理</button>
         </div>
         <div className="graph-zoom" role="group" aria-label="画布缩放">
