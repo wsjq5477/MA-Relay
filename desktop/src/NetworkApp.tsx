@@ -26,7 +26,7 @@ import MachineInventory from "./MachineInventory";
 import { matchesDelegation } from "./delegation-evidence";
 import AgentConfigurationDialog from './AgentConfigurationDialog';
 import AgentIcon from "./AgentIcon";
-import { TasksPage, ConversationsPage, SettingsPage } from "./WorkspacePages";
+import { TasksPage, ConversationsPage, SettingsPage, type ExecutionAuditStatus } from "./WorkspacePages";
 import {useGraphRecovery,mergeRecoveryRows,executionRecoveryReason,relationRecoveryReason,querySummaryText,type ManagementLane} from './management-recovery';
 import { useNodeManagement, type NodeAction } from "./node-management";
 import type {
@@ -95,6 +95,28 @@ const nodeStatus = (n: AgentNode) =>
                 : n.lastError
                   ? "最近执行失败"
                   : "已接入");
+type WorkspaceView = {
+  directory: string;
+  machineFilter: string;
+  machineQuery: string;
+  taskQuery: string;
+  taskStatus: ExecutionAuditStatus;
+  conversationQuery: string;
+  showChecks: boolean;
+};
+
+function initialWorkspaceView(directory: string): WorkspaceView {
+  return {
+    directory,
+    machineFilter: "all",
+    machineQuery: "",
+    taskQuery: "",
+    taskStatus: "all",
+    conversationQuery: "",
+    showChecks: false,
+  };
+}
+
 export default function NetworkApp() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
     [page, setPage] = useState<Page>("machines"),
@@ -104,15 +126,26 @@ export default function NetworkApp() {
     [loading, setLoading] = useState(true);
   const [preferences, setPreferences] = useState<Preferences | null>(null),
     [preferencesFailed, setPreferencesFailed] = useState(false),
-    [journal, setJournal] = useState<Journal[]>([]),
-    [machineFilter, setMachineFilter] = useState("all");
+    [journal, setJournal] = useState<Journal[]>([]);
   const data = snapshot ?? empty;
+  const [storedView, setWorkspaceView] = useState(() => initialWorkspaceView(data.directory));
+  const view = storedView.directory === data.directory
+    ? storedView
+    : initialWorkspaceView(data.directory);
+  if (view !== storedView) setWorkspaceView(view);
+  const { machineFilter, machineQuery, showChecks } = view;
+  function updateWorkspaceView(controls: Partial<Omit<WorkspaceView, "directory">>) {
+    setWorkspaceView(previous => previous.directory === data.directory
+      ? { ...previous, ...controls }
+      : previous);
+  }
+  const setMachineFilter = (value: string) => updateWorkspaceView({ machineFilter: value });
+  const setMachineQuery = (value: string) => updateWorkspaceView({ machineQuery: value });
   const snapshotReady = snapshot !== null;
   const prefs = preferences ?? defaultPreferences;
   const privateDirectoryFailure = privateDirectoryStatus(error?.code);
   const [conversation, setConversation] = useState<Conversation | null>(null),
-    [task, setTask] = useState<Task | null>(null),
-    [showChecks, setShowChecks] = useState(false);
+    [task, setTask] = useState<Task | null>(null);
   const [conversationRead,setConversationRead]=useState<DetailRead|null>(null),
     [taskRead,setTaskRead]=useState<DetailRead|null>(null);
   const detailJobs=useRef(new Set<string>()),conversationMachine=useRef<string|undefined>(undefined),taskMachine=useRef<string|undefined>(undefined);
@@ -135,7 +168,6 @@ export default function NetworkApp() {
     return()=>cancelAnimationFrame(frame);
   },[page,settingsSection]);
   const stopping = useRef(false);
-  const [machineQuery, setMachineQuery] = useState("");
   const [graphExecutionLocked, setGraphExecutionLocked] = useState(true);
   const executionLocked = busy || !!error || loading || graphExecutionLocked;
   const machineSearch = useRef<HTMLInputElement>(null);
@@ -864,6 +896,12 @@ export default function NetworkApp() {
           nodeFor={nodeFor}
           onOpen={(t) => void openTask(t)}
           auditOnly
+          auditControls={{
+            search: view.taskQuery,
+            status: view.taskStatus,
+            onSearchChange: value => updateWorkspaceView({ taskQuery: value }),
+            onStatusChange: value => updateWorkspaceView({ taskStatus: value }),
+          }}
         />
       )}
       {snapshotReady && page === "conversations" && (
@@ -875,7 +913,11 @@ export default function NetworkApp() {
           detailRead={conversationRead}
           onReload={()=>void refresh()}
           showChecks={showChecks}
-          onShowChecks={setShowChecks}
+          onShowChecks={value => updateWorkspaceView({ showChecks: value })}
+          searchControl={{
+            value: view.conversationQuery,
+            onChange: value => updateWorkspaceView({ conversationQuery: value }),
+          }}
           machineName={machineName}
           nodeFor={nodeFor}
           onOpen={(c) => void openConversation(c)}

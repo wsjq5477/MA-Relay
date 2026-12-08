@@ -173,6 +173,12 @@ export interface TasksPageProps extends SourceProps {
   onOpen: (task: Task) => void;
   onNew?: () => void;
   auditOnly?: boolean;
+  auditControls?: {
+    search: string;
+    status: ExecutionAuditStatus;
+    onSearchChange: (value: string) => void;
+    onStatusChange: (value: ExecutionAuditStatus) => void;
+  };
 }
 
 const auditPageSize = 50;
@@ -184,16 +190,22 @@ const auditFilters = [
   { id: "stopped", label: "失败或取消" },
 ] as const;
 
-function auditGroup(task: Task): typeof auditFilters[number]["id"] {
+export type ExecutionAuditStatus = (typeof auditFilters)[number]["id"];
+
+function auditGroup(task: Task): ExecutionAuditStatus {
   if (task.status === "unknown" || (task.waiting && !isTerminal(task))) return "attention";
   if (task.status === "succeeded") return "finished";
   if (isTerminal(task)) return "stopped";
   return "active";
 }
 
-function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPageProps) {
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<typeof auditFilters[number]["id"]>("all");
+function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditControls }: TasksPageProps) {
+  const [localSearch, setLocalSearch] = useState("");
+  const [localFilter, setLocalFilter] = useState<ExecutionAuditStatus>("all");
+  const search = auditControls?.search ?? localSearch;
+  const filter = auditControls?.status ?? localFilter;
+  const setSearch = auditControls?.onSearchChange ?? setLocalSearch;
+  const setFilter = auditControls?.onStatusChange ?? setLocalFilter;
   const [limit, setLimit] = useState(auditPageSize);
   const searchInput = useRef<HTMLInputElement>(null);
   const allStatuses = useRef<HTMLButtonElement>(null);
@@ -491,6 +503,7 @@ export interface ConversationsPageProps extends SourceProps {
   onReload?: () => void;
   conversations: Conversation[];
   scope?: ReactNode;
+  searchControl?: { value: string; onChange: (value: string) => void };
   selected: Conversation | null;
   showChecks: boolean;
   onShowChecks: (value: boolean) => void;
@@ -511,6 +524,7 @@ export function ConversationsPage({
   detailRead,
   onReload,
   scope,
+  searchControl,
   selected: requested,
   showChecks,
   onShowChecks,
@@ -527,7 +541,9 @@ export function ConversationsPage({
   executionLocked = false,
   blocked,
 }: ConversationsPageProps) {
-  const [search, setSearch] = useState("");
+  const [localSearch, setLocalSearch] = useState("");
+  const search = searchControl?.value ?? localSearch;
+  const setSearch = searchControl?.onChange ?? setLocalSearch;
   const searchInput = useRef<HTMLInputElement>(null);
   const checksInput = useRef<HTMLInputElement>(null);
   const composerId = useId();

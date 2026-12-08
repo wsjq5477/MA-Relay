@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Bot,
@@ -72,18 +72,31 @@ const machineKind = (machine: Machine) =>
         ? "SSH · Linux"
         : "Linux 本机";
 
-function nodeState(node: AgentNode): { label: string; tone: Tone } {
+function nodeState(node: AgentNode): {
+  label: string;
+  tone: Tone;
+  needsAttention?: boolean;
+} {
   const ssh=sshNodeState(node);if(ssh)return {label:ssh,tone:node.errorCode?'warning':'neutral'};
   if (!node.online) return { label: "机器离线", tone: "neutral" };
-  if (node.status === "upgrade_required") return {label:"后台需要升级",tone:"warning"};
-  if (node.status === "version_incompatible") return {label:"版本不兼容，需要 OpenCode 2.x",tone:"danger"};
-  if (node.status === "needs_check") return {label:"需要检查原生 API",tone:"warning"};
-  if (node.status === "configuration_required") return {label:dshServicePendingLabel,tone:"neutral"};
+  if (node.status === "upgrade_required")
+    return { label: "后台需要升级", tone: "warning", needsAttention: true };
+  if (node.status === "version_incompatible")
+    return { label: "版本不兼容，需要 OpenCode 2.x", tone: "danger", needsAttention: true };
+  if (node.status === "needs_check")
+    return { label: "需要检查原生 API", tone: "warning", needsAttention: true };
+  if (node.status === "configuration_required")
+    return { label: dshServicePendingLabel, tone: "neutral", needsAttention: true };
   if (node.status === "tool_error")
-    return { label: "工具检查异常", tone: "danger" };
+    return { label: "工具检查异常", tone: "danger", needsAttention: true };
   if (!canExecuteNode(node))
     return { label: "尚未支持执行", tone: "neutral" };
-  if (!node.connected) return { label: "已发现，待接入", tone: "neutral" };
+  if (!node.connected)
+    return {
+      label: "已发现，待接入",
+      tone: "neutral",
+      needsAttention: node.status === "discovered",
+    };
   if (node.unconfirmed || node.uncertain)
     return { label: "原执行待核对", tone: "warning" };
   if (node.waiting) return { label: "等待你处理", tone: "warning" };
@@ -95,6 +108,7 @@ function nodeState(node: AgentNode): { label: string; tone: Tone } {
 }
 
 export default function MachineInventory(props: Props) {
+  const [attentionOnly, setAttentionOnly] = useState(false);
   const menuRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
@@ -130,7 +144,7 @@ export default function MachineInventory(props: Props) {
   const query = props.query.trim().toLocaleLowerCase();
   const machines = props.machines.filter((machine) => !machine.removed);
   const nodes = props.nodes.filter((node) => !node.removed);
-  const groups = machines
+  const scopedGroups = machines
     .filter(
       (machine) => props.filter === "all" || machine.machineId === props.filter,
     )
@@ -147,35 +161,39 @@ export default function MachineInventory(props: Props) {
           machine.host,
           machine.distribution,
         ].some((value) => value?.toLocaleLowerCase().includes(query));
-      const visible = matchesMachine
+      const scoped = (matchesMachine
         ? owned
         : owned.filter((node) =>
             [node.name, node.adapter, toolLabel(node.adapter), node.version, node.executable].some(
               (value) => value?.toLocaleLowerCase().includes(query),
             ),
-          );
+          )).map((node) => ({ node, state: nodeState(node) }));
+      const sshState = machine.connectionState || machine.stage;
+      const recordedOnline = machine.online &&
+        (machine.kind !== "ssh" || !sshState || sshState === "online");
+      const attention = recordedOnline
+        ? scoped.filter(({ node, state }) =>
+            state.needsAttention &&
+            node.online &&
+            node.status !== "offline" &&
+            (!node.connectionState || node.connectionState === "online"),
+          )
+        : [];
       return {
         machine,
         owned,
-        visible,
-        matches: matchesMachine || visible.length > 0,
+        scoped,
+        attention,
+        matches: matchesMachine || scoped.length > 0,
       };
     })
     .filter((group) => group.matches);
 
-  if (!groups.length) {
-    return (
-      <div className="ui-empty inventory-empty" role="status">
-        {query ? <Search size={26} /> : <Monitor size={26} />}
-        <h2>{query ? "没有匹配的机器或 Agent" : "从一台机器开始"}</h2>
-        <p>
-          {query
-            ? "试试机器名称、Agent 名称或安装位置。"
-            : "本机工具会在扫描后出现在这里，也可以添加一台 Linux 机器。"}
-        </p>
-      </div>
-    );
-  }
+  const scopeCount = scopedGroups.reduce((count, group) => count + group.scoped.length, 0);
+  const attentionCount = scopedGroups.reduce((count, group) => count + group.attention.length, 0);
+  const groups = attentionOnly
+    ? scopedGroups.filter((group) => group.attention.length > 0)
+    : scopedGroups;
 
   return (
     <div
@@ -197,7 +215,42 @@ export default function MachineInventory(props: Props) {
           button.closest("details.inventory-menu")?.removeAttribute("open");
       }}
     >
-      {groups.map(({ machine, owned, visible }) => {
+      <div className="inventory-status-filter">
+        <div className="ui-segmented inventory-status-options" role="group" aria-label="Agent 状态筛选">
+          <button type="button" aria-pressed={!attentionOnly} onClick={() => setAttentionOnly(false)}>
+            全部状态
+          </button>
+          <button type="button" aria-pressed={attentionOnly} onClick={() => setAttentionOnly(true)}>
+            待设置或异常
+          </button>
+        </div>
+        <p role="status">
+          显示 {attentionOnly ? attentionCount : scopeCount} / {scopeCount} 个 Agent，
+          {attentionCount} 个有待设置或异常记录。
+        </p>
+        <p className="inventory-status-source">
+          依据上次读取的清单，仅匹配当时在线的机器与 Agent。当前状态可能已变化。
+        </p>
+      </div>
+      {!groups.length && (
+        <div className="ui-empty inventory-empty" role={attentionOnly ? undefined : "status"}>
+          {attentionOnly || query ? <Search size={26} /> : <Monitor size={26} />}
+          <h2>
+            {attentionOnly
+              ? "没有匹配的待设置或异常记录"
+              : query ? "没有匹配的机器或 Agent" : "从一台机器开始"}
+          </h2>
+          <p>
+            {attentionOnly
+              ? "选择“全部状态”可清除状态筛选。"
+              : query
+                ? "试试机器名称、Agent 名称或安装位置。"
+                : "本机工具会在扫描后出现在这里，也可以添加一台 Linux 机器。"}
+          </p>
+        </div>
+      )}
+      {groups.map(({ machine, owned, scoped, attention }) => {
+        const visible = attentionOnly ? attention : scoped;
         const metadataReason=props.managementReason?.(machine.machineId)??(props.metadataBusy?"原管理操作进行中或待核对。":"");
         const MachineIcon =
           machine.kind === "windows"
@@ -379,14 +432,13 @@ export default function MachineInventory(props: Props) {
                 </p>
               )}
               <div className="inventory-nodes">
-                {visible.map((node) => {
+                {visible.map(({ node, state }) => {
                   const role =
                     node.nodeId === props.relation.leaderId
                       ? "主 Agent"
                       : props.relation.memberIds.includes(node.nodeId)
                         ? "子 Agent"
                         : "";
-                  const state = nodeState(node);
                   const stateLabel = props.configurationOnly && state.label === "可开始会话"
                     ? "已接入"
                     : state.label;

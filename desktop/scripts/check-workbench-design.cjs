@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, expect } = require("../node_modules/@playwright/test");
+const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
 const { startPreview } = require("./preview-ui.cjs");
 
@@ -354,6 +355,155 @@ async function checkLargeAudit() {
   }
 }
 
+async function checkAuditNavigation() {
+  const auditPage = await browser.newPage();
+  auditPage.on("pageerror", error => report.pageErrors.push(error.message));
+  const taskQuery = "navigation task query";
+  const conversationQuery = "navigation conversation query";
+  const machineQuery = "navigation machine query";
+  const requests = [];
+  let fixture;
+  let otherDirectory = false;
+
+  try {
+    await auditPage.route("**/rpc", async route => {
+      const request = route.request().postDataJSON();
+      const { method, params } = request;
+      requests.push(request);
+      if (method === "ipc" && ["task", "conversation"].includes(params.op)) {
+        return route.fulfill({ json: { ok: true, result: fixture[params.op] } });
+      }
+      if (method !== "snapshot") return route.continue();
+      const response = await route.fetch();
+      const payload = await response.json();
+      const snapshot = payload.result;
+      if (!fixture) {
+        const original = snapshot.tasks.find(task => task.taskId === "preview-task-1");
+        const template = snapshot.conversations.find(conversation => conversation.kind !== "verification");
+        assert.ok(original && template && snapshot.directory);
+        const machine = snapshot.machines.find(machine => machine.machineId === original.machineId);
+        assert.ok(machine);
+        const task = {
+          ...original, conversationId: "navigation-original-conversation",
+          message: taskQuery, status: "succeeded", waiting: undefined,
+        };
+        const conversation = {
+          ...template, conversationId: task.conversationId, machineId: task.machineId,
+          nodeId: task.nodeId, targetAgent: task.targetAgent, items: [task], turns: 1,
+        };
+        fixture = { task, conversation, machine, directory: snapshot.directory };
+      }
+      snapshot.directory = otherDirectory
+        ? path.join(fixture.directory, "navigation-fixture")
+        : fixture.directory;
+      snapshot.tasks = [fixture.task];
+      snapshot.conversations = [fixture.conversation];
+      return route.fulfill({ response, json: payload });
+    });
+
+    const go = name => auditPage.locator(".sidebar")
+      .getByRole("button", { name, exact: true }).click();
+    const board = auditPage.locator(".execution-audit");
+    const conversations = auditPage.locator(".workspace-conversations");
+    const taskSearch = board.getByRole("searchbox", { name: "搜索任务" });
+    const conversationSearch = conversations.getByRole("searchbox", { name: "搜索会话" });
+    const machineSearch = auditPage.getByRole("searchbox", { name: "搜索机器与 Agent" });
+    const checks = conversations.getByRole("checkbox", { name: "显示连接验证记录" });
+    const states = board.getByRole("group", { name: "按任务状态筛选" });
+    const all = states.getByRole("button", { name: /^全部/ });
+    const finished = states.getByRole("button", { name: /^已完成/ });
+    const scope = panel => panel.locator(".machine-tabs")
+      .getByRole("button", { pressed: true });
+    const row = board.getByRole("list", { name: "原任务列表" }).getByRole("button");
+    const refresh = auditPage.getByRole("button", { name: "刷新数据" });
+
+    async function setControls() {
+      await go("接入配置");
+      await machineSearch.fill(machineQuery);
+      await go("会话审计");
+      await conversationSearch.fill(conversationQuery);
+      await checks.check();
+      await go("执行审计");
+      await board.locator(".machine-tabs")
+        .getByRole("button", { name: fixture.machine.name, exact: true }).click();
+      await taskSearch.fill(taskQuery);
+      await finished.click();
+    }
+
+    async function expectDefaults() {
+      await expect(taskSearch).toHaveValue("");
+      await expect(all).toHaveAttribute("aria-pressed", "true");
+      await expect(scope(board)).toHaveText("全部机器");
+      await go("会话审计");
+      await expect(conversationSearch).toHaveValue("");
+      await expect(checks).not.toBeChecked();
+      await expect(scope(conversations)).toHaveText("全部机器");
+      await go("接入配置");
+      await expect(machineSearch).toHaveValue("");
+    }
+
+    await auditPage.goto(preview.url);
+    await setControls();
+    await expect(row).toContainText(taskQuery);
+    await expect(scope(board)).toHaveText(fixture.machine.name);
+    await row.press("Enter");
+    const detail = auditPage.getByRole("dialog", { name: "任务详情" });
+    await expect(detail.locator(".task-audit-origin dd")).toHaveText(fixture.task.requestId);
+    await detail.getByRole("button", { name: /^(?!.*复制).*会话/ }).click();
+    await expect(detail).toHaveCount(0);
+    await expect(conversationSearch).toHaveValue(conversationQuery);
+    await expect(checks).toBeChecked();
+    await expect(scope(conversations)).toHaveText(fixture.machine.name);
+    await expect(conversations.locator(".workspace-conversation-choice")).toHaveCount(0);
+    await expect(conversations.locator(".audit-conversation-id code"))
+      .toHaveText(fixture.conversation.conversationId);
+    for (const op of ["task", "conversation"]) {
+      const id = op + "Id";
+      await expect.poll(() => requests.some(({ method, params }) =>
+        method === "ipc" && params.op === op && params[id] === fixture[op][id]
+        && params.machineId === fixture.machine.machineId,
+      )).toBe(true);
+    }
+    await go("执行审计");
+    await expect(taskSearch).toHaveValue(taskQuery);
+    await expect(finished).toHaveAttribute("aria-pressed", "true");
+    await expect(scope(board)).toHaveText(fixture.machine.name);
+    await expect(row).toContainText(taskQuery);
+    await go("接入配置");
+    await expect(machineSearch).toHaveValue(machineQuery);
+    const browserState = await auditPage.evaluate(() =>
+      JSON.stringify([location.href, { ...localStorage }, { ...sessionStorage }]),
+    );
+
+    await go("执行审计");
+    otherDirectory = true;
+    await refresh.click();
+    await expectDefaults();
+    await setControls();
+    otherDirectory = false;
+    await refresh.click();
+    await expectDefaults();
+    await setControls();
+    await auditPage.reload();
+    await go("执行审计");
+    await expectDefaults();
+
+    const requestText = JSON.stringify(requests);
+    for (const query of [taskQuery, conversationQuery, machineQuery]) {
+      assert.ok(!browserState.includes(query));
+      assert.ok(!requestText.includes(query));
+    }
+    assert.deepEqual(requests.filter(({ method, params }) =>
+      method === "ipc"
+        ? ["submit", "continue", "verify", "reconcile"].includes(params.op)
+        : ["nodeRequest", "team.execute", "replyPermission", "cancelTask"].includes(method),
+    ), []);
+    report.checks.push("Task-to-original-conversation round trip retains page queries, status, and machine scope; directory changes and reload clear view controls");
+  } finally {
+    await auditPage.close();
+  }
+}
+
 async function checkSnapshotFreshness() {
   const readPage = await browser.newPage();
   const callStart = preview.fixture.calls.length;
@@ -428,12 +578,14 @@ async function checkSnapshotFreshness() {
     await expect(pending).toBeVisible();
     await sidebar.getByRole("button", { name: "接入配置", exact: true }).click();
     await expect(machines).toHaveText(machineNames);
+    await expect(readPage.locator(".inventory-status-source")).toContainText("依据上次读取的清单");
 
     failSnapshot = false;
     await expect(alert).toHaveCount(0);
     await expect(sync).toHaveText("自动同步");
     await expect(connection).toHaveText(/^\d+ 台机器在线$/);
     await expect(machines).toHaveText(machineNames);
+    await expect(readPage.locator(".inventory-status-source")).toContainText("依据上次读取的清单");
     await expect(pending).toBeVisible();
     await sidebar.getByRole("button", { name: "执行审计", exact: true }).click();
     await expect(tasks).toHaveCount(4);
@@ -443,6 +595,83 @@ async function checkSnapshotFreshness() {
     );
   } finally {
     await readPage.close();
+  }
+}
+
+async function checkInventoryStatusFilter() {
+  const inventoryPage = await browser.newPage({ viewport: { width: 980, height: 660 } });
+  const unexpectedCalls = [];
+  try {
+    await inventoryPage.route("**/rpc", async (route) => {
+      const { method } = route.request().postDataJSON();
+      if (method === "preview.preferences") return route.continue();
+      if (method !== "snapshot") {
+        unexpectedCalls.push(method);
+        return route.fulfill({ json: { ok: false, error: { code: "FIXTURE_READ_ONLY" } } });
+      }
+      const response = await route.fetch();
+      const { result } = await response.json();
+      result.directory = "";
+      result.machines = [
+        { machineId: "local", name: "Fixture local", kind: "linux", platform: "linux", online: true },
+        { machineId: "remote", name: "Fixture remote", kind: "ssh", platform: "linux", online: true, connectionState: "online" },
+        { machineId: "offline", name: "Fixture offline", kind: "ssh", platform: "linux", online: false, connectionState: "disconnected" },
+      ];
+      const node = (name, machineId, fields = {}) => ({
+        nodeId: name, name, machineId, adapter: "acp", status: "connected",
+        online: true, connected: true, healthy: true, available: true,
+        busy: false, activeTasks: 0, executionSupported: true, ...fields,
+      });
+      result.nodes = [
+        node("Synth setup", "local", { status: "needs_check" }),
+        node("Synth ready", "local"),
+        node("Synth unsupported", "local", { status: "unsupported", connected: false, executionSupported: false }),
+        node("Synth error", "remote", { status: "tool_error" }),
+        node("Synth cached error", "offline", { status: "tool_error" }),
+      ];
+      return route.fulfill({ response, json: { ok: true, result } });
+    });
+
+    await inventoryPage.goto(preview.url);
+    const controls = inventoryPage.getByRole("group", { name: "Agent 状态筛选" });
+    const attention = controls.getByRole("button", { name: "待设置或异常", exact: true });
+    const reset = controls.getByRole("button", { name: "全部状态", exact: true });
+    const status = inventoryPage.locator(".inventory-status-filter").getByRole("status");
+    const rows = inventoryPage.locator(".inventory-node h3");
+    await expect(controls).toHaveCount(1);
+    await expect(rows).toHaveCount(5);
+    await expect(status).toContainText("显示 5 / 5 个 Agent");
+    await attention.press("Enter");
+    await expect(attention).toBeFocused();
+    await expect(attention).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveText(["Synth setup", "Synth error"]);
+    await expect(status).toContainText("显示 2 / 5 个 Agent");
+    await expect(inventoryPage.locator(".inventory-machine")).toHaveCount(2);
+    assert.ok(await inventoryPage.locator(".main > .content").evaluate(
+      (element) => element.scrollWidth <= element.clientWidth + 1,
+    ));
+
+    const selected = inventoryPage.locator(".inventory-toolbar")
+      .getByRole("button", { name: "Fixture local", exact: true });
+    await selected.click();
+    await expect(rows).toHaveText(["Synth setup"]);
+    await expect(status).toContainText("显示 1 / 3 个 Agent");
+    const search = inventoryPage.getByRole("searchbox", { name: "搜索机器与 Agent" });
+    await search.fill(" SYNTH READY ");
+    await expect(rows).toHaveCount(0);
+    await expect(status).toContainText("显示 0 / 1 个 Agent");
+    await expect(inventoryPage.getByRole("heading", { name: "没有匹配的待设置或异常记录" })).toBeVisible();
+
+    await reset.press("Enter");
+    await expect(reset).toBeFocused();
+    await expect(reset).toHaveAttribute("aria-pressed", "true");
+    await expect(selected).toHaveClass(/\bactive\b/);
+    await expect(search).toHaveValue(" SYNTH READY ");
+    await expect(rows).toHaveText(["Synth ready"]);
+    assert.deepEqual(unexpectedCalls, []);
+    report.checks.push("Inventory status filter: recorded setup and error states, offline exclusion, scoped counts, keyboard reset, and no writes at 980 × 660");
+  } finally {
+    await inventoryPage.close();
   }
 }
 
@@ -528,7 +757,11 @@ async function checkContrast(theme, audit = false, targetPage = page) {
   browser = await chromium.launch({ ...(process.env.AGENTBRIDGE_TEST_CHROMIUM ? {executablePath: process.env.AGENTBRIDGE_TEST_CHROMIUM} : {channel: "msedge"}), headless: true });
   report.browserVersion = browser.version();
   report.nodeVersion = process.version;
-  if (!captureOnly) await checkSnapshotFreshness();
+  if (!captureOnly) {
+    await checkSnapshotFreshness();
+    await checkInventoryStatusFilter();
+    await checkAuditNavigation();
+  }
   page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
     reducedMotion: "reduce",
@@ -960,13 +1193,15 @@ async function checkContrast(theme, audit = false, targetPage = page) {
       "Sidebar preference survives reload; navigation remains accessible by name",
     );
 
-    await page
-      .getByRole("button", { name: "添加 Linux 机器", exact: true })
-      .click();
+    const addMachine = page.getByRole("button", { name: "添加 Linux 机器", exact: true });
+    await addMachine.click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await capture("17-add-machine-dialog");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(addMachine).toBeFocused();
+    await checkAddMachineFocus(page, preview.url, addMachine);
+    report.checks.push("Linux machine dialog focuses stage headings and restores focus in the mocked flow");
     const configure = page.locator(".inventory-configure").first();
     let freshHandshake = false;
     const mcpMethods = [];
