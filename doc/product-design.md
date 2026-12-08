@@ -1,5 +1,7 @@
 # AgentBridge 整体功能设计
 
+工作台审计分别显示当前机器的结果数和筛选影响；接入状态靠近对应机器或 Agent；关系图分开显示已保存与草稿；小队空态引导先登记成员。[迭代验证](iterations/I08/workbench-frontend-20261208.md)
+
 桌面 MCP 状态卡单列原生握手。配置已写入或 Agent 已加载都不代表已连接；没有有效握手证据时显示「未验证」。[设计与验收](iterations/I08/desktop-mcp-next-step-polling.md#原生-mcp-握手单列)
 
 桌面 Agent 配置的 MCP 状态区在证据支持时给出一条「下一步」，例如重新加载原生配置或核对授权。不自动执行，也不把旧证据当作当前状态。轮询仅为有差异的分支构造替换数据，原任务状态不变。[迭代与验证](iterations/I08/desktop-mcp-next-step-polling.md)

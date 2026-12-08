@@ -21,7 +21,8 @@ const initial: TeamSnapshot = { stage: 'I07C1', agents: [], teams: [], runs: [],
 const status: Record<string, string> = { dispatching: '准备提交', queued: '等待执行', accepted: '已接收', running: '执行中', succeeded: '本轮已完成', failed: '本轮失败', cancelled: '本轮已取消', unknown: '原执行待核对', rejected: '未派发' };
 
 export default function TeamWorkspace({ nodes, directory, settingsOnly = false }: { nodes: AgentNode[]; directory: string; settingsOnly?: boolean }) {
-  const [data, setData] = useState(initial), [context, setContext] = useState<TeamContext | null>(null);
+  const [snapshot, setSnapshot] = useState<TeamSnapshot | 'unavailable' | null>(null);
+  const [context, setContext] = useState<TeamContext | null>(null);
   const [tab, setTab] = useState<'work' | 'agents' | 'teams'>('work');
   const [runId, setRunId] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const [storageError,setStorageError]=useState(false);
@@ -32,7 +33,11 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
   const [message, setMessage] = useState(''), [notifyIds, setNotifyIds] = useState<string[]>([]), [replyTo, setReplyTo] = useState('');
   const [allMessages, setAllMessages] = useState<TeamContext['messages'] | null>(null);
   const selected = useRef(runId), alive = useRef(true), refreshing = useRef(false), lock = useRef(false);
+  const setupHeading = useRef<HTMLHeadingElement>(null);
+  const focusSetupHeading = useRef(false);
   const key = 'agentbridge.team.pending.' + directory;
+  const snapshotReady = snapshot !== null && snapshot !== 'unavailable';
+  const data = snapshotReady ? snapshot : initial;
   const agents = data.agents.filter(a => !a.disabled);
   const manualNodes = nativeTeamNodes(nodes);
   const manualMembers = context?.members.filter(a => a.kind === 'native' && manualNodes.some(n => n.nodeId === a.nodeId)) || [];
@@ -42,13 +47,18 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     if (refreshing.current) return; refreshing.current = true;
     try {
       const snapshot = await call<TeamSnapshot>('team.snapshot');
-      if (!alive.current) return; setData(snapshot);
+      if (!alive.current) return; setSnapshot(snapshot);
       const id = selected.current;
       if (id) {
         const view = await call<TeamContext>('team.refresh', { runId: id });
         if (alive.current && selected.current === id) setContext(view);
       }
-    } catch (e) { if (alive.current) setNotice((e as Error).message); }
+    } catch (e) {
+      if (alive.current) {
+        setSnapshot(previous => previous ?? 'unavailable');
+        setNotice((e as Error).message);
+      }
+    }
     finally { refreshing.current = false; }
   }
   useEffect(() => {
@@ -58,6 +68,16 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     return () => { alive.current = false; clearInterval(timer); };
   }, [key]);
   useEffect(() => { setContext(null); setAllMessages(null); setEditingDoc(false); setReplyTo(''); setMessage(''); setNotifyIds([]); void refresh(); }, [runId]);
+  useEffect(() => {
+    if (focusSetupHeading.current) {
+      focusSetupHeading.current = false;
+      setupHeading.current?.focus();
+    }
+  }, [tab]);
+  function openSetup(nextTab: 'agents' | 'teams') {
+    focusSetupHeading.current = true;
+    setTab(nextTab);
+  }
   function applyResult(result: unknown) {
     const r = result as Partial<TeamConnection & TeamRun>;
     if (r?.configuration) setConfig(r as TeamConnection);
@@ -98,37 +118,77 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
   function editDocument(value: TeamDocument | null) { setDoc(value); setDocTitle(value?.title || ''); setDocContent(value?.content || ''); setEditorIds(value?.editorIds || []); setEditingDoc(true); }
   const disabled = busy || !!pending || storageError;
   const active = context?.run.state === 'active';
+  const registryEmpty = <section className="team-card team-onboarding">
+    <div>
+      <h2>尚未登记小队智能体</h2>
+      <p>小队名册记录智能体的职责、输入、交付和边界，供组队时选用。</p>
+      <p>{manualNodes.length
+        ? '可选择已接入的原生节点，或登记支持 MCP 的外部智能体。'
+        : '当前没有可选的原生节点，可以登记支持 MCP 的外部智能体。'}</p>
+    </div>
+    <button type="button" className="btn" onClick={() => openSetup('agents')}>登记智能体<ArrowRight size={14} aria-hidden="true"/></button>
+  </section>;
   return <section className="team-workspace">
     <div className="page-heading"><div><h1>{settingsOnly?'小队设置':'小队协作'}</h1></div></div>
-    <nav className="team-tabs" aria-label="小队导航">{([['work', settingsOnly?'工作范围与审计':'工作空间'], ['agents', '智能体'], ['teams', '小队设置']] as const).map(([value, label]) => <button key={value} aria-label={label} aria-current={tab===value?'page':undefined} className={'btn ' + (tab === value ? 'primary' : '')} onClick={() => setTab(value)}>{value==='work'?<FolderOpen size={15}/>:value==='agents'?<UserRound size={15}/>:<Users size={15}/>} {label}<span>{value==='work'?data.runs.length:value==='agents'?agents.length:data.teams.length}</span></button>)}</nav>
+    <nav className="team-tabs" aria-label="小队导航">{([['work', settingsOnly?'工作范围与审计':'工作空间'], ['agents', '智能体'], ['teams', '小队设置']] as const).map(([value, label]) => <button key={value} aria-label={label} aria-current={tab===value?'page':undefined} className={'btn ' + (tab === value ? 'primary' : '')} onClick={() => setTab(value)}>{value==='work'?<FolderOpen size={15}/>:value==='agents'?<UserRound size={15}/>:<Users size={15}/>} {label}{snapshotReady && <span>{value==='work'?data.runs.length:value==='agents'?agents.length:data.teams.length}</span>}</button>)}</nav>
     {notice && <div className="notice-banner" role="status">{notice}<button className="text-btn" onClick={() => setNotice('')}>关闭提示</button></div>}
     {storageError&&<div className="notice-banner" role="alert">本机原意图不可安全读取，配置写入暂停；原记录已保留。</div>}
     {pending && <div className="notice-banner" role="status">原小队操作尚待确认，其他写入暂停。<button className="btn small" disabled={busy} onClick={() => void queryOriginal()}>查询原小队操作</button></div>}
-    {tab === 'agents' && <div className="team-columns">
-      <form className="team-card" onSubmit={e => { const element=e.currentTarget;const p = form(e); void act('team.registerAgent', { ...p, kind }, () => element.reset()); }}>
-        <h2>接入智能体</h2><label>接入方式<select aria-label="接入方式" value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="native">已接入的原生节点</option><option value="mcp">外部智能体（支持 MCP）</option></select></label>
+    {!snapshotReady && <p role="status">{snapshot === 'unavailable' ? '暂无法读取小队设置。' : '正在读取小队设置…'}</p>}
+    {snapshotReady && tab === 'agents' && <div className="team-columns team-setup">
+      <form className="team-card" onSubmit={e => {
+        const element = e.currentTarget;
+        const p = form(e);
+        void act('team.registerAgent', { ...p, kind }, () => {
+          element.reset();
+          if (agents.length === 0) setNotice('智能体已登记，可以在「小队设置」创建小队。');
+        });
+      }}>
+        <h2 ref={setupHeading} tabIndex={-1}>登记智能体</h2>
+        <p className="team-meta team-setup-help">名称和职责必填。输入、交付及职责边界可按需填写。</p>
+        <label>接入方式<select aria-label="接入方式" value={kind} onChange={e => setKind(e.target.value as typeof kind)}><option value="native">已接入的原生节点</option><option value="mcp">外部智能体（支持 MCP）</option></select></label>
+        {kind === 'native' && !manualNodes.length && <p className="team-meta team-setup-help">当前没有可选的原生节点。已有外部智能体时，请选择「外部智能体（支持 MCP）」。</p>}
         {kind === 'native' ? <NativeTeamNodeSelect nodes={nodes}/> : <label>外部实例标识<input aria-label="外部实例标识" name="externalKey" maxLength={150} required placeholder="该智能体已有的唯一名称或实例标识"/><small>功能与运行环境由你在外部配置；每个独立入口分别登记。</small></label>}
         <label>智能体名称<input aria-label="智能体名称" name="name" maxLength={100} required/></label><label>职责与适用任务<textarea aria-label="职责与适用任务" name="purpose" maxLength={2000} required rows={3}/></label>
         <label>需要的输入<textarea aria-label="需要的输入" name="inputs" maxLength={2000} rows={2}/></label><label>交付什么<textarea aria-label="交付什么" name="outputs" maxLength={2000} rows={2}/></label><label>不负责什么<textarea aria-label="不负责什么" name="limitations" maxLength={2000} rows={2}/></label>
         <button className="btn primary" disabled={disabled}>保存智能体</button>
       </form>
-      <div className="team-stack">{agents.map(a => <article className="team-card" key={a.agentId}><h2><AgentIcon adapter={nodes.find(n => n.nodeId === a.nodeId)?.adapter} size={22}/> {a.name}</h2><span className="team-meta">{a.kind === 'native' ? '原生节点' : '外部 MCP'}</span><p>{a.purpose}</p><dl><dt>输入</dt><dd>{a.inputs || '未说明'}</dd><dt>交付</dt><dd>{a.outputs || '未说明'}</dd><dt>边界</dt><dd>{a.limitations || '未说明'}</dd></dl><button className="btn small" disabled={disabled} onClick={() => { if (confirm('停用此智能体将撤销其当前工作访问，不取消已有执行。')) void act('team.disableAgent', { agentId: a.agentId }); }}>停用接入</button></article>)}</div>
+      {agents.length > 0 && <div className="team-stack">{agents.map(a => <article className="team-card" key={a.agentId}><h2><AgentIcon adapter={nodes.find(n => n.nodeId === a.nodeId)?.adapter} size={22}/> {a.name}</h2><span className="team-meta">{a.kind === 'native' ? '原生节点' : '外部 MCP'}</span><p>{a.purpose}</p><dl><dt>输入</dt><dd>{a.inputs || '未说明'}</dd><dt>交付</dt><dd>{a.outputs || '未说明'}</dd><dt>边界</dt><dd>{a.limitations || '未说明'}</dd></dl><button className="btn small" disabled={disabled} onClick={() => { if (confirm('停用此智能体将撤销其当前工作访问，不取消已有执行。')) void act('team.disableAgent', { agentId: a.agentId }); }}>停用接入</button></article>)}</div>}
     </div>}
-    {tab === 'teams' && <div className="team-columns">
-      <form className="team-card" onSubmit={e => { const p = form(e); void act('team.createTeam', { ...p, memberIds }, () => { setMemberIds([]); setNotice(settingsOnly?'小队已建立，可以配置工作作用域。':'小队已建立，可以发起工作。'); }); }}>
-        <h2>创建小队</h2><label>小队名称<input aria-label="小队名称" name="name" maxLength={100} required/></label>
+    {snapshotReady && tab === 'teams' && <div className="team-columns team-setup">
+      {agents.length > 0 ? <form className="team-card" onSubmit={e => { const p = form(e); void act('team.createTeam', { ...p, memberIds }, () => { setMemberIds([]); setNotice(settingsOnly?'小队已建立，可以在「工作范围与审计」建立工作范围。':'小队已建立，可以发起工作。'); }); }}>
+        <h2 ref={setupHeading} tabIndex={-1}>创建小队</h2>
+        <p className="team-meta team-setup-help">勾选队员，再从已勾选的队员中选择主智能体。</p>
+        <label>小队名称<input aria-label="小队名称" name="name" maxLength={100} required/></label>
         <fieldset><legend>队员</legend>{agents.map(a => <label className="team-check" key={a.agentId}><input type="checkbox" checked={memberIds.includes(a.agentId)} onChange={() => setMemberIds(toggle(memberIds, a.agentId))}/>{a.name} — {a.purpose}</label>)}</fieldset>
         <label>主智能体<select aria-label="主智能体" name="leaderId" required defaultValue=""><option value="" disabled>从队员中选择</option>{agents.filter(a => memberIds.includes(a.agentId)).map(a => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}</select></label>
         <label>小队公共约定<textarea aria-label="小队公共约定" name="charter" maxLength={8000} rows={6} placeholder="职责边界、协作约定及需要人工决定的事项"/></label>
         <p className="team-meta">成员可在本次工作群内交流；只能编辑本人或你明确授权的文档，不能增删队员或更改权限。</p><button className="btn primary" disabled={disabled || memberIds.length === 0}>保存小队</button>
-      </form>
-      <div className="team-stack">{data.teams.map(t => <article className="team-card" key={t.teamId}><h2>{t.name}</h2><p>主智能体：{name(t.leaderId)}</p><p>队员：{t.memberIds.map(name).join('、')}</p><pre>{t.charter || '未填写公共约定'}</pre></article>)}</div>
+      </form> : registryEmpty}
+      {data.teams.length > 0 && <div className="team-stack">{data.teams.map(t => <article className="team-card" key={t.teamId}><h2>{t.name}</h2><p>主智能体：{name(t.leaderId)}</p><p>队员：{t.memberIds.map(name).join('、')}</p><pre>{t.charter || '未填写公共约定'}</pre></article>)}</div>}
     </div>}
-    {tab === 'work' && <>
-      {!agents.length&&<div className="team-onboarding"><div><h2>暂无智能体</h2></div><button className="btn" onClick={()=>setTab('agents')}>接入智能体<ArrowRight size={14}/></button></div>}
-      {!!agents.length&&!data.teams.length&&<div className="team-onboarding"><div><h2>暂无小队</h2></div><button className="btn" onClick={()=>setTab('teams')}>创建小队<ArrowRight size={14}/></button></div>}
+    {snapshotReady && tab === 'work' && <>
       {data.runs.length>0&&<div className="team-run-picker"><label>当前工作<select aria-label="当前工作" value={runId} onChange={e => setRunId(e.target.value)}><option value="">选择工作，或在下方新建</option>{data.runs.map(r => <option key={r.runId} value={r.runId}>{r.name}{r.state === 'completed' ? ' · 已验收' : r.state === 'closed' ? ' · 已归档' : r.state === 'stopping' ? ' · 停止中' : r.paused ? ' · 已暂停' : ''}</option>)}</select></label><button className="btn" disabled={busy} onClick={() => void refresh()}>刷新工作</button></div>}
-      {!runId && data.teams.length>0 && <form className="team-card team-new-run" onSubmit={e => { const p = form(e); void act('team.createRun', p); }}><h2>{settingsOnly?'建立工作作用域':'发起小队工作'}</h2><label>选择小队<select aria-label="选择小队" name="teamId" required defaultValue=""><option value="" disabled>请选择小队</option>{data.teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name}</option>)}</select></label><label>工作名称<input aria-label="工作名称" name="name" maxLength={150} required/></label><label>工作目标<textarea aria-label="工作目标" name="goal" rows={4} maxLength={8000} required/></label><label>完成标准<textarea aria-label="完成标准" name="acceptance" rows={3} maxLength={8000} required/></label><button className="btn primary" disabled={disabled || !data.teams.length}>建立工作空间</button></form>}
+      {!runId && !data.teams.length && (agents.length === 0 ? registryEmpty : <section className="team-card team-onboarding">
+        <div>
+          <h2>尚未创建小队</h2>
+          <p>从名册中选定队员和主智能体，即可为这个小队建立工作范围。</p>
+        </div>
+        <button type="button" className="btn" onClick={() => openSetup('teams')}>创建小队<ArrowRight size={14} aria-hidden="true"/></button>
+      </section>)}
+      {!runId && data.teams.length > 0 && <form className="team-card team-new-run" onSubmit={e => { const p = form(e); void act('team.createRun', p); }}>
+        <h2>{settingsOnly ? '建立工作范围' : '发起小队工作'}</h2>
+        {data.runs.length === 0 && <p className="team-meta team-setup-help">
+          {settingsOnly
+            ? '选择本次工作的小队，填写目标和完成标准。建立后可按成员生成本次工作的 MCP 配置，并查看审计记录。'
+            : '选择本次工作的小队，填写目标和完成标准。'}
+        </p>}
+        <label>选择小队<select aria-label="选择小队" name="teamId" required defaultValue=""><option value="" disabled>请选择小队</option>{data.teams.map(t => <option key={t.teamId} value={t.teamId}>{t.name}</option>)}</select></label>
+        <label>工作名称<input aria-label="工作名称" name="name" maxLength={150} required/></label>
+        <label>工作目标<textarea aria-label="工作目标" name="goal" rows={4} maxLength={8000} required/></label>
+        <label>完成标准<textarea aria-label="完成标准" name="acceptance" rows={3} maxLength={8000} required/></label>
+        <button type="submit" className="btn primary" disabled={disabled}>{settingsOnly ? '建立工作范围' : '建立工作空间'}</button>
+      </form>}
       {runId && !context && <p role="status">正在读取工作空间…</p>}
       {context && <>
         <article className="team-card"><div className="team-row"><h2>{context.run.name}</h2><span>{active ? context.run.paused ? '暂停新执行' : '工作进行中' : context.run.state === 'stopping' ? '正在停止并核对原执行' : context.run.state === 'completed' ? '总工作已验收' : '已归档'}</span><div className="team-actions"><button className="btn small" disabled={disabled || !active} onClick={() => void act('team.pause', { runId, paused: !context.run.paused })}>{context.run.paused ? '允许后续执行' : '暂停新执行'}</button><button className="btn small" disabled={disabled || !active || !context.stopSupported} onClick={() => { if (confirm('停止本项工作将阻止新调度、撤销成员访问，并取消Bridge关联的原生执行。外部MCP成员自身的运行需在原入口停止。已有记录保留，是否继续？')) void act('team.stopRun', { runId, expectedRevision: context.run.revision }); }}>停止本项工作</button><button className="btn small" disabled={disabled || !active} onClick={() => { if (confirm('归档将结束成员访问，已有消息与文档保留。请先核对所有原执行。')) void act('team.closeRun', { runId }); }}>结束并归档</button></div></div><p>{context.run.goal}</p><h3>完成标准</h3><pre>{context.run.acceptance}</pre><details><summary>小队公共约定</summary><pre>{context.run.charter || '未填写'}</pre></details></article>

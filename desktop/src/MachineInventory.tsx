@@ -231,7 +231,21 @@ export default function MachineInventory(props: Props) {
                 <MachineIcon size={20} />
               </div>
               <div className="inventory-machine-title">
-                <h2>{machine.name}</h2>
+                <div className="inventory-machine-name">
+                  <h2>{machine.name}</h2>
+                  <span
+                    className="ui-status"
+                    data-tone={
+                      machine.online
+                        ? "success"
+                        : machine.error
+                          ? "danger"
+                          : "neutral"
+                    }
+                  >
+                    {machineStatus}
+                  </span>
+                </div>
                 <div className="inventory-machine-meta">
                   <span>{machineKind(machine)}</span>
                   <span>
@@ -248,20 +262,12 @@ export default function MachineInventory(props: Props) {
                     </span>
                   )}
                 </div>
+                {machine.daemonMaintenance?.state === "unknown" && (
+                  <button className="text-btn" onClick={() => props.machineAction(machine, "daemon")}>
+                    原操作待核对 · 查看
+                  </button>
+                )}
               </div>
-              <span
-                className="ui-status"
-                data-tone={
-                  machine.online
-                    ? "success"
-                    : machine.error
-                      ? "danger"
-                      : "neutral"
-                }
-              >
-                {machineStatus}
-              </span>
-              {machine.daemonMaintenance?.state==='unknown'&&<button className="text-btn" onClick={()=>props.machineAction(machine,'daemon')}>原操作待核对 · 查看</button>}
               <div className="inventory-machine-actions">
                 <button
                   className="btn small"
@@ -435,27 +441,43 @@ export default function MachineInventory(props: Props) {
                               {role}
                             </span>
                           )}
+                          <span className="ui-status" data-tone={state.tone}>
+                            {stateLabel}
+                          </span>
                         </div>
-                        <div className="inventory-node-meta">
-                          {toolLabel(node.adapter)!==node.name&&<span>{toolLabel(node.adapter)}</span>}
-                          <span>{node.version || "版本未知"}</span>
+                        <div className="inventory-node-info">
+                          <div className="inventory-node-meta">
+                            {toolLabel(node.adapter)!==node.name&&<span>{toolLabel(node.adapter)}</span>}
+                            <span>{node.version || "版本未知"}</span>
+                          </div>
+                          <details className="inventory-node-details">
+                            <summary>接入详情</summary>
+                            <p>{node.connected ? "已接入" : "未接入"} · {connectionCapabilitySummary(node)}</p>
+                            <code>{node.executable || "未提供安装位置"}</code>
+                          </details>
                         </div>
-                        <details className="inventory-node-details">
-                          <summary>接入详情</summary>
-                          <p>{node.connected ? "已接入" : "未接入"} · {connectionCapabilitySummary(node)}</p>
-                          <code>{node.executable || "未提供安装位置"}</code>
-                        </details>
                         {(node.error || !sshNodeState(node) && node.lastError) && (
                           <p className="inventory-node-error" role="status">
                             {node.error || node.lastError?.message}
                           </p>
                         )}
-                      </div>
-                      <div className="inventory-node-status">
-                        <span className="ui-status" data-tone={state.tone}>
-                          {stateLabel}
-                        </span>
-                        {resourceBlocked && <button className="text-btn" title={props.executionReason?.(node.machineId,node.nodeId) || metadataReason || '查看原操作与查询结果'} onClick={()=>machine.daemonMaintenance?.state==='unknown'?props.machineAction(machine,'daemon'):props.openSettings?.()}>原操作待核对 · 查看</button>}
+                        {resourceBlocked && (
+                          <button
+                            className="text-btn"
+                            title={
+                              props.executionReason?.(node.machineId, node.nodeId) ||
+                              metadataReason ||
+                              "查看原操作与查询结果"
+                            }
+                            onClick={() =>
+                              machine.daemonMaintenance?.state === "unknown"
+                                ? props.machineAction(machine, "daemon")
+                                : props.openSettings?.()
+                            }
+                          >
+                            原操作待核对 · 查看
+                          </button>
+                        )}
                       </div>
                       <div className="inventory-node-actions">
                         {canAttach ? (

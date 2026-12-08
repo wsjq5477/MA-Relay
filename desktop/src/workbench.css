@@ -642,6 +642,7 @@
   color: var(--secondary);
 }
 .inventory-list {
+  container: machine-inventory / inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -653,10 +654,14 @@
   min-width: 0;
   box-shadow: var(--shadow-sm);
 }
+.inventory-machine-head,
+.inventory-node {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 12px;
+}
 .inventory-machine-head {
-  display: flex;
-  align-items: center;
-  gap: 13px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   border-radius: 8px 8px 0 0;
@@ -664,50 +669,64 @@
 }
 .inventory-machine-body { min-width: 0; align-self: center; }
 .inventory-machine-icon {
-  width: 24px;
+  width: 28px;
   height: 28px;
   display: grid;
   place-items: center;
   color: var(--secondary);
   flex-shrink: 0;
 }
-.inventory-machine-title {
+.inventory-machine-title,
+.inventory-node-body {
+  display: grid;
   min-width: 0;
-  flex: 1;
+  gap: 3px;
+}
+.inventory-machine-name,
+.inventory-node-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
 }
 .inventory-machine-title h2 {
   font-size: 14px;
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.inventory-machine-name .ui-status,
+.inventory-node-name .ui-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.inventory-machine-title > .text-btn,
+.inventory-node-body > .text-btn {
+  justify-self: start;
+  text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .inventory-machine-meta {
   font-size: 13px;
   color: var(--muted);
-  margin-top: 3px;
   overflow-wrap: anywhere;
   display: flex;
   gap: 9px;
   flex-wrap: wrap;
 }
-.inventory-machine-actions {
+.inventory-machine-actions,
+.inventory-node-actions {
   display: flex;
-  gap: 7px;
   align-items: center;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .inventory-nodes {
   padding: 0 18px;
 }
 .inventory-node {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 12px 2px;
+  padding: 10px 2px;
   min-height: 68px;
-  flex-wrap: wrap;
   border-bottom: 1px solid var(--border);
 }
 .inventory-node:last-child {
@@ -720,23 +739,6 @@
   place-items: center;
   color: var(--secondary);
   flex-shrink: 0;
-}
-.inventory-node-body {
-  flex: 1;
-  min-width: 160px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 16px;
-  row-gap: 2px;
-}
-.inventory-node-body > :not(.inventory-node-details) {
-  grid-column: 1;
-}
-.inventory-node-name {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
 }
 .inventory-node-name h3,
 .inventory-node-name strong {
@@ -752,25 +754,20 @@
   border-radius: 4px;
   padding: 2px 5px;
 }
+.inventory-node-info {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
 .inventory-node-meta {
   display: flex;
   gap: 8px;
   align-items: center;
   color: var(--muted);
   font-size: 13px;
-  margin-top: 0;
   flex-wrap: wrap;
-}
-.inventory-node-status {
-  width: min(22%, 185px);
-  min-width: 125px;
-}
-.inventory-node-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-content: flex-end;
-  min-width: 119px;
+  overflow-wrap: anywhere;
 }
 .workbench .inventory-start {
   background: none;
@@ -793,16 +790,11 @@
 .inventory-node-details {
   font-size: 13px;
   color: var(--muted);
-  margin-top: 0;
+  min-width: 0;
   overflow-wrap: anywhere;
-  grid-column: 2;
-  grid-row: 1 / span 3;
-  align-self: center;
 }
-.inventory-node-details[open],
-.inventory-node-body > .inventory-node-error {
-  grid-column: 1 / -1;
-  grid-row: auto;
+.inventory-node-details[open] {
+  flex-basis: 100%;
 }
 .inventory-node-details summary {
   cursor: pointer;
@@ -849,6 +841,9 @@
 }
 .inventory-menu-content .inventory-danger {
   color: var(--red);
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 4px 4px;
+  margin-top: 4px;
 }
 .inventory-empty-machine {
   display: flex;
@@ -858,11 +853,26 @@
   color: var(--muted);
   font-size: 13px;
 }
-.inventory-node-status small {
-  display: block;
-  font-size: 11px;
-  margin-top: 4px;
-  color: var(--warning);
+@container machine-inventory (max-width: 520px) {
+  .inventory-machine-head,
+  .inventory-node {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .inventory-machine-head {
+    padding: 10px 12px;
+  }
+  .inventory-nodes {
+    padding: 0 12px;
+  }
+  .inventory-machine-actions,
+  .inventory-node-actions {
+    grid-column: 1 / -1;
+  }
+  .inventory-list .inventory-menu-content {
+    box-sizing: border-box;
+    width: min(200px, calc(100cqi - 32px));
+    min-width: 0;
+  }
 }
 .workspace-scope {
   border-bottom: 1px solid var(--border);
@@ -913,6 +923,10 @@
   border-radius: 5px;
   cursor: pointer;
   color: var(--secondary);
+}
+.inventory-list .inventory-menu > summary {
+  box-sizing: border-box;
+  border: 1px solid var(--border);
 }
 .inventory-menu > summary::-webkit-details-marker {
   display: none;
@@ -1256,9 +1270,6 @@
   .workbench .content {
     padding: 23px;
   }
-  .inventory-machine-actions .btn {
-    padding: 6px 8px;
-  }
 }
 @media (max-width: 760px) {
   .workbench:not(.sidebar-collapsed) {
@@ -1287,27 +1298,6 @@
   .page-heading-actions {
     max-width: none;
     justify-content: flex-start;
-  }
-  .inventory-machine-head {
-    flex-wrap: wrap;
-    padding: 12px;
-  }
-  .inventory-machine-actions {
-    margin-left: 45px;
-    flex-basis: 100%;
-    justify-content: flex-start;
-  }
-  .inventory-nodes {
-    padding: 0 12px;
-  }
-  .inventory-node-body {
-    display: block;
-  }
-  .inventory-node-status {
-    margin-left: 52px;
-  }
-  .inventory-node-actions {
-    margin-left: auto;
   }
   .machine-filterbar {
     gap: 12px;

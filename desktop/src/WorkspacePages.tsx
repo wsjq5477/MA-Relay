@@ -190,31 +190,56 @@ function auditGroup(task: Task): typeof auditFilters[number]["id"] {
 function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPageProps) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<typeof auditFilters[number]["id"]>("all");
+  const allStatuses = useRef<HTMLButtonElement>(null);
   const query = search.trim().toLocaleLowerCase();
   const records = tasks.map(task => {
     const node = nodeFor(task);
-    return { task, node, machine: machineName(task.machineId), group: auditGroup(task) };
+    const ids = [task.taskId, task.requestId, task.executionId, task.conversationId];
+    return { task, node, ids, machine: machineName(task.machineId), group: auditGroup(task) };
   });
-  const matching = records.filter(({ task, node, machine }) =>
-    !query || [task.message, task.taskId, task.requestId, task.executionId, task.conversationId, node?.name || "历史 Agent", machine]
+  const matching = records.filter(({ task, node, ids, machine }) =>
+    !query || [task.message, ...ids, node?.name || "历史 Agent", machine]
       .some(value => value?.toLocaleLowerCase().includes(query)),
   );
   const visible = matching.filter(row => filter === "all" || row.group === filter)
     .sort((a, b) => (Date.parse(b.task.updatedAt) || 0) - (Date.parse(a.task.updatedAt) || 0));
+  const hiddenExact = filter !== "all" && query
+    ? matching.filter(row => row.group !== filter &&
+        row.ids.some(id => id?.toLocaleLowerCase() === query)).length
+    : 0;
+  const hiddenByStatus = visible.length === 0 && matching.length > 0;
 
   return (
     <section className="workspace-page execution-audit">
       <div className="page-heading workspace-page-heading audit-heading">
         <h1>执行审计</h1>
-        <SearchField value={search} onChange={setSearch} label="搜索任务" placeholder="按需求、Agent、机器或原请求 ID 查找" />
+        <SearchField value={search} onChange={setSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
       </div>
-      {scope != null && <div className="workspace-scope">{scope}</div>}
-      <div className="audit-filters" role="group" aria-label="按任务状态筛选">
-        {auditFilters.map(({ id, label }) => (
-          <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>
-            {label}<span>{id === "all" ? matching.length : matching.filter(row => row.group === id).length}</span>
-          </button>
-        ))}
+      <div className="workspace-audit-controls">
+        {scope != null && <div className="workspace-scope">{scope}</div>}
+        <div className="audit-filters" role="group" aria-label="按任务状态筛选">
+          {auditFilters.map(({ id, label }) => (
+            <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}
+              aria-pressed={filter === id} onClick={() => setFilter(id)}>
+              {label}<span>{id === "all" ? matching.length : matching.filter(row => row.group === id).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="workspace-audit-summary">
+          <p role="status">
+            当前机器范围内显示 {visible.length} 个任务，共 {tasks.length} 个。
+            {hiddenExact > 0 ? `当前状态隐藏了 ${hiddenExact} 个 ID 完全匹配的任务。`
+              : hiddenByStatus && `其他状态有 ${matching.length} 个可显示的任务。`}
+          </p>
+          {(hiddenExact > 0 || hiddenByStatus) && (
+            <button type="button" className="text-btn" onClick={() => {
+              setFilter("all");
+              allStatuses.current?.focus();
+            }}>
+              查看范围内全部状态
+            </button>
+          )}
+        </div>
       </div>
       {visible.length ? (
         <div className="audit-records">
@@ -250,8 +275,9 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen }: TasksPag
         </div>
       ) : tasks.length ? (
         <div className="audit-empty">
-          <EmptyState icon={Search} title="没有匹配的任务" compact />
-          <button className="text-btn" onClick={() => { setSearch(""); setFilter("all"); }}>清除搜索和状态筛选</button>
+          <EmptyState icon={Search} title={hiddenByStatus ? "当前状态下没有匹配的任务" : "没有匹配的任务"} compact>
+            {!hiddenByStatus && "请检查关键词和上方机器范围。"}
+          </EmptyState>
         </div>
       ) : (
         <EmptyState icon={Inbox} title="当前机器范围内还没有任务">原生 Agent 经已授权 MCP 发起的执行会显示在这里。</EmptyState>
@@ -450,6 +476,7 @@ export function ConversationsPage({
   blocked,
 }: ConversationsPageProps) {
   const [search, setSearch] = useState("");
+  const checksInput = useRef<HTMLInputElement>(null);
   const composerId = useId();
   const query = search.trim().toLocaleLowerCase();
   const normal = conversations.filter(
@@ -464,15 +491,25 @@ export function ConversationsPage({
     )
       ? requested
       : null;
-  const visible = normal.filter(
+  const matching = (auditOnly ? conversations : normal).filter(
     (conversation) =>
       !query ||
       [
         conversationTitle(conversation),
         machineName(conversation.machineId),
         nodeFor(conversation)?.name || "历史 Agent",
-      ].some((value) => value.toLocaleLowerCase().includes(query)),
+        auditOnly ? conversation.conversationId : undefined,
+      ].some((value) => value?.toLocaleLowerCase().includes(query)),
   );
+  const visible = auditOnly && !showChecks
+    ? matching.filter(conversation => !isVerificationConversation(conversation))
+    : matching;
+  const hiddenChecks = matching.length - visible.length;
+  const hiddenExactCheck = hiddenChecks > 0 && !!query && matching.some(conversation =>
+    isVerificationConversation(conversation) &&
+    conversation.conversationId.toLocaleLowerCase() === query,
+  );
+  const revealChecks = hiddenChecks > 0 && (!visible.length || hiddenExactCheck);
   const node = selected ? nodeFor(selected) : undefined;
   const verification = selected ? isVerificationConversation(selected) : false;
   const isBlocked = !!selected && blocked(selected.machineId, node?.nodeId);
@@ -518,40 +555,63 @@ export function ConversationsPage({
                       "当前原生上下文不支持继续会话，请新建会话。"
                     : "";
 
+  const searchField = (
+    <SearchField value={search} onChange={setSearch} label="搜索会话"
+      placeholder={auditOnly ? "搜索会话、来源或原会话 ID…" : "搜索会话或来源…"} />
+  );
+  const checksFilter = (
+    <label className="workspace-check network-checks">
+      <input ref={checksInput} type="checkbox" checked={showChecks}
+        onChange={(event) => onShowChecks(event.target.checked)} />
+      显示连接验证记录
+    </label>
+  );
+
   return (
     <section className="workspace-page workspace-conversations">
-      <div className="page-heading workspace-page-heading">
+      <div className={"page-heading workspace-page-heading" + (auditOnly ? " audit-heading" : "")}>
         <div>
           <h1>{auditOnly?"会话审计":"会话"}</h1>
         </div>
+        {auditOnly && searchField}
         {!auditOnly&&onNew&&<button className="btn primary" onClick={onNew}>
           <Plus size={16} aria-hidden="true" />
           新建会话
         </button>}
       </div>
-      {scope != null && <div className="workspace-scope">{scope}</div>}
+      {auditOnly ? (
+        <div className="workspace-audit-controls">
+          {scope != null && <div className="workspace-scope">{scope}</div>}
+          <div className="workspace-audit-summary">
+            {checksFilter}
+            <p role="status">
+              当前机器范围内显示 {visible.length} 个会话，共 {conversations.length} 个。
+              {hiddenExactCheck ? "连接验证筛选隐藏了 ID 完全匹配的会话。"
+                : revealChecks && `有 ${hiddenChecks} 个匹配会话属于隐藏的连接验证记录。`}
+            </p>
+            {revealChecks && (
+              <button type="button" className="text-btn" onClick={() => {
+                onShowChecks(true);
+                checksInput.current?.focus();
+              }}>
+                显示匹配的连接验证记录
+              </button>
+            )}
+          </div>
+        </div>
+      ) : scope != null && <div className="workspace-scope">{scope}</div>}
       <div className="workspace-conversation-layout conversation-layout">
         <aside className="workspace-conversation-list" aria-label="会话列表">
-          <div className="workspace-conversation-tools">
-            <div className="workspace-section-heading">
-              <h2>全部会话</h2>
-              <span className="workspace-count">{normal.length}</span>
+          {!auditOnly && (
+            <div className="workspace-conversation-tools">
+              <div className="workspace-section-heading">
+                <h2>全部会话</h2>
+                <span className="workspace-count">{normal.length}</span>
+              </div>
+              {searchField}
+              {checksFilter}
             </div>
-            <SearchField
-              value={search}
-              onChange={setSearch}
-              label="搜索会话"
-              placeholder="搜索会话或来源…"
-            />
-            <label className="workspace-check network-checks">
-              <input
-                type="checkbox"
-                checked={showChecks}
-                onChange={(event) => onShowChecks(event.target.checked)}
-              />
-              显示连接验证记录
-            </label>
-          </div>
+          )}
           <div className="workspace-conversation-choices">
             {visible.map((conversation) => (
               <button
@@ -589,7 +649,14 @@ export function ConversationsPage({
                 </div>
               </button>
             ))}
-            {visible.length === 0 && (
+            {visible.length === 0 && (auditOnly ? (
+              <EmptyState compact icon={conversations.length ? Search : Inbox}
+                title={!conversations.length ? "当前机器范围内还没有会话"
+                  : revealChecks ? "连接验证记录已隐藏" : "没有匹配的会话"}>
+                {!conversations.length ? "原生 Agent 通过 Bridge 委派的会话会显示在这里。"
+                  : !revealChecks && "请检查关键词和上方机器范围。"}
+              </EmptyState>
+            ) : (
               <EmptyState
                 compact
                 icon={Search}
@@ -597,9 +664,9 @@ export function ConversationsPage({
               >
                 {query
                   ? "试试其他关键词。"
-                  : auditOnly?"原生 Agent 通过 Bridge 委派的会话会显示在这里。":"新建会话后，执行记录会保存在这里。"}
+                  : "新建会话后，执行记录会保存在这里。"}
               </EmptyState>
-            )}
+            ))}
           </div>
         </aside>
         <div className="workspace-conversation-reading conversation-reading">
@@ -615,6 +682,12 @@ export function ConversationsPage({
                       <span aria-hidden="true">/</span>
                       {node?.name || "历史 Agent"}
                     </p>
+                    {auditOnly && (
+                      <p className="audit-conversation-id">
+                        <span>原会话 ID</span>
+                        <code>{selected.conversationId}</code>
+                      </p>
+                    )}
                   </div>
                   {verification ? (
                     <span className="ui-status ui-status-neutral">

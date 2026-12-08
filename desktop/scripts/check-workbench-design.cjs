@@ -25,6 +25,7 @@ const report = {
   status: "running",
   modelCalls: 0,
   checks: [],
+  unverified: [],
   contrast: [],
   fonts: [],
   externalRequests: [],
@@ -62,8 +63,8 @@ async function capture(name) {
   report.screenshots.push({ file, viewport: page.viewportSize(), overflow });
 }
 
-async function checkContrast(theme) {
-  const samples = await page.evaluate(() => {
+async function checkContrast(theme, audit = false) {
+  const samples = await page.evaluate((audit) => {
     function paintedBackground(selector) {
       const layers = [];
       for (
@@ -85,7 +86,12 @@ async function checkContrast(theme) {
       );
       return `rgb(${result.join(", ")})`;
     }
-    return [
+    const selectors = audit ? [
+      ["audit result count", ".workspace-audit-summary > p", ".workspace-audit-summary"],
+      ...(document.querySelector(".workspace-audit-summary > .text-btn")
+        ? [["audit recovery action", ".workspace-audit-summary > .text-btn", ".workspace-audit-summary"]]
+        : []),
+    ] : [
       ["sidebar brand", ".sidebar .brand strong", ".sidebar"],
       [
         "active navigation",
@@ -98,12 +104,13 @@ async function checkContrast(theme) {
         ".page-heading .btn.primary",
         ".page-heading .btn.primary",
       ],
-    ].map(([name, textSelector, backgroundSelector]) => ({
+    ];
+    return selectors.map(([name, textSelector, backgroundSelector]) => ({
       name,
       color: getComputedStyle(document.querySelector(textSelector)).color,
       background: paintedBackground(backgroundSelector),
     }));
-  });
+  }, audit);
   const luminance = (color) =>
     color
       .match(/[\d.]+/g)
@@ -157,6 +164,7 @@ async function checkContrast(theme) {
     await capture("00-machines-before");
   }
   let guideFixture = "initial";
+  let emptyAudits = false;
   const queries = [];
   await page.route("**/rpc", async route => {
     const request = route.request().postDataJSON();
@@ -164,9 +172,14 @@ async function checkContrast(theme) {
       queries.push(request.params);
       return route.fulfill({ json: { ok: true, result: {} } });
     }
-    if (request.method !== "snapshot" || guideFixture === "initial") return route.continue();
+    if (request.method !== "snapshot" || (guideFixture === "initial" && !emptyAudits)) return route.continue();
     const response = await route.fetch();
     const payload = await response.json();
+    if (emptyAudits) {
+      payload.result.tasks = [];
+      payload.result.conversations = [];
+      return route.fulfill({ response, json: payload });
+    }
     const [caller, target] = payload.result.nodes;
     const original = payload.result.tasks.find(task => task.status === "succeeded");
     payload.result.relations = [{
@@ -227,16 +240,44 @@ async function checkContrast(theme) {
   if (!captureOnly) {
     const rows = page.getByRole("list", { name: "原任务列表" }).getByRole("button");
     const states = page.getByRole("group", { name: "按任务状态筛选" });
+    const summary = page.locator(".execution-audit .workspace-audit-summary");
+    const status = summary.getByRole("status");
+    const all = states.getByRole("button", { name: /全部/ });
+    const recover = summary.getByRole("button", { name: "查看范围内全部状态" });
+    const scope = page.locator(".execution-audit .workspace-scope");
+    const activeScope = scope.locator(".machine-tabs button.active");
+    const initialScope = (await activeScope.innerText()).trim();
+    await expect(status).toHaveText("当前机器范围内显示 4 个任务，共 4 个。");
     await states.getByRole("button", { name: /待处理/ }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText("结果待核对");
-    await states.getByRole("button", { name: /全部/ }).click();
     const search = page.getByRole("searchbox", { name: "搜索任务" });
     await search.fill("missing-receipt-id");
     await expect(page.getByRole("heading", { name: "没有匹配的任务" })).toBeVisible();
-    await page.getByRole("button", { name: "清除搜索和状态筛选" }).click();
-    await expect(rows).toHaveCount(4);
-    await search.fill("PREVIEW-REQUEST-1");
+    await expect(status).toHaveText("当前机器范围内显示 0 个任务，共 4 个。");
+    await expect(recover).toHaveCount(0);
+    await search.press("Escape");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(states.getByRole("button", { name: /待处理/ })).toHaveAttribute("aria-pressed", "true");
+    await all.click();
+    await search.fill(" PREVIEW-REQUEST-1 ");
+    await expect(rows).toHaveCount(1);
+    const originMachine = (await rows.locator(".audit-record-target small").innerText()).trim();
+    await scope.getByText(originMachine, { exact: true }).click();
+    await search.fill(" PREVIEW-REQUEST-1 ");
+    await expect(activeScope).toHaveText(originMachine);
+    await expect(rows).toHaveCount(1);
+    await states.getByRole("button", { name: /已完成/ }).click();
+    await expect(status).toContainText("当前状态隐藏了 1 个 ID 完全匹配的任务。");
+    await expect(page.getByRole("heading", { name: "当前状态下没有匹配的任务" })).toBeVisible();
+    await checkContrast("light", true);
+    await recover.focus();
+    await recover.press("Enter");
+    await expect(all).toBeFocused();
+    await expect(activeScope).toHaveText(originMachine);
+    await expect(search).toHaveValue(" PREVIEW-REQUEST-1 ");
+    assert.deepEqual(queries, []);
     await expect(rows).toHaveCount(1);
     await rows.click();
     const original = page.getByRole("dialog", { name: "任务详情" });
@@ -251,6 +292,18 @@ async function checkContrast(theme) {
     await original.getByRole("button", { name: "返回只读审计" }).click();
     await capture("22-task-audit-detail");
     await original.getByRole("button", { name: "关闭任务详情" }).click();
+    const otherMachine = (await scope.locator(".machine-tabs button").allTextContents())
+      .map(label => label.trim()).find(label => label !== initialScope && label !== originMachine);
+    if (otherMachine) {
+      await scope.getByText(otherMachine, { exact: true }).click();
+      await search.fill("PREVIEW-REQUEST-1");
+      await expect(activeScope).toHaveText(otherMachine);
+      await expect(rows).toHaveCount(0);
+      await expect(recover).toHaveCount(0);
+    } else {
+      report.unverified.push("Off-machine exact ID requires a second machine in the preview fixture");
+    }
+    await scope.getByText(initialScope, { exact: true }).click();
     await search.fill("preview-task-2");
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText("已完成");
@@ -266,19 +319,86 @@ async function checkContrast(theme) {
     "验收记录包含",
   );
   await capture("04-conversations-light");
+  if (!captureOnly) {
+    const search = page.getByRole("searchbox", { name: "搜索会话" });
+    const list = page.getByRole("complementary", { name: "会话列表" });
+    const choices = list.locator(".workspace-conversation-choice");
+    const id = page.locator(".audit-conversation-id code");
+    const summary = page.locator(".workspace-conversations .workspace-audit-summary");
+    const status = summary.getByRole("status");
+    const checks = summary.getByRole("checkbox", { name: "显示连接验证记录" });
+    const recover = summary.getByRole("button", { name: "显示匹配的连接验证记录" });
+    const selectedId = await id.innerText();
+    assert.ok(selectedId.trim());
+    await search.fill(` ${selectedId.toUpperCase()} `);
+    await expect(choices).toHaveCount(1);
+    await expect(choices).toHaveAttribute("aria-current", "true");
+    await expect(status).toContainText("显示 1 个会话");
+    await search.fill("missing-conversation-id");
+    await expect(list.getByRole("heading", { name: "没有匹配的会话" })).toBeVisible();
+    await expect(recover).toHaveCount(0);
+    await expect(id).toHaveText(selectedId);
+    await search.press("Escape");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    const checksWereShown = await checks.isChecked();
+    await checks.check();
+    const verification = choices.filter({ has: page.locator(".lucide-shield-check") });
+    if (await verification.count()) {
+      await verification.first().click();
+      await expect(verification.first()).toHaveAttribute("aria-current", "true");
+      const verificationId = await id.innerText();
+      await checks.uncheck();
+      await search.fill(verificationId);
+      await expect(status).toContainText("连接验证筛选隐藏了 ID 完全匹配的会话。");
+      await checkContrast("light", true);
+      await recover.focus();
+      await recover.press("Enter");
+      await expect(checks).toBeFocused();
+      await expect(checks).toBeChecked();
+      await expect(search).toHaveValue(verificationId);
+      await expect(verification.first()).toBeVisible();
+      report.checks.push("An exact verification ID can be revealed locally while retaining keyboard focus and query");
+    } else {
+      report.unverified.push("Verification ID recovery requires a preview fixture classified as a verification record");
+    }
+    await checks.setChecked(checksWereShown);
+    await search.press("Escape");
+    report.checks.push("Conversation audit ID lookup, scoped count, and no-match search keep the open detail available");
+
+    emptyAudits = true;
+    await page.reload();
+    for (const [label, noun, searchLabel] of [
+      ["执行审计", "任务", "搜索任务"],
+      ["会话审计", "会话", "搜索会话"],
+    ]) {
+      await navigate(label);
+      await page.getByRole("searchbox", { name: searchLabel }).fill("missing-id");
+      await expect(page.getByRole("heading", { name: `当前机器范围内还没有${noun}` })).toBeVisible();
+      const emptySummary = page.locator(".workspace-audit-summary");
+      await expect(emptySummary.getByRole("status")).toHaveText(`当前机器范围内显示 0 个${noun}，共 0 个。`);
+      await expect(emptySummary.getByRole("button")).toHaveCount(0);
+    }
+    emptyAudits = false;
+    await page.reload();
+    report.checks.push("An empty audit snapshot is distinguished from a search miss on both pages");
+  }
   await navigate("小队设置");
   await capture("05-teams-light");
   if (!captureOnly) {
     await expect(page.locator('.team-new-run')).toHaveCount(0);
     await expect(page.locator('.team-run-picker')).toHaveCount(0);
-    await page.getByRole('button', {name: '接入智能体', exact: true}).click();
+    await page.getByRole('button', {name: '登记智能体', exact: true}).click();
+    await expect(page.getByRole('heading', {name: '登记智能体', exact: true})).toBeFocused();
     await expect(page.getByRole('button', {name: '保存智能体', exact: true})).toBeVisible();
     await capture('20-agent-registration');
     await page.locator('.team-tabs').getByRole('button', {name: '小队设置', exact: true}).click();
-    await expect(page.getByRole('button', {name: '保存小队', exact: true})).toBeVisible();
+    await expect(page.getByRole('heading', {name: '尚未登记小队智能体', exact: true})).toBeVisible();
+    await expect(page.getByRole('button', {name: '保存小队', exact: true})).toHaveCount(0);
+    await expect(page.getByRole('button', {name: '登记智能体', exact: true})).toBeVisible();
     await capture('21-team-configuration');
     await page.locator('.team-tabs').getByRole('button', {name: '工作范围与审计', exact: true}).click();
-    report.checks.push('Empty teams show one registration action; unavailable work picker/form stay hidden; registration and team configuration remain reachable');
+    report.checks.push('Empty teams offer one registration action, focus the form, and hide the unusable team form until a member exists');
   }
   await navigate("设置");
   await capture("06-settings-light");
@@ -289,8 +409,10 @@ async function checkContrast(theme) {
   if (!captureOnly) await checkContrast("dark");
   await navigate("执行审计");
   await capture("08-audit-dark");
+  if (!captureOnly) await checkContrast("dark", true);
   await navigate("会话审计");
   await capture("09-conversations-dark");
+  if (!captureOnly) await checkContrast("dark", true);
   await navigate("设置");
   await page.getByLabel("主题", { exact: true }).selectOption("light");
   await page.setViewportSize({ width: 980, height: 660 });

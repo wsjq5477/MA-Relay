@@ -1,5 +1,9 @@
 # 迭代资料目录
 
+## 2026-12-08：桌面工作台前端易用性
+
+[设计与验收](I08/workbench-frontend-20261208.md)
+
 ## 2026-12-08：桌面 MCP 接入提示与轮询优化
 
 [设计、验收和下一轮候选](I08/desktop-mcp-next-step-polling.md)

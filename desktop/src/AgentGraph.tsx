@@ -255,12 +255,23 @@ export default function AgentGraph(props:Props){
   const selectedNode=nodes.find(n=>n.nodeId===selection),selectedMachine=selectedNode?machineById(selectedNode.machineId):null,selectedEdge=edges.find(e=>e.id===edge);
   const capabilityError=relationCapabilityError(state.draft,nodes,state.base);
   function removeEdge(){if(!selectedEdge||locked||selectedEdge.data.removed)return;if(editor.edit(r=>({...r,memberIds:r.memberIds.filter(id=>id!==selectedEdge.target)}))){setEdge(null);notify('已移除授权草稿，保存后生效。');}}
+  const draftLeader=nodes.find(n=>n.nodeId===state.draft.leaderId);
+  const relationStatus=state.relationPending?'原授权保存待核对':editor.conflict?'授权修订冲突':editor.dirty?'授权草稿待保存':'无未保存的授权更改';
   return <section className={'agent-graph-panel '+(props.hidden?'graph-hidden':'')} aria-label="机器分组节点图" data-key-source={keySource||''} data-key-target={keyTarget||''} data-draft-members={state.draft.memberIds.join(',')}>
     <div className="graph-toolbar">
-      <div><strong>{state.draft.leaderId?nodes.find(n=>n.nodeId===state.draft.leaderId)?.name+' 为主 Agent':'点击节点设为主 Agent'}</strong><span>{confirmed.memberIds.length} 条已保存授权 · {editor.dirty?'草稿待保存':'与后台一致'}</span></div>
-      <button className="btn primary" title={changeReason()||(editor.conflict?'授权修订已变化，请保留草稿并重新校验。':'')||capabilityError||(!editor.dirty?'没有待保存的授权草稿。':undefined)} disabled={!!changeReason()||!editor.dirty||editor.conflict||!!capabilityError} onClick={()=>{if(!changeReason()&&!relationCapabilityError(state.draft,nodes,state.base))void editor.saveRelation();}}>{state.relationPending?'正在核对原保存':'保存授权'}</button>
-      <button className="btn" disabled={locked||!editor.dirty} onClick={editor.discard}>放弃草稿</button>
-      <button className="btn" title={changeReason({leaderId:null,memberIds:[],revision:state.draft.revision})||undefined} disabled={!!changeReason({leaderId:null,memberIds:[],revision:state.draft.revision})||!state.draft.leaderId} onClick={()=>editor.edit(r=>({...r,leaderId:null,memberIds:[]}))}>清除主节点</button>
+      <div className="graph-relation-summary">
+        <strong>{state.draft.leaderId?'主 Agent · '+(draftLeader?.name||'节点暂不可见'):'尚未设置主 Agent'}</strong>
+        <div className="graph-relation-meta" role="status">
+          <span className="graph-edit-status" data-attention={state.relationPending||editor.conflict||editor.dirty?'true':undefined}>{relationStatus}</span>
+          <span>已保存 {confirmed.memberIds.length} 条授权</span>
+          {editor.dirty&&<span>草稿 {state.draft.memberIds.length} 条授权</span>}
+        </div>
+      </div>
+      <div className="graph-relation-actions" role="group" aria-label="授权编辑操作">
+        <button className="btn primary" title={changeReason()||(editor.conflict?'授权修订已变化，请保留草稿并重新校验。':'')||capabilityError||(!editor.dirty?'没有待保存的授权草稿。':undefined)} disabled={!!changeReason()||!editor.dirty||editor.conflict||!!capabilityError} onClick={()=>{if(!changeReason()&&!relationCapabilityError(state.draft,nodes,state.base))void editor.saveRelation();}}>{state.relationPending?'正在核对原保存':'保存授权'}</button>
+        <button className="text-btn" disabled={locked||!editor.dirty} onClick={editor.discard}>放弃草稿</button>
+        <button className="text-btn" title={changeReason({leaderId:null,memberIds:[],revision:state.draft.revision})||undefined} disabled={!!changeReason({leaderId:null,memberIds:[],revision:state.draft.revision})||!state.draft.leaderId} onClick={()=>editor.edit(r=>({...r,leaderId:null,memberIds:[]}))}>清除主节点</button>
+      </div>
     </div>
     {changeReason()&&<div className="graph-warning" role="status">{changeReason()}</div>}
     {capabilityError&&<div className="graph-warning" role="status">{capabilityError} 已有关系及原任务记录保留；请调整授权草稿后保存。</div>}
@@ -268,16 +279,37 @@ export default function AgentGraph(props:Props){
     {state.relationPending&&<div className="graph-warning">授权保存回应尚未确认。草稿保留，仅查询原操作。<button className="text-btn" onClick={()=>void editor.queryRelation()}>查询原授权保存</button></div>}
     {editor.layoutError&&<div className="graph-warning" role="alert">后台暂不支持或无法读取图布局：{editor.layoutError}。{state.layoutPending?'原布局保存尚未确认，拖动保持锁定，仅查询原操作。':'画布、节点和机器仍可拖动，布局仅保存在本机。'}授权编辑使用独立的关系台账与收据。<button className="text-btn" onClick={()=>void editor.reloadLayout()}>重新读取后台布局</button></div>}
     <div className="graph-view-tools">
-      <button className="btn small" disabled={layoutLocked} onClick={()=>{editor.move(l=>({...l,groups:Object.fromEntries(Object.entries(arrangedGroups).filter(([id])=>!id.startsWith('draft-'))),nodes:arrangedNodes}));void flow?.fitView({padding:.12,maxZoom:1});}}><LayoutGrid size={14}/>自动整理</button>
-      <button className="btn small" onClick={()=>void flow?.fitView({padding:.12,maxZoom:1})}><Maximize size={14}/>适配全图</button>
-      <button className="btn small" disabled={!state.draft.leaderId} onClick={()=>void flow?.fitView({nodes:flowNodes.filter(n=>n.id===state.draft.leaderId),maxZoom:1})}>定位主节点</button>
-      <button className="icon-btn" aria-label="放大节点图" onClick={()=>void flow?.zoomIn()}><Plus size={15}/></button><button className="icon-btn" aria-label="缩小节点图" onClick={()=>void flow?.zoomOut()}><Minus size={15}/></button>
-      <button className="text-btn" onClick={()=>{const v=flow?.getViewport();if(v)void flow?.setViewport({...v,zoom:1});}}>100%</button>
-      <span>{state.layoutPending?'布局回应待核对':!editor.layoutAvailable||!props.online?'布局仅保存在本机':state.layoutDirty?'布局尚未保存':'布局已保存'}</span>
-      {state.layoutPending&&<button className="text-btn" onClick={()=>void editor.queryLayout()}>查询原布局保存</button>}
-      {state.layoutDirty&&!state.layoutPending&&editor.layoutAvailable&&<button className="text-btn" onClick={()=>void editor.retryLayout()}>重试保存布局</button>}
-      {editor.layoutConflict&&<><span role="alert">布局修订冲突，当前画面保留。</span><button className="text-btn" onClick={editor.rebaseLayout}>保留当前布局，以最新版本保存</button></>}
+      <div className="graph-navigation">
+        <div className="graph-navigation-actions" role="group" aria-label="定位与整理">
+          <button className="btn small" onClick={()=>void flow?.fitView({padding:.12,maxZoom:1})}><Maximize size={14}/>适配全图</button>
+          <button className="btn small" disabled={!state.draft.leaderId} onClick={()=>void flow?.fitView({nodes:flowNodes.filter(n=>n.id===state.draft.leaderId),maxZoom:1})}>定位主节点</button>
+          <button className="text-btn" disabled={layoutLocked} onClick={()=>{editor.move(l=>({...l,groups:Object.fromEntries(Object.entries(arrangedGroups).filter(([id])=>!id.startsWith('draft-'))),nodes:arrangedNodes}));void flow?.fitView({padding:.12,maxZoom:1});}}><LayoutGrid size={14}/>自动整理</button>
+        </div>
+        <div className="graph-zoom" role="group" aria-label="画布缩放">
+          <button className="icon-btn" aria-label="缩小节点图" onClick={()=>void flow?.zoomOut()}><Minus size={15}/></button>
+          <button className="text-btn" aria-label="重置缩放至 100%" onClick={()=>{const v=flow?.getViewport();if(v)void flow?.setViewport({...v,zoom:1});}}>重置 100%</button>
+          <button className="icon-btn" aria-label="放大节点图" onClick={()=>void flow?.zoomIn()}><Plus size={15}/></button>
+        </div>
+      </div>
+      <div className="graph-layout-status">
+        <span role="status">{state.layoutPending?'布局回应待核对':!editor.layoutAvailable||!props.online?'布局仅保存在本机':state.layoutDirty?'布局尚未保存':'布局已保存'}</span>
+        {state.layoutPending&&<button className="text-btn" onClick={()=>void editor.queryLayout()}>查询原布局保存</button>}
+        {state.layoutDirty&&!state.layoutPending&&editor.layoutAvailable&&<button className="text-btn" onClick={()=>void editor.retryLayout()}>重试保存布局</button>}
+        {editor.layoutConflict&&<><span role="alert">布局修订冲突，当前画面保留。</span><button className="text-btn" onClick={editor.rebaseLayout}>保留当前布局，以最新版本保存</button></>}
+      </div>
+      <details className="graph-help">
+        <summary>图操作提示</summary>
+        <ul className="graph-instructions">
+          <li>左键拖动 Agent 卡片或机器组标题，也可用方向键移动。</li>
+          <li>中键拖动画布，滚轮缩放。自动整理会把主 Agent 所在机器放到左侧。</li>
+          <li>选择「设为主 Agent」后，从主输出端点连到子输入端点。保存授权后，草稿才生效。</li>
+          <li>聚焦主输出端点，按回车开始连线。方向键切换目标，回车连接，Esc 取消。</li>
+        </ul>
+      </details>
     </div>
+    <p className="graph-instructions graph-keyboard-hint" role="status">
+      {keySource&&(keyTarget?'键盘连线中 · 当前目标 '+(nodes.find(n=>n.nodeId===keyTarget)?.name||'未知')+'。方向键切换，回车连接，Esc 取消。':'键盘连线中 · 无可连接的目标。Esc 取消。')}
+    </p>
     <div className="graph-canvas" onPointerDownCapture={e=>{if(e.button!==1)return;e.preventDefault();e.stopPropagation();if(layoutLocked||!flow)return;keys(null,null);const v=flow.getViewport();pan.current={x:e.clientX,y:e.clientY,pointerId:e.pointerId,viewport:v,latest:v,canvas:e.currentTarget,frame:0};e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.classList.add('is-panning');}} onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();e.stopPropagation();}}} onAuxClick={e=>{if(e.button===1)e.preventDefault();}} onKeyDown={e=>{if((e.key==='Delete'||e.key==='Backspace')&&edge&&!(e.target instanceof HTMLInputElement)){e.preventDefault();removeEdge();}}}>
       <ReactFlow<FlowNode> nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setFlow} onNodesChange={positionChanges}
         onNodeClick={(_,n)=>{if(n.type==='agent'){setSelection(n.id);setEdge(null);}}}
@@ -292,7 +324,6 @@ export default function AgentGraph(props:Props){
         <ConnectionCancellation/>
       </ReactFlow>
     </div>
-    <p className="graph-instructions" role="status">{keySource?'键盘连线中；当前目标 '+(nodes.find(n=>n.nodeId===keyTarget)?.name||'无')+'。回车连接，Esc 取消。':'左键拖动 Agent 卡片或机器组标题；中键拖动全图，滚轮缩放。自动整理会将主 Agent 所在机器放到左侧。端点连线后须保存授权。'}</p>
     {selectedEdge&&<div className="graph-details"><strong>允许委派：{nodes.find(n=>n.nodeId===selectedEdge.source)?.name} → {nodes.find(n=>n.nodeId===selectedEdge.target)?.name}</strong><button className="btn" title={relationReasonFor(undefined)||(selectedEdge.data.removed?'已进入待移除草稿，保存后生效。':'移除后形成草稿，保存后撤销授权。')} disabled={locked||selectedEdge.data.removed} onClick={removeEdge}>删除这条授权</button></div>}
     {selectedNode&&<div className="graph-details"><div><strong>{selectedMachine?.name} / {selectedNode.name}</strong><p>{graphNodeStatus(selectedNode)} · {selectedNode.version}</p><p>{connectionCapabilitySummary(selectedNode)}</p>{(selectedNode.error||selectedNode.lastError)&&<p role="status">{selectedNode.error||selectedNode.lastError?.message}</p>}<details><summary>安装位置</summary><code>{selectedNode.executable}</code></details></div><PrimaryAgentButton node={selectedNode} disabled={!!relationReasonFor(selectedNode)||!canExecuteNode(selectedNode)||selectedNode.busy} disabledReason={relationReasonFor(selectedNode)} onSelect={()=>main(selectedNode.nodeId)}/>{!props.configurationOnly&&<button className="btn primary" title={props.executionReason?.(selectedNode.machineId,selectedNode.nodeId)} disabled={!selectedNode.available||!canExecuteNode(selectedNode)||executionLocked||props.blocked(selectedNode.machineId,selectedNode.nodeId)} onClick={()=>props.start?.(selectedNode)}>开始会话</button>}<button className="btn" disabled={!props.configure} onClick={()=>props.configure?.(selectedNode)}><Pencil size={14}/>配置</button></div>}
     {<div className="graph-machine-controls">{machines.map(m=><div key={m.machineId}><strong>{m.name}</strong><span>{m.online?'在线':m.kind==='ssh'?sshStageLabel(m.connectionState):'离线'}</span><button className="text-btn" title="只检查已安装工具，不重发原请求" disabled={props.busy||!m.online} onClick={()=>props.machineAction(m,'scan')}><RefreshCw size={13}/>重新扫描</button>{m.kind==='ssh'&&<><button className="text-btn" title={metadataReasonFor(m.machineId)} disabled={props.busy||!!metadataReasonFor(m.machineId)||m.online&&!!m.busy} onClick={()=>props.machineAction(m,m.online?'disconnect':'reconnect')}>{m.online?'断开':m.connectionState==='needs_credentials'?'输入凭据':'重新连接'}</button><button className="text-btn" disabled={props.busy} onClick={()=>props.machineAction(m,'details')}>连接详情</button><button className="text-btn" title={metadataReasonFor(m.machineId)} disabled={props.busy||!!metadataReasonFor(m.machineId)||!props.machineManagementSupported||!m.online||m.busy||props.blocked(m.machineId)||nodes.some(n=>n.machineId===m.machineId&&n.busy)} onClick={()=>props.machineAction(m,'edit')}>编辑连接</button><button className="text-btn" title={metadataReasonFor(m.machineId)} disabled={props.busy||!!metadataReasonFor(m.machineId)||!props.machineManagementSupported||!m.online||m.busy||props.blocked(m.machineId)||nodes.some(n=>n.machineId===m.machineId&&n.busy)} onClick={()=>props.machineAction(m,'remove')}>移除机器</button><button className="text-btn" title="查看后台版本、阻塞原因和原操作；确认后才执行维护。" onClick={()=>props.machineAction(m,'daemon')}>后台维护</button></>}</div>)}</div>}

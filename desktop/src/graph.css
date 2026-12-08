@@ -12,3 +12,76 @@
 .graph-tool-actions .text-btn{font-size:11px;padding:2px 0}
 .agent-candidate{display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:8px}
 .agent-candidate code{white-space:normal;overflow-wrap:anywhere;font-size:11px}
+
+.graph-toolbar,.graph-view-tools{
+  column-gap:16px;
+  row-gap:8px;
+  padding:10px 16px;
+}
+.graph-toolbar{padding-block:12px}
+.graph-toolbar>.graph-relation-summary{
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.graph-toolbar>.graph-relation-actions{margin-right:0}
+.graph-relation-meta,.graph-relation-actions,.graph-navigation,.graph-navigation-actions,.graph-zoom,.graph-layout-status{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 8px;
+  min-width:0;
+}
+.graph-relation-meta{margin-top:5px}
+.graph-toolbar .graph-relation-meta span{margin-top:0}
+.graph-toolbar .graph-edit-status{
+  padding:2px 6px;
+  border-radius:4px;
+  background:var(--subtle);
+  font-weight:600;
+}
+.graph-toolbar .graph-edit-status[data-attention]{
+  background:var(--orange-soft);
+  color:var(--text);
+}
+.graph-relation-actions .btn.primary:disabled{
+  border-color:var(--border);
+  background:var(--subtle);
+  color:var(--secondary);
+  opacity:1;
+}
+.graph-relation-actions .text-btn,.graph-navigation-actions .text-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  min-height:32px;
+  padding:4px 8px;
+}
+.graph-navigation{
+  margin-inline-end:auto;
+  column-gap:12px;
+}
+.graph-zoom{
+  gap:0;
+  border:1px solid var(--border);
+  border-radius:6px;
+  background:var(--subtle);
+}
+.graph-zoom button{min-width:28px;min-height:28px}
+.graph-zoom .text-btn{padding-inline:6px}
+.graph-layout-status,.graph-help{
+  font-size:12px;
+  color:var(--secondary);
+}
+.graph-help summary{
+  padding:5px 4px;
+  cursor:pointer;
+}
+.graph-help[open]{flex-basis:100%}
+.graph-help .graph-instructions{padding:4px 0 0 1.5em}
+.graph-keyboard-hint{
+  background:var(--orange-soft);
+  color:var(--text);
+  border-bottom:1px solid var(--border);
+  overflow-wrap:anywhere;
+}
+.graph-keyboard-hint:empty{padding:0;border:0}
