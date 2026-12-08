@@ -12,12 +12,14 @@ async function checkHiddenGraphLayout(browser, url) {
   const originalLayout = "fixture-original-layout";
   const originalRelation = "fixture-original-relation";
   const baseline = process.argv.includes("--baseline");
-  for (const scenario of baseline ? ["fresh"] : ["fresh", "cached", "pending"]) {
+  for (const scenario of baseline ? ["fresh"] : ["fresh", "cached", "pending", "stale-read"]) {
+    const staleRead = scenario === "stale-read";
+    const recovering = staleRead || scenario === "pending";
     const directory = "E:/AgentBridge/SyntheticLayout/" + scenario;
     const restored = { x: 96, y: 48, zoom: 0.75 };
     let layout = {
       version: 1, layoutRevision: scenario === "fresh" ? 0 : 7,
-      groups: scenario === "cached" ? { [machine.machineId]: { x: 24, y: 36 } } : {},
+      groups: staleRead || scenario === "cached" ? { [machine.machineId]: { x: 24, y: 36 } } : {},
       nodes: {}, viewport: { x: 0, y: 0, zoom: 1 },
     };
     const pending = [
@@ -32,20 +34,22 @@ async function checkHiddenGraphLayout(browser, url) {
     const generatedReceipts = new Map();
     const requests = method => calls.filter(call => call.method === method).map(call => call.params);
     let confirmLayout = false;
+    let releaseLayoutRead;
+    const layoutReadGate = staleRead ? new Promise(resolve => { releaseLayoutRead = resolve; }) : null;
     const page = await browser.newPage({
       viewport: { width: 1440, height: 960 }, reducedMotion: "reduce", serviceWorkers: "block",
     });
     try {
-      if (scenario === "cached") {
+      if (staleRead || scenario === "cached") {
         const time = Date.now();
         await page.clock.install({ time });
         await page.clock.pauseAt(time + 60_000);
-        await page.addInitScript(({ directory, base, layout }) => {
+        await page.addInitScript(({ directory, base, layout, layoutDirty }) => {
           const key = "agentbridge.graph." + directory;
           if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
-            base, draft: base, layout, layoutDirty: true, relationPending: null, layoutPending: null,
+            base, draft: base, layout, layoutDirty, relationPending: null, layoutPending: null,
           }));
-        }, { directory, base, layout });
+        }, { directory, base, layout, layoutDirty: !staleRead });
       }
       page.on("pageerror", error => pageErrors.push(error.message));
       await page.route("**/*", async route => {
@@ -62,15 +66,18 @@ async function checkHiddenGraphLayout(browser, url) {
             configured: true, directory, machines: [machine], nodes: [], collaboration: base,
             agents: { items: [], revision: 1, connected: true }, tasks: [], conversations: [],
           };
-          if (method === "graphLayout") result = layout;
-          if (method === "graphPending") result = scenario !== "pending" ? [] :
+          if (method === "graphLayout") {
+            result = layout;
+            if (layoutReadGate) await layoutReadGate;
+          }
+          if (method === "graphPending") result = !recovering ? [] :
             confirmLayout ? pending.filter(row => row.lane === "relation") : pending;
-          if (scenario === "pending" && method === "graphLayoutOperation" && params.operationId === originalLayout) {
+          if (recovering && method === "graphLayoutOperation" && params.operationId === originalLayout) {
             if (confirmLayout) layout = { ...layout, layoutRevision: 8, viewport: restored };
             result = confirmLayout ? { operationId: originalLayout, state: "confirmed", data: layout } :
               { operationId: originalLayout, state: "unknown" };
           }
-          if (scenario === "pending" && method === "collaborationOperation" && params.operationId === originalRelation) {
+          if (recovering && method === "collaborationOperation" && params.operationId === originalRelation) {
             result = { operationId: originalRelation, state: "unknown" };
           }
           if (method === "graphLayoutOperation" && generatedReceipts.has(params.operationId)) {
@@ -99,14 +106,14 @@ async function checkHiddenGraphLayout(browser, url) {
       await expect(graph).toBeHidden();
       await expect.poll(() => requests("graphLayout").length).toBeGreaterThan(0);
       await expect.poll(() => requests("graphPending").length).toBeGreaterThan(0);
-      if (scenario === "pending") {
+      if (recovering) {
         await expect.poll(() => requests("graphLayoutOperation")).toContainEqual({ operationId: originalLayout });
         await expect.poll(() => requests("collaborationOperation")).toContainEqual({ operationId: originalRelation });
         await expect(arrange).toBeDisabled();
       } else {
         await expect(arrange).toBeEnabled();
       }
-      if (scenario === "cached") await page.clock.runFor(850);
+      if (staleRead || scenario === "cached") await page.clock.runFor(850);
       else await page.waitForTimeout(850);
       assert.equal(requests("saveGraphLayout").length, baseline ? 1 : 0, scenario + " hidden");
 
@@ -145,20 +152,41 @@ async function checkHiddenGraphLayout(browser, url) {
         await expect.poll(() => requests("saveGraphLayout")).toHaveLength(1);
         assert.deepEqual(requests("saveGraphLayout")[0].layout, cachedLayout);
       }
-      if (scenario === "pending") {
+      if (recovering) {
         confirmLayout = true;
+        if (staleRead) await page.clock.runFor(5_000);
         await expect.poll(async () => (await stored())?.layout.layoutRevision, { timeout: 10_000 }).toBe(8);
         const settled = await stored();
         assert.deepEqual(settled.layout.viewport, restored);
         assert.equal(settled.layoutPending, null);
         assert.equal(settled.relationPending.operationId, originalRelation);
+        if (staleRead) {
+          await reveal();
+          await expect(graph).toBeVisible();
+          await expect(arrange).toBeDisabled();
+          releaseLayoutRead();
+        }
         await expect(arrange).toBeEnabled();
-        await page.waitForTimeout(850);
+        if (staleRead) {
+          await expect.poll(() => graph.locator(".react-flow__viewport").evaluate(viewport => {
+            const { m41: x, m42: y, m11: zoom } = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
+            return { x, y, zoom };
+          })).toEqual(restored);
+          await page.clock.runFor(850);
+          const final = await stored();
+          assert.deepEqual(final.layout, settled.layout);
+          assert.equal(final.layoutDirty, false);
+          assert.equal(final.layoutPending, null);
+          assert.equal(final.relationPending.operationId, originalRelation);
+        } else {
+          await page.waitForTimeout(850);
+        }
         assert.deepEqual(requests("saveGraphLayout"), []);
       }
       assert.deepEqual(unexpected, []);
       assert.deepEqual(pageErrors, []);
     } finally {
+      releaseLayoutRead?.();
       await page.close();
     }
   }

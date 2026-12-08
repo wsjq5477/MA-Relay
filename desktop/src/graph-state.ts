@@ -48,6 +48,7 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
   });
   const current=useRef(state);current.current=state;
   const [loaded,setLoaded]=useState(false),[serverLayout,setServerLayout]=useState<GraphLayout>(emptyLayout());
+  const latestServerLayout=useRef<{directory:string;layout:GraphLayout}|null>(null);
   const [layoutAvailable,setLayoutAvailable]=useState(false),[layoutError,setLayoutError]=useState<string|null>(null);
   const [layoutFailure,setLayoutFailure]=useState(false);
   const [storageError,setStorageError]=useState(false);
@@ -71,9 +72,17 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
   function remember(next:State){localStorage.setItem(storageKey,JSON.stringify(next));}
   function update(fn:(s:State)=>State){setState(s=>{const next=fn(s);current.current=next;return next;});}
   useEffect(()=>{try{remember(state);setStorageError(false);}catch{setStorageError(true);notify('本机无法保存图草稿；请检查桌面存储空间。');}},[state,storageKey]);
+  function acceptServerLayout(value:GraphLayout){
+    const latest=latestServerLayout.current;
+    if(latest?.directory===directory&&value.layoutRevision<latest.layout.layoutRevision)return latest.layout;
+    latestServerLayout.current={directory,layout:value};
+    setServerLayout(value);
+    return value;
+  }
   async function readLayout(){
     try{
-      const value=await call<GraphLayout>('graphLayout');if(!mounted.current)return;setServerLayout(value);setLoaded(true);setLayoutAvailable(true);setLayoutError(null);
+      const value=await call<GraphLayout>('graphLayout');if(!mounted.current)return;setLoaded(true);setLayoutAvailable(true);setLayoutError(null);
+      if(acceptServerLayout(value)!==value)return;
       if(value.warning)notify(value.warning);
       update(s=>s.layoutDirty||s.layoutPending?s:{...s,layout:value});
     }catch(e){
@@ -106,7 +115,8 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
       notify(receipt.error!.message);return true;
     }
     if(receipt.operationId!==id||receipt.state!=='confirmed'||!receipt.data)return false;
-    const data=receipt.data;
+    if(lane==='layout'&&current.current.layoutPending?.operationId!==id)return true;
+    const data=lane==='layout'?acceptServerLayout(receipt.data as GraphLayout):receipt.data;
     update(s=>{
       if((lane==='relation'?s.relationPending:s.layoutPending)?.operationId!==id)return s;
       if(lane==='relation'&&s.relationPending?.foreign)return {...s,relationPending:null};
@@ -114,7 +124,6 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
       return lane==='relation'?{...s,base:data as Collaboration,draft:data as Collaboration,relationPending:null}
         :{...s,layout:data as GraphLayout,layoutDirty:false,layoutPending:null};
     });
-    if(lane==='layout')setServerLayout(data as GraphLayout);
     // The persistent layout status already confirms autosaves. A transient
     // page-level success banner shifts the canvas while the user is dragging.
     if(lane==='relation')notify('协作授权已保存。');return true;
