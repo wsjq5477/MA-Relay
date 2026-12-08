@@ -168,11 +168,13 @@ function Empty({
 function useDialogFocus(
   ref: RefObject<HTMLElement | null>,
   onClose: () => void,
+  restoreAuditFocus = false,
 ) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
     const prior = document.activeElement as HTMLElement | null;
+    const audit = restoreAuditFocus ? prior?.closest('.execution-audit') : null;
     ref.current?.querySelector<HTMLElement>("input,textarea,button")?.focus();
     const handler = (e: KeyboardEvent) => {
       const dialogs = document.querySelectorAll('[role="dialog"]');
@@ -199,9 +201,14 @@ function useDialogFocus(
     document.addEventListener("keydown", handler);
     return () => {
       document.removeEventListener("keydown", handler);
-      prior?.focus();
+      if (prior?.isConnected) prior.focus();
+      else if (audit?.isConnected) {
+        const fallback = audit.querySelector<HTMLElement>('.audit-filters button[aria-pressed="true"]:not(:disabled)')
+          ?? audit.querySelector<HTMLElement>('input[type="search"]');
+        fallback?.focus();
+      }
     };
-  }, [ref]);
+  }, [ref, restoreAuditFocus]);
 }
 function Modal({
   title,
@@ -2604,7 +2611,7 @@ export function TaskDetail({
   const verification = isVerificationTask(task);
   const events = taskEvents(task, adapter);
   const partialAnswer = streamingAnswer(task, adapter);
-  useDialogFocus(drawerRef, onClose);
+  useDialogFocus(drawerRef, onClose, auditOnly);
   const [pending, setPending] = useState<Pending>({
       permissions: [],
       forms: [],

@@ -165,9 +165,24 @@ async function checkContrast(theme, audit = false) {
   }
   let guideFixture = "initial";
   let emptyAudits = false;
+  let auditTaskSucceeded = false;
+  let auditCalls = null;
+  const auditResult = "原任务已在预览中完成。";
   const queries = [];
   await page.route("**/rpc", async route => {
     const request = route.request().postDataJSON();
+    auditCalls?.push(request);
+    const snapshotRead = request.method === "snapshot";
+    const auditTaskRead = request.method === "ipc" && request.params.op === "task" &&
+      request.params.taskId === "preview-task-1";
+    if (auditTaskSucceeded && (snapshotRead || auditTaskRead)) {
+      const response = await route.fetch();
+      const payload = await response.json();
+      const task = snapshotRead ? payload.result?.tasks?.find(task => task.taskId === "preview-task-1") : payload.result;
+      if (!task) return route.fulfill({ response, json: payload });
+      Object.assign(task, { status: "succeeded", result: { message: auditResult } });
+      return route.fulfill({ response, json: payload });
+    }
     if (request.method === "ipc" && request.params.op === "reconcile") {
       queries.push(request.params);
       return route.fulfill({ json: { ok: true, result: {} } });
@@ -309,6 +324,46 @@ async function checkContrast(theme, audit = false) {
     await expect(rows).toContainText("已完成");
     await search.fill("");
     report.checks.push("Audit state filters, empty results, original request and task ID lookup, and read-only recovery");
+
+    const pendingFilter = states.getByRole("button", { name: /待处理/ });
+    const machineTabs = page.locator(".execution-audit .machine-tabs");
+    const machineName = await rows.filter({ hasText: "结果待核对" })
+      .locator(".audit-record-target small").innerText();
+    const machine = machineTabs.getByRole("button", { name: machineName, exact: true });
+    await machine.click();
+    await pendingFilter.click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("结果待核对");
+
+    auditCalls = [];
+    await rows.focus();
+    await page.keyboard.press("Enter");
+    const close = original.getByRole("button", { name: "关闭任务详情" });
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(original).toHaveCount(0);
+    await expect(rows).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(close).toBeFocused();
+    await expect(original.locator(".task-audit-origin dd")).toHaveText("preview-request-1");
+    auditTaskSucceeded = true;
+    await expect(rows).toHaveCount(0);
+    await expect(original.locator(".task-audit-origin dd")).toHaveText("preview-request-1");
+    await expect(original.getByText(auditResult, { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(original).toHaveCount(0);
+    await expect(pendingFilter).toBeFocused();
+    await expect(pendingFilter).toHaveAttribute("aria-pressed", "true");
+    await expect(machine).toHaveAttribute("aria-pressed", "true");
+    assert.deepEqual(auditCalls.filter(({ method, params }) =>
+      method === "ipc" ? params.op !== "task" :
+        ["nodeRequest", "team.execute", "team.configureAutomation", "replyPermission", "cancelTask"].includes(method),
+    ), []);
+    auditCalls = null;
+    auditTaskSucceeded = false;
+    await machineTabs.getByRole("button", { name: "全部机器", exact: true }).click();
+    report.checks.push("Audit Escape restores the connected row or the selected status filter after an original task refresh, with no execution writes");
   }
   await navigate("会话审计");
   await page
