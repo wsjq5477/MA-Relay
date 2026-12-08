@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { shareUnchanged } from "./poll-state";
 import {
   Monitor,
@@ -28,7 +28,6 @@ import AgentConfigurationDialog from './AgentConfigurationDialog';
 import AgentIcon from "./AgentIcon";
 import { TasksPage, ConversationsPage, SettingsPage } from "./WorkspacePages";
 import {useGraphRecovery,mergeRecoveryRows,executionRecoveryReason,relationRecoveryReason,querySummaryText,type ManagementLane} from './management-recovery';
-import TeamWorkspace from "./TeamWorkspace";
 import { useNodeManagement, type NodeAction } from "./node-management";
 import type {
   Snapshot,
@@ -45,6 +44,19 @@ import type {
 import "./network.css";
 import {sshNodeState} from './ssh-node-state';
 import {dshServicePendingLabel} from './connection-capabilities';
+
+const TeamWorkspace = lazy(() =>
+  import("./TeamWorkspace").catch(() => ({
+    default: function TeamWorkspaceLoadError() {
+      return (
+        <p className="notice-banner" role="alert">
+          无法加载小队设置。请重新打开应用后再试。
+        </p>
+      );
+    },
+  })),
+);
+
 const empty: Snapshot = {
   configured: false,
   directory: "",
@@ -650,7 +662,11 @@ export default function NetworkApp() {
       )}
       {snapshotReady && page === "teams" &&
         (data.teamSpaceSupported ? (
-          <TeamWorkspace nodes={nodes} directory={data.directory} settingsOnly />
+          <Suspense fallback={
+            <p className="notice-banner" role="status">正在加载小队设置…</p>
+          }>
+            <TeamWorkspace nodes={nodes} directory={data.directory} settingsOnly />
+          </Suspense>
         ) : (
           <div className="notice-banner">
             当前后台尚不支持小队协作。请在“设置”中停止后台并退出，再重新打开新版程序。
