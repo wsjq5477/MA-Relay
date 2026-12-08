@@ -46,6 +46,40 @@ const node = {
   capabilitySource: { kind: "static-adapter", adapterId: "claude" },
 };
 
+test("native MCP handshake requires current connection evidence", () => {
+  const handshake = (result) =>
+    result.checks.find(({ label }) => label === "原生 MCP 握手");
+  const unknown = { label: "原生 MCP 握手", value: "未验证", tone: "unknown" };
+  for (const [connection, value, tone] of [
+    ["connected", "已连接", "ok"],
+    ["disconnected", "未连接", "failed"],
+    ["unknown", "未验证", "unknown"],
+  ]) {
+    const current = status({ facts: { ...facts, connection } });
+    assert.deepEqual(handshake(view(current, now)), { ...unknown, value, tone });
+    assert.deepEqual(handshake(view(current, now + 60000)), unknown);
+  }
+  for (const extra of [
+    { evidence: undefined },
+    { nativeTargetChanged: true },
+    { nativeProbeSupported: false },
+    { nativeSupport: false },
+  ])
+    assert.deepEqual(handshake(view(status(extra), now)), unknown);
+
+  const revoked = status({
+    facts: { ...facts, authorization: "revoked", connection: "revoked" },
+  });
+  for (const at of [now, now + 60000]) {
+    const result = view(revoked, at);
+    assert.deepEqual(handshake(result), unknown);
+    assert.equal(
+      result.checks.find(({ label }) => label === "连接授权")?.value,
+      "已撤销",
+    );
+  }
+});
+
 test("all four summaries follow independent config, authorization and current native evidence", () => {
   assert.equal(
     view(

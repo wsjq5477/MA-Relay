@@ -1,5 +1,7 @@
 # M01 桌面界面与交互设计
 
+MCP 状态区分别展示配置、授权、原生加载、原生握手及工具。握手只使用时效归一后的连接事实，缺失或过期为「未验证」，不另起探测。[设计](../../iterations/I08/desktop-mcp-next-step-polling.md#原生-mcp-握手单列)
+
 MCP「下一步」由与状态卡共享的事实计算。原生目标变化、配置冲突或禁用、撤销优先；旧原生观测不作为故障结论。周期轮询仅为变更分支构造替换数据，保留等值子分支、数组长度和原请求状态。[设计与证据](../../iterations/I08/desktop-mcp-next-step-polling.md)
 
 ACP 待处理工具权限复用原任务详情。执行类请求显示完整命令才开放「仅允许本次」。DSH ACP 的 PowerShell 和 Bash 也适用。拒绝及原操作查询沿用现有入口。[ACP 工具权限](../../iterations/I08/acp-permission-reply.md)

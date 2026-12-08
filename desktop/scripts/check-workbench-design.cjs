@@ -375,6 +375,7 @@ async function checkContrast(theme) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const configure = page.locator(".inventory-configure").first();
+    let freshHandshake = false;
     const mcpMethods = [];
     await page.route("**/rpc", async (route) => {
       const payload = route.request().postDataJSON();
@@ -384,14 +385,19 @@ async function checkContrast(theme) {
       return route.fulfill({ json: { ok: true, result: {
         nodeId: payload.params.nodeId, adapter: payload.params.adapter,
         enabled: true, installed: true, conflict: false, state: "installed",
-        facts: { config: "present", nativeLoad: "reload_required", connection: "unknown",
-          tools: "unknown", authorization: "valid", ownership: "bridge" },
+        facts: { config: "present", nativeLoad: freshHandshake ? "loaded" : "reload_required",
+          connection: "connected", tools: freshHandshake ? "available" : "unknown",
+          authorization: "valid", ownership: "bridge" },
+        evidence: { observation: { freshness: "current",
+          observedAt: new Date(Date.now() - (freshHandshake ? 0 : 120000)).toISOString() } },
       } } });
     });
     await configure.click();
     await expect(page.getByRole("dialog")).toBeVisible();
     const nextStep = page.locator(".mcp-next-step");
     await expect(nextStep).toContainText("请在原生客户端重新加载 MCP 配置后核对。");
+    const handshake = page.locator(".mcp-status-grid > div").filter({ hasText: "原生 MCP 握手" });
+    await expect(handshake.locator("dd")).toHaveText("未验证");
     assert.ok(mcpMethods.length > 0);
     assert.ok(mcpMethods.every((method) => method === "mcp.status"));
     report.checks.push("Agent configuration explains the next MCP step without probing or writing configuration");
@@ -402,6 +408,20 @@ async function checkContrast(theme) {
       "Machine and native configuration dialogs open, close with Escape, and return native configuration focus",
     );
 
+    freshHandshake = true;
+    const desktopSize = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 750 });
+    await configure.click();
+    await expect(handshake.locator("dd")).toHaveText("已连接");
+    const grid = page.locator(".mcp-status-grid");
+    await expect(grid).toBeVisible();
+    assert.equal(await grid.evaluate(e => getComputedStyle(e).gridTemplateColumns.split(" ").length), 1);
+    assert.ok(await grid.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+    assert.ok(mcpMethods.every(method => method === "mcp.status"));
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.setViewportSize(desktopSize);
+    report.checks.push("Native MCP handshake shows stale evidence as unverified and fresh evidence as connected in a narrow configuration panel");
     assert.equal(await page.locator(".inventory-start").count(), 0);
     await navigate("会话审计");
     assert.equal(await page.locator(".workspace-followup textarea").count(), 0);

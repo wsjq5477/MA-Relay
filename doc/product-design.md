@@ -1,5 +1,7 @@
 # AgentBridge 整体功能设计
 
+桌面 MCP 状态卡单列原生握手。配置已写入或 Agent 已加载都不代表已连接；没有有效握手证据时显示「未验证」。[设计与验收](iterations/I08/desktop-mcp-next-step-polling.md#原生-mcp-握手单列)
+
 桌面 Agent 配置的 MCP 状态区在证据支持时给出一条「下一步」，例如重新加载原生配置或核对授权。不自动执行，也不把旧证据当作当前状态。轮询仅为有差异的分支构造替换数据，原任务状态不变。[迭代与验证](iterations/I08/desktop-mcp-next-step-polling.md)
 
 AB-F07 / M06-CX-F01：当前源码中，Windows Codex worker 心跳文件遇到瞬时占用时跳过该次更新，保留最后一次真实心跳。原任务身份、失联判定和终态证据不变。Windows Codex 到独立 Linux DSH 的真实委派已完成两轮；不代表反向链路或安装包验收。[验收记录](iterations/I08/windows-codex-heartbeat-sharing.md)

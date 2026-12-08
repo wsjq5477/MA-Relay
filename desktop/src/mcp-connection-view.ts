@@ -222,6 +222,21 @@ export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
             : "unknown",
     },
     {
+      label: "原生 MCP 握手",
+      value:
+        facts.connection === "connected"
+          ? "已连接"
+          : facts.connection === "disconnected"
+            ? "未连接"
+            : "未验证",
+      tone:
+        facts.connection === "connected"
+          ? "ok"
+          : facts.connection === "disconnected"
+            ? "failed"
+            : "unknown",
+    },
+    {
       label: "工具可用性",
       value: (
         {

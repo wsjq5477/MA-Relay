@@ -393,6 +393,12 @@
     margin: 0;
   }
 }
+@media (max-width: 400px) {
+  .mcp-status-grid {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .mcp-spinning {
     animation: none;
