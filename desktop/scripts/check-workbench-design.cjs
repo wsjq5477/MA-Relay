@@ -387,6 +387,150 @@ async function checkLargeAudit() {
   }
 }
 
+async function checkLargeConversationAudit() {
+  const total = 1200;
+  const primaryCount = 1135;
+  const deepIndex = primaryCount - 2;
+  const verificationIndex = primaryCount - 1;
+  const idAt = index => `paging-conversation-${index}`;
+  const titleAt = index => `合成会话 ${index}`;
+  const deepId = idAt(deepIndex);
+  const verificationId = idAt(verificationIndex);
+  const other = { machineId: "paging-other-machine", name: "Paging other machine",
+    kind: "ssh", platform: "linux", online: true, connectionState: "online" };
+  const auditPage = await browser.newPage();
+  auditPage.on("pageerror", error => report.pageErrors.push(error.message));
+  const calls = [];
+  let fixture;
+
+  try {
+    await auditPage.route("**/rpc", async route => {
+      const { method, params } = route.request().postDataJSON();
+      calls.push({ method, params });
+      if (method === "ipc" && params.op === "conversation") {
+        const result = fixture?.history.find(conversation =>
+          conversation.conversationId === params.conversationId &&
+          conversation.machineId === params.machineId);
+        assert.ok(result, "Read the original conversation on its owning machine");
+        return route.fulfill({ json: { ok: true, result } });
+      }
+      if (method !== "snapshot") return route.continue();
+      const response = await route.fetch();
+      const payload = await response.json();
+      const snapshot = payload.result;
+      if (!fixture) {
+        const template = snapshot.conversations.find(conversation => conversation.kind !== "verification");
+        assert.ok(template);
+        const machine = snapshot.machines.find(machine => machine.machineId === template.machineId);
+        const task = template.items?.[0] ?? snapshot.tasks.find(task => task.conversationId === template.conversationId) ?? snapshot.tasks[0];
+        assert.ok(machine && task);
+        const stamp = Date.parse(template.updatedAt);
+        const history = Array.from({ length: total }, (_, index) => {
+          const conversationId = idAt(index);
+          const machineId = index < primaryCount ? machine.machineId : other.machineId;
+          const title = titleAt(index) + (index < deepIndex ? ` · ${deepId} · ${verificationId}` : "");
+          const updatedAt = new Date(stamp - index * 1000).toISOString();
+          return { ...template, conversationId, machineId, title, turns: 1,
+            kind: index === verificationIndex ? "verification" : template.kind,
+            createdAt: updatedAt, updatedAt,
+            items: [{ ...task, taskId: `paging-task-${index}`, requestId: `paging-request-${index}`,
+              conversationId, machineId, message: title, createdAt: updatedAt, updatedAt }],
+          };
+        });
+        fixture = { machine, history };
+      }
+      snapshot.machines.push(other);
+      snapshot.conversations = fixture.history;
+      return route.fulfill({ response, json: payload });
+    });
+
+    await auditPage.goto(preview.url);
+    await auditPage.locator(".sidebar").getByRole("button", { name: "会话审计", exact: true }).click();
+    const audit = auditPage.locator(".workspace-conversations");
+    const rows = audit.locator(".workspace-conversation-choice");
+    const tabs = audit.locator(".machine-tabs");
+    const status = audit.locator(".workspace-audit-summary").getByRole("status");
+    const search = audit.getByRole("searchbox", { name: "搜索会话" });
+    const checks = audit.getByRole("checkbox", { name: "显示连接验证记录" });
+    const more = audit.getByRole("button", { name: /^再显示 \d+ 个会话$/ });
+    const reveal = audit.getByRole("button", { name: "显示匹配的连接验证记录" });
+    const selectedId = audit.locator(".audit-conversation-id code");
+    const reads = () => calls.filter(({ method, params }) => method === "ipc" && params.op === "conversation");
+
+    await expect(rows).toHaveCount(50);
+    await expect(status).toHaveText("当前机器范围内显示 50 个会话，符合筛选 1199 个，共 1200 个。");
+    const evidence = report.largeConversationAudit = { fixtureRows: total, initialRows: await rows.count() };
+    const machine = tabs.getByRole("button", { name: fixture.machine.name, exact: true });
+    await machine.click();
+    await expect(status).toHaveText("当前机器范围内显示 50 个会话，符合筛选 1134 个，共 1135 个。");
+    const beforeReveal = reads().length;
+    await more.press("Enter");
+    await expect(rows).toHaveCount(100);
+    await expect(rows.nth(50)).toBeFocused();
+    await expect(rows.nth(50).locator("strong")).toHaveText(/^合成会话 50 ·/);
+    evidence.revealedRows = await rows.count();
+    evidence.focusedRow = await rows.evaluateAll(elements => elements.indexOf(document.activeElement) + 1);
+    await auditPage.keyboard.press("Tab");
+    await expect(rows.nth(51)).toBeFocused();
+    assert.equal(reads().length, beforeReveal);
+    await rows.nth(50).press("Enter");
+    await expect(selectedId).toHaveText(idAt(50));
+    await search.fill("missing-paging-id");
+    await expect(rows).toHaveCount(0);
+    await expect(selectedId).toHaveText(idAt(50));
+    await search.press("Escape");
+    await expect(rows).toHaveCount(50);
+    await expect(audit.locator('.workspace-conversation-choice[aria-current="true"]')).toHaveCount(0);
+    await expect(selectedId).toHaveText(idAt(50));
+
+    await search.fill(` ${deepId.toUpperCase()} `);
+    await expect(rows).toHaveCount(50);
+    await expect(rows.first().locator("strong")).toHaveText(titleAt(deepIndex));
+    evidence.deepIdFirstRow = await rows.first().locator("strong").innerText();
+    await rows.first().press("Enter");
+    await expect(selectedId).toHaveText(deepId);
+
+    const verificationQuery = ` ${verificationId.toUpperCase()} `;
+    await search.fill(verificationQuery);
+    await expect(status).toContainText("连接验证筛选隐藏了 ID 完全匹配的会话。");
+    await expect(selectedId).toHaveText(deepId);
+    await more.press("Enter");
+    await expect(rows).toHaveCount(100);
+    await reveal.press("Enter");
+    await expect(checks).toBeFocused();
+    await expect(checks).toBeChecked();
+    await expect(search).toHaveValue(verificationQuery);
+    await expect(machine).toHaveAttribute("aria-pressed", "true");
+    await expect(rows).toHaveCount(50);
+    await rows.first().press("Enter");
+    await expect(selectedId).toHaveText(verificationId);
+    evidence.openedVerificationId = await selectedId.innerText();
+    await expect.poll(() => [...new Set(reads()
+      .filter(({ params }) => params.machineId === fixture.machine.machineId)
+      .map(({ params }) => params.conversationId))]).toEqual([idAt(50), deepId, verificationId]);
+
+    await tabs.getByRole("button", { name: other.name, exact: true }).click();
+    await search.fill(verificationQuery);
+    await expect(rows).toHaveCount(0);
+    await expect(reveal).toHaveCount(0);
+    await search.press("Escape");
+    await expect(rows).toHaveCount(50);
+    await expect(more).toHaveText("再显示 15 个会话");
+    await more.press("Enter");
+    await expect(rows).toHaveCount(65);
+    await expect(rows.nth(50)).toBeFocused();
+    await expect(more).toHaveCount(0);
+    evidence.otherMachineFinalRows = await rows.count();
+    assert.deepEqual(calls.filter(({ method, params }) =>
+      method === "ipc" ? params.op !== "conversation" :
+        ["nodeRequest", "team.execute", "replyPermission", "cancelTask"].includes(method),
+    ), []);
+    report.checks.push("1,200-conversation audit: DOM row counts, keyboard paging, deep ID priority, hidden verification, stable detail and machine scope");
+  } finally {
+    await auditPage.close();
+  }
+}
+
 async function checkAuditNavigation() {
   const auditPage = await browser.newPage();
   auditPage.on("pageerror", error => report.pageErrors.push(error.message));
@@ -1127,6 +1271,7 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await machineTabs.getByRole("button", { name: "全部机器", exact: true }).click();
     report.checks.push("Audit Escape restores the connected row or the selected status filter after an original task refresh, with no execution writes");
     await checkLargeAudit();
+    await checkLargeConversationAudit();
   }
   await navigate("会话审计");
   await page

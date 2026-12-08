@@ -545,10 +545,31 @@ export function ConversationsPage({
   const [localSearch, setLocalSearch] = useState("");
   const search = searchControl?.value ?? localSearch;
   const setSearch = searchControl?.onChange ?? setLocalSearch;
+  const [limit, setLimit] = useState(auditPageSize);
   const searchInput = useRef<HTMLInputElement>(null);
   const checksInput = useRef<HTMLInputElement>(null);
+  const firstNewRow = useRef<HTMLButtonElement>(null);
+  const focusNewRow = useRef(false);
+  const choicesId = useId();
   const composerId = useId();
   const query = search.trim().toLocaleLowerCase();
+
+  useLayoutEffect(() => {
+    if (!focusNewRow.current) return;
+    focusNewRow.current = false;
+    (firstNewRow.current ?? searchInput.current)?.focus();
+  }, [limit]);
+
+  function changeSearch(value: string) {
+    setSearch(value);
+    if (auditOnly && value.trim().toLocaleLowerCase() !== query) setLimit(auditPageSize);
+  }
+
+  function changeChecks(value: boolean) {
+    onShowChecks(value);
+    if (auditOnly && value !== showChecks) setLimit(auditPageSize);
+  }
+
   const normal = conversations.filter(
     (conversation) => showChecks || !isVerificationConversation(conversation),
   );
@@ -574,6 +595,12 @@ export function ConversationsPage({
   const visible = auditOnly && !showChecks
     ? matching.filter(conversation => !isVerificationConversation(conversation))
     : matching;
+  const exactIndex = auditOnly && query
+    ? visible.findIndex(conversation => conversation.conversationId.toLocaleLowerCase() === query)
+    : -1;
+  if (exactIndex > 0) visible.unshift(...visible.splice(exactIndex, 1));
+  const shown = auditOnly ? visible.slice(0, limit) : visible;
+  const remaining = visible.length - shown.length;
   const hiddenChecks = matching.length - visible.length;
   const hiddenExactCheck = hiddenChecks > 0 && !!query && matching.some(conversation =>
     isVerificationConversation(conversation) &&
@@ -627,13 +654,13 @@ export function ConversationsPage({
                     : "";
 
   const searchField = (
-    <SearchField inputRef={searchInput} value={search} onChange={setSearch} label="搜索会话"
+    <SearchField inputRef={searchInput} value={search} onChange={changeSearch} label="搜索会话"
       placeholder={auditOnly ? "搜索会话、来源或原会话 ID…" : "搜索会话或来源…"} />
   );
   const checksFilter = (
     <label className="workspace-check network-checks">
       <input ref={checksInput} type="checkbox" checked={showChecks}
-        onChange={(event) => onShowChecks(event.target.checked)} />
+        onChange={(event) => changeChecks(event.target.checked)} />
       显示连接验证记录
     </label>
   );
@@ -656,13 +683,13 @@ export function ConversationsPage({
           <div className="workspace-audit-summary">
             {checksFilter}
             <p role="status">
-              当前机器范围内显示 {visible.length} 个会话，共 {conversations.length} 个。
+              当前机器范围内显示 {shown.length} 个会话，{remaining > 0 && `符合筛选 ${visible.length} 个，`}共 {conversations.length} 个。
               {hiddenExactCheck ? "连接验证筛选隐藏了 ID 完全匹配的会话。"
                 : revealChecks && `有 ${hiddenChecks} 个匹配会话属于隐藏的连接验证记录。`}
             </p>
             {revealChecks && (
               <button type="button" className="text-btn" onClick={() => {
-                onShowChecks(true);
+                changeChecks(true);
                 checksInput.current?.focus();
               }}>
                 显示匹配的连接验证记录
@@ -670,7 +697,7 @@ export function ConversationsPage({
             )}
             {searchMiss && (
               <button type="button" className="text-btn" onClick={() => {
-                setSearch("");
+                changeSearch("");
                 searchInput.current?.focus();
               }}>
                 清除搜索
@@ -691,9 +718,10 @@ export function ConversationsPage({
               {checksFilter}
             </div>
           )}
-          <div className="workspace-conversation-choices">
-            {visible.map((conversation) => (
+          <div className="workspace-conversation-choices" id={auditOnly ? choicesId : undefined}>
+            {shown.map((conversation, index) => (
               <button
+                ref={auditOnly && index === limit - auditPageSize ? firstNewRow : undefined}
                 className={
                   "workspace-conversation-choice conversation-choice" +
                   (selected?.conversationId === conversation.conversationId
@@ -728,6 +756,16 @@ export function ConversationsPage({
                 </div>
               </button>
             ))}
+            {remaining > 0 && (
+              <div className="audit-more">
+                <button type="button" className="btn" aria-controls={choicesId} onClick={() => {
+                  focusNewRow.current = true;
+                  setLimit(limit + auditPageSize);
+                }}>
+                  再显示 {Math.min(remaining, auditPageSize)} 个会话
+                </button>
+              </div>
+            )}
             {visible.length === 0 && (auditOnly ? (
               <EmptyState compact icon={conversations.length ? Search : Inbox}
                 title={!conversations.length ? "当前机器范围内还没有会话"
