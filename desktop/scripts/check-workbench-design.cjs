@@ -9,6 +9,7 @@ const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
+const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
@@ -1132,6 +1133,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkAuditFocus(browser, preview.url);
     await checkCopyFallback(browser, preview.url);
     await checkMcpCopyIdentity(browser, preview.url);
+    await checkDshRefresh(browser, preview.url);
+    report.checks.push("DSH status distinguishes initial failure, last confirmed read-only status, and recovery");
     report.checks.push("MCP clipboard result belongs to the configuration path that was actually copied");
     report.checks.push("Clipboard fallback selects exact original ID but does not take focus after a delayed rejection");
     report.checks.push("Task audit keyboard handoff focuses the destination without stealing focus on ordinary entry or polling");

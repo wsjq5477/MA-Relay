@@ -1,20 +1,48 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {call} from './api';
 import AgentIcon from './AgentIcon';
 import {selectDshConnection,dshConnectionIdentity,dshSelectionMessage,type DshConnection,type DshStatus,type DshSelectionState} from './dsh-settings-state';
 import type {AgentNode} from './types';
 
+type ReadSummary={state:DshSelectionState;row:{origin:string;label:string}|null};
+type StatusRead={source:string;revision:number;phase:'reading'|'confirmed'|'failed';last:ReadSummary|null};
+
+function summarizeRead({row,state}:ReturnType<typeof selectDshConnection>):ReadSummary{
+ if(!row)return {state,row:null};
+ let origin='';
+ try{const address=new URL(row.origin);if(['http:','https:'].includes(address.protocol))origin=address.origin;}
+ catch{/* Keep the selection state when the address cannot be displayed. */}
+ return {state,row:{origin,label:row.error||!row.origin?'配置损坏':row.enabled?'已启用':'已停用'}};
+}
+
 export default function DshSettings({node,disabled=false,onBusyChange}:{node:AgentNode;disabled?:boolean;onBusyChange?:(busy:boolean)=>void}){
  const {machineId,nodeId,adapter,executable}=node;
- const [url,setUrl]=useState(''),[token,setToken]=useState(''),[connection,setConnection]=useState<DshConnection|null>(null),[state,setState]=useState<DshSelectionState>('unconfigured'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[revision,setRevision]=useState(0);
+ const [url,setUrl]=useState(''),[token,setToken]=useState(''),[connection,setConnection]=useState<DshConnection|null>(null),[state,setState]=useState<DshSelectionState>('unconfigured'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
  const source=JSON.stringify([machineId,nodeId,adapter,executable]),current=useRef(source);current.current=source;
- useEffect(()=>{onBusyChange?.(busy);},[busy,onBusyChange]);
- function apply(status:DshStatus,selected?:string|null){const value=selectDshConnection(status,node,selected??status.selectedConnectionId);setConnection(value.row);setState(value.state);setUrl(value.row?.origin?value.row.origin+'/':value.state==='unconfigured'?'http://127.0.0.1:3080/':'');setLoaded(true);}
- useEffect(()=>{let active=true;setConnection(null);setNotice('');setToken('');setUrl('');setLoaded(false);setBusy(false);
-  void call<DshStatus>('dsh.status',{machineId,nodeId}).then(result=>{if(active)apply(result);}).catch(()=>{if(active)setNotice('连接状态读取失败，请保留原配置并刷新核对。');});
-  return()=>{active=false;};
+ const [read,setRead]=useState<StatusRead>({source,revision:0,phase:'reading',last:null});
+ if(read.source!==source)setRead({source,revision:0,phase:'reading',last:null});
+ const {revision}=read,phase=read.source===source?read.phase:'reading';
+ const last=read.source===source&&phase!=='confirmed'?read.last:null;
+ const readOwner=useRef<symbol|null>(null);
+ useLayoutEffect(()=>{
+  readOwner.current=Symbol();
+  return()=>{readOwner.current=null;};
  },[source,revision]);
- const writable=loaded&&['unconfigured','loaded','reload_required'].includes(state);
+ useEffect(()=>{onBusyChange?.(busy);},[busy,onBusyChange]);
+ function apply(status:DshStatus,selected?:string|null){const value=selectDshConnection(status,node,selected??status.selectedConnectionId);setConnection(value.row);setState(value.state);setUrl(value.row?.origin?value.row.origin+'/':value.state==='unconfigured'?'http://127.0.0.1:3080/':'');return value;}
+ useEffect(()=>{
+  const owner=readOwner.current;
+  const ownsRead=()=>owner!==null&&readOwner.current===owner;
+  setConnection(null);setNotice('');setToken('');setUrl('');setBusy(false);
+  void call<DshStatus>('dsh.status',{machineId,nodeId}).then(result=>{
+   if(!ownsRead())return;
+   const last=summarizeRead(apply(result));
+   setRead(value=>value.source===source&&value.revision===revision?{...value,phase:'confirmed',last}:value);
+  }).catch(()=>{
+   if(ownsRead())setRead(value=>value.source===source&&value.revision===revision?{...value,phase:'failed'}:value);
+  });
+ },[source,revision]);
+ const writable=phase==='confirmed'&&['unconfigured','loaded','reload_required'].includes(state);
  async function save(toggle=false){
   if(busy||disabled||!writable||toggle&&!connection)return;
   const ticket=source;setBusy(true);setNotice('');const address=toggle?connection!.origin:url;
@@ -29,13 +57,19 @@ export default function DshSettings({node,disabled=false,onBusyChange}:{node:Age
  return <section className="settings-card network-relations settings-dsh" aria-labelledby="settings-dsh">
   <div className="settings-card-heading"><AgentIcon adapter={adapter}/><div><h2 id="settings-dsh">在 Bridge 中运行 DSH（可选）</h2><p>连接已运行的 {adapter==='dsh-desktop'?'Desktop':'Web'}，沿用原生登录、模型和权限。</p></div></div>
   <p className="settings-footnote">填写当前机器可访问的服务根地址和连接 token。HTTP 使用该机器的本机地址，token 仅保存在目标机器私有配置中。Desktop 需要开启原生浏览器访问，原生权限和问题仍在 DSH 界面处理。</p>
-  <label className="settings-row">服务地址<input aria-label="DSH 服务地址" value={url} disabled={busy||disabled||!writable} onChange={event=>setUrl(event.target.value)}/></label>
-  <label className="settings-row">连接 token<input aria-label="DSH 连接 token" type="password" autoComplete="off" value={token} disabled={busy||disabled||!writable} onChange={event=>setToken(event.target.value)}/></label>
-  <div className="ssh-actions"><button className="btn primary" disabled={busy||disabled||!writable||!url} onClick={()=>void save()}>保存 DSH 连接</button><button className="btn" disabled={busy} onClick={()=>setRevision(v=>v+1)}>刷新连接状态</button></div>
-  {!loaded&&!notice&&<p role="status">正在读取连接状态…</p>}
-  {loaded&&<p role="status">{dshSelectionMessage[state]}</p>}
-  {connection&&<div className="settings-row"><span>{connection.origin} · {connection.error?'配置损坏':connection.enabled?'已启用':'已停用'}</span><button className="btn" disabled={busy||disabled||!writable} onClick={()=>void save(true)}>{connection.enabled?'停用连接':'启用连接'}</button></div>}
+  <label className="settings-row">服务地址<input aria-label="DSH 服务地址" value={phase==='confirmed'?url:''} disabled={busy||disabled||!writable} onChange={event=>setUrl(event.target.value)}/></label>
+  <label className="settings-row">连接 token<input aria-label="DSH 连接 token" type="password" autoComplete="off" value={phase==='confirmed'?token:''} disabled={busy||disabled||!writable} onChange={event=>setToken(event.target.value)}/></label>
+  <div className="ssh-actions"><button className="btn primary" disabled={busy||disabled||!writable||!url} onClick={()=>void save()}>保存 DSH 连接</button><button className="btn" disabled={busy} onClick={()=>setRead(value=>({...value,revision:value.revision+1,phase:'reading'}))}>刷新连接状态</button></div>
+  {phase==='reading'&&<p role="status">正在读取连接状态…</p>}
+  {phase==='failed'&&<p role="status">{last?'连接状态刷新失败，当前状态未核实。':'初次读取连接状态失败，请刷新核对。'}</p>}
+  {phase==='confirmed'&&<p role="status">{dshSelectionMessage[state]}</p>}
+  {last&&<div>
+   <p>上次确认的连接状态（历史记录，当前状态未核实）</p>
+   <p>{last.state==='loaded'?'节点已加载这条连接。':last.state==='reload_required'?'节点尚未加载已保存的新连接。':dshSelectionMessage[last.state]}</p>
+   {last.row&&<p>{last.row.origin?last.row.origin+' · ':''}{last.row.label}</p>}
+  </div>}
+  {phase==='confirmed'&&connection&&<div className="settings-row"><span>{connection.origin} · {connection.error?'配置损坏':connection.enabled?'已启用':'已停用'}</span><button className="btn" disabled={busy||disabled||!writable} onClick={()=>void save(true)}>{connection.enabled?'停用连接':'启用连接'}</button></div>}
   <p className="settings-footnote">停用保留历史和原请求。服务重启后若 token 变化，请更新原地址；更换服务地址会形成新连接。Desktop、Web 和 CLI 会话分别归属。</p>
-  {notice&&<p role="status">{notice}</p>}
+  {phase==='confirmed'&&notice&&<p role="status">{notice}</p>}
  </section>;
 }
