@@ -195,7 +195,7 @@ async function checkLargeAudit() {
   const total = 525;
   const deep = total - 1;
   const taskId = "large-task-" + deep;
-  const requestId = "large-request-" + deep;
+  const requestId = "large-request-" + deep + "-" + "x".repeat(240);
   const executionId = "large-execution-" + deep;
   const conversationId = "large-conversation-" + deep;
   const title = (index) => index === deep
@@ -227,7 +227,7 @@ async function checkLargeAudit() {
         history = Array.from({ length: total }, (_, index) => ({
           ...original,
           taskId: "large-task-" + index,
-          requestId: "large-request-" + index,
+          requestId: index === deep ? requestId : "large-request-" + index,
           executionId: "large-execution-" + index,
           conversationId: "large-conversation-" + index,
           message: title(index),
@@ -344,6 +344,35 @@ async function checkLargeAudit() {
     await auditPage.keyboard.press("Escape");
     await expect(detail).toHaveCount(0);
     await expect(rows).toBeFocused();
+
+    await auditPage.setViewportSize({ width: 800, height: 600 });
+    await auditPage.keyboard.press("Enter");
+    await expect(detail.locator(".task-audit-origin dd")).toHaveText(requestId);
+    await expect(detail.getByRole("button", { name: "关闭任务详情" })).toBeFocused();
+    const remainingControls = new Set([
+      detail.getByRole("button", { name: "复制原请求 ID", exact: true }),
+      detail.getByRole("button", { name: /^执行过程/ }),
+    ]);
+    const tabStops = await detail.locator("button, input, select, textarea, a[href], summary, [tabindex]").count();
+    for (let tab = 0; tab < tabStops && remainingControls.size; tab++) {
+      await auditPage.keyboard.press("Tab");
+      assert.ok(await detail.evaluate(dialog => dialog.contains(document.activeElement)));
+      for (const control of remainingControls) {
+        if (!(await control.evaluate(button => button === document.activeElement))) continue;
+        await expect(control).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => control.evaluate(button => {
+          const { left, top, width, height } = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        })).toBe(true);
+        remainingControls.delete(control);
+      }
+    }
+    assert.equal(remainingControls.size, 0, "Tab reaches Copy and Execution Timeline at 800 × 600");
+    await auditPage.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await expect(rows).toBeFocused();
+    report.checks.push("800 × 600 task detail with a long original request ID, visible tab stops, and Escape focus restoration");
+
     assert.deepEqual(auditCalls.filter(({ method, params }) =>
       method === "ipc" ? params.op !== "task" :
         ["nodeRequest", "team.execute", "team.configureAutomation", "replyPermission", "cancelTask"].includes(method),
