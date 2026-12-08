@@ -7,6 +7,7 @@ const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
 const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
+const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkGraphFilterViewport } = require("./check-graph-filter-viewport.cjs");
@@ -1096,6 +1097,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
   if (!captureOnly) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
+    await checkMissingMachineScope(browser, preview.url);
+    report.checks.push("Inventory and audit retain a missing machine scope and allow an explicit reset");
     await checkFirstUseReadiness();
     await checkAuditNavigation();
     await checkGraphDrag(browser, preview.url);

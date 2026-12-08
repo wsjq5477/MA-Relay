@@ -220,6 +220,7 @@ export default function NetworkApp() {
   }, [page, taskDetailOpen]);
   const allMachines = data.machines || [],
     machines = useMemo(() => allMachines.filter((m) => !m.removed), [allMachines]);
+  const machineScopeUnavailable = machineFilter !== "all" && !machines.some(m => m.machineId === machineFilter);
   const allNodes = data.nodes || [],
     nodes = useMemo(() => allNodes.filter(
       (n) =>
@@ -666,6 +667,11 @@ export default function NetworkApp() {
           {m.name}
         </button>
       ))}
+      {snapshotReady && machineScopeUnavailable && (
+        <p className="machine-scope-notice" role="status">
+          所选机器已不在最近一次读取的清单中。仍保留当前范围；如需查看其他机器，请选“全部机器”。
+        </p>
+      )}
     </div>
   );
   return (
@@ -845,6 +851,7 @@ export default function NetworkApp() {
                   nodes={nodes}
                   relation={relationship}
                   filter={machineFilter}
+                  machineScopeUnavailable={machineScopeUnavailable}
                   query={machineQuery}
                   stale={error?.lastSuccessAt != null}
                   executionLocked={executionLocked}

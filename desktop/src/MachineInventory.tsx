@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Bot,
@@ -43,6 +43,7 @@ interface Props {
   nodes: AgentNode[];
   relation: Collaboration;
   filter: string;
+  machineScopeUnavailable?: boolean;
   query: string;
   busy: boolean;
   executionLocked?: boolean;
@@ -144,15 +145,22 @@ export default function MachineInventory(props: Props) {
   }, []);
   const query = props.query.trim().toLocaleLowerCase();
   const machines = props.machines.filter((machine) => !machine.removed);
-  const nodes = props.nodes.filter((node) => !node.removed);
+  const ownedByMachine = useMemo(() => {
+    const index = new Map<string, AgentNode[]>();
+    for (const node of props.nodes) {
+      if (node.removed) continue;
+      const owned = index.get(node.machineId);
+      if (owned) owned.push(node);
+      else index.set(node.machineId, [node]);
+    }
+    return index;
+  }, [props.nodes]);
   const scopedGroups = machines
     .filter(
       (machine) => props.filter === "all" || machine.machineId === props.filter,
     )
     .map((machine) => {
-      const owned = nodes.filter(
-        (node) => node.machineId === machine.machineId,
-      );
+      const owned = ownedByMachine.get(machine.machineId) ?? [];
       const matchesMachine =
         !query ||
         [
@@ -235,7 +243,7 @@ export default function MachineInventory(props: Props) {
           {props.stale && "依据上次读取的清单，当前状态可能已变化。"}
         </p>
       </div>
-      {!groups.length && (
+      {!props.machineScopeUnavailable && !groups.length && (
         <div className="ui-empty inventory-empty" role={attentionOnly ? undefined : "status"}>
           {attentionOnly || query ? <Search size={26} /> : <Monitor size={26} />}
           <h2>
