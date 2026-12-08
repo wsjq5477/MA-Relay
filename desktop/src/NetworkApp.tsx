@@ -151,6 +151,8 @@ export default function NetworkApp() {
   const [conversationRead,setConversationRead]=useState<DetailRead|null>(null),
     [taskRead,setTaskRead]=useState<DetailRead|null>(null);
   const detailJobs = useRef(new WeakSet<DetailSelection>());
+  const syncFailureGeneration = useRef(0);
+  const [taskDetailNeedsRefresh, setTaskDetailNeedsRefresh] = useState(false);
   const latestSnapshot = useRef<Snapshot>(empty);
   const [stopDialog, setStopDialog] = useState(false);
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[]>([]),
@@ -227,6 +229,7 @@ export default function NetworkApp() {
     if (!selection?.id || detailJobs.current.has(selection)) return;
     const { id, machineId: source } = selection;
     detailJobs.current.add(selection);
+    const readGeneration = syncFailureGeneration.current;
     const current = () => alive.current && selected.current === selection;
     try {
       const value=await invoke<Conversation|Task>(kind,{[kind==='conversation'?'conversationId':'taskId']:id,machineId:source});
@@ -242,6 +245,7 @@ export default function NetworkApp() {
         const meta=snapshot.tasks.find(t=>t.taskId===id&&(!source||t.machineId===source));
         setTask(previous=>shareUnchanged(previous,{...value as Task,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setTaskRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
+        if (readGeneration === syncFailureGeneration.current) setTaskDetailNeedsRefresh(false);
       }
     }catch(error){
       if(!current())return;
@@ -301,11 +305,15 @@ export default function NetworkApp() {
     } catch (e) {
       const failure = e as Error & { code?: string };
       nextAclRead.current = privateDirectoryStatus(failure?.code) ? Date.now() + privateDirectoryRetryMs : 0;
-      if (alive.current) setError(previous => shareUnchanged(previous, {
-        code: failure?.code,
-        message: failure?.message || "无法读取后台数据。",
-        lastSuccessAt: lastSuccessAt.current,
-      }));
+      if (alive.current) {
+        syncFailureGeneration.current += 1;
+        setTaskDetailNeedsRefresh(true);
+        setError(previous => shareUnchanged(previous, {
+          code: failure?.code,
+          message: failure?.message || "无法读取后台数据。",
+          lastSuccessAt: lastSuccessAt.current,
+        }));
+      }
       return;
     } finally {
       if (alive.current) setLoading(false);
@@ -1365,6 +1373,7 @@ export default function NetworkApp() {
               : task.targetAgent,
           }}
           readState={taskRead}
+          workbenchSync={error ? "interrupted" : taskDetailNeedsRefresh ? "restoring" : undefined}
           name={nodeFor(task)?.name || "历史 Agent"}
           adapter={nodeFor(task)?.adapter}
           modelOverride={false}

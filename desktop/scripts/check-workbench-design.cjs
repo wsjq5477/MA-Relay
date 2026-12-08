@@ -5,6 +5,7 @@ const path = require("node:path");
 const { chromium, expect } = require("../node_modules/@playwright/test");
 const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
 const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
+const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
@@ -1094,6 +1095,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkHiddenGraphLayout(browser, preview.url);
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
     await checkDetailFreshness(browser, preview.url);
+    await checkTaskDetailSync(browser, preview.url);
+    report.checks.push("Original task drawer distinguishes workbench outage, recovery, and source read loss");
     report.checks.push("Late detail responses use current snapshot metadata and cannot replace a reopened original conversation");
   }
   page = await browser.newPage({

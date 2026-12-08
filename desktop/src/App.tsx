@@ -2739,6 +2739,7 @@ export function TaskDetail({
   auditOnly = false,
   auditRoute,
   readState,
+  workbenchSync,
   adapter,
   name,
   modelOverride,
@@ -2752,6 +2753,7 @@ export function TaskDetail({
   auditOnly?: boolean;
   auditRoute?: { caller?: string; target: string };
   readState?: DetailRead | null;
+  workbenchSync?: "interrupted" | "restoring";
   adapter?: Agent["adapter"];
   name: string;
   modelOverride: boolean;
@@ -2767,6 +2769,8 @@ export function TaskDetail({
 }) {
   const [recovering,setRecovering]=useState(false);
   const canControl = (!auditOnly || recovering) && task.status !== "unknown";
+  const sourceRead = readState?.id === task.taskId && readState.status !== "ready" ? readState : null;
+  const retained = Boolean(sourceRead || workbenchSync);
   const drawerRef = useRef<HTMLElement>(null);
   const verification = isVerificationTask(task);
   const events = taskEvents(task, adapter);
@@ -2884,10 +2888,16 @@ export function TaskDetail({
           </button>
         </div>
         <div className="drawer-body">
-          {readState?.id===task.taskId&&readState.status!=='ready'&&<div className="workspace-inline-note" role="status"><div><strong>{readState.status==='loading'?'正在读取原任务':readState.status==='missing'?'未找到原任务':'任务详情暂不可用'}</strong><p>{readState.message||'只读取原任务，不会重新执行。'}</p></div></div>}
+          {workbenchSync && (
+            <div className="workspace-inline-note" role="status"><div>
+              <strong>{workbenchSync === "interrupted" ? "工作台同步中断" : "工作台已恢复同步，等待更新原任务详情。"}</strong>
+              <p>下方保留已读取的原任务记录。</p>
+            </div></div>
+          )}
+          {sourceRead&&<div className="workspace-inline-note" role="status"><div><strong>{sourceRead.status==='loading'?'正在读取原任务':sourceRead.status==='missing'?'未找到原任务':'任务详情暂不可用'}</strong><p>{sourceRead.message||'只读取原任务，不会重新执行。'}</p></div></div>}
           <div className="task-title">
             <Badge
-              text={taskLabel(task)}
+              text={retained ? "记录中的状态 · " + taskLabel(task) : taskLabel(task)}
               tone={
                 task.status === "succeeded"
                   ? "success"
@@ -2951,9 +2961,9 @@ export function TaskDetail({
                     <li><span>绑定目标</span><strong>{auditRoute.target || "目标未记录"}</strong></li>
                   </ol>
                   <div className="task-audit-state">
-                    <span>任务状态</span>
+                    <span>{retained ? "记录中的任务状态" : "任务状态"}</span>
                     <strong>{labels[task.status]}</strong>
-                    {task.waiting && <span>等待处理 · {task.waiting.summary || task.waiting.kind}</span>}
+                    {task.waiting && <span>{retained ? "记录中的等待项" : "等待处理"} · {task.waiting.summary || task.waiting.kind}</span>}
                   </div>
                 </section>
               )}
@@ -3112,7 +3122,7 @@ export function TaskDetail({
               ) : partialAnswer ? (
                 <>
                   <p>{partialAnswer}</p>
-                  <div className="field-help">{task.status === "unknown" ? "结果待核对，以上为已收到的部分回复。" : isTerminal(task) ? "以上为已收到的部分回复。" : "正在接收回复…"}</div>
+                  <div className="field-help">{retained ? "以上为已读取的部分回复。" : task.status === "unknown" ? "结果待核对，以上为已收到的部分回复。" : isTerminal(task) ? "以上为已收到的部分回复。" : "正在接收回复…"}</div>
                 </>
               ) : (
                 <div className="working-state">
@@ -3124,16 +3134,18 @@ export function TaskDetail({
                   <h3>
                     {task.status === "cancelled"
                       ? "本轮已取消"
-                      : task.waiting
-                        ? "Agent 正在等待你的处理"
-                        : task.status === "unknown"
-                          ? "等待核对真实结果"
-                          : verification ? "正在验证模型真实回复" : "Agent 正在处理需求"}
+                      : retained
+                        ? "已读取的记录中没有本轮回答"
+                        : task.waiting
+                          ? "Agent 正在等待你的处理"
+                          : task.status === "unknown"
+                            ? "等待核对真实结果"
+                            : verification ? "正在验证模型真实回复" : "Agent 正在处理需求"}
                   </h3>
                   <p>
                     {task.status === "cancelled"
                       ? "已经发生的修改不会自动撤销。"
-                      : "执行过程和工具活动会持续保存。"}
+                      : retained ? "可在执行过程中查看已读取的事件。" : "执行过程和工具活动会持续保存。"}
                   </p>
                 </div>
               )}
@@ -3156,7 +3168,7 @@ export function TaskDetail({
               <dd>{task.requestId}</dd>
               <dt>创建时间（UTC）</dt>
               <dd><UtcTimestamp value={task.createdAt} /></dd>
-              <dt>最近更新（UTC）</dt>
+              <dt>{retained ? "记录更新时间（UTC）" : "最近更新（UTC）"}</dt>
               <dd><UtcTimestamp value={task.updatedAt} /></dd>
               {verification && (
                 <>
