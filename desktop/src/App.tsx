@@ -60,7 +60,8 @@ import {
   conversationTitle,
   hasNativeConversation,
   isVerificationTask,
-  taskEvents,
+  projectTaskEvents,
+  answerFromProjectedEvents,
   streamingAnswer,
 } from "./api";
 import type {
@@ -2773,8 +2774,8 @@ export function TaskDetail({
   const retained = Boolean(sourceRead || workbenchSync);
   const drawerRef = useRef<HTMLElement>(null);
   const verification = isVerificationTask(task);
-  const events = taskEvents(task, adapter);
-  const partialAnswer = streamingAnswer(task, adapter);
+  const rawEvents = task.events;
+  const events = useMemo(() => projectTaskEvents(rawEvents, adapter, verification), [rawEvents, adapter, verification]);
   useDialogFocus(drawerRef, onClose, auditOnly);
   const [pending, setPending] = useState<Pending>({
       permissions: [],
@@ -2784,6 +2785,8 @@ export function TaskDetail({
     [pendingError, setPendingError] = useState(""),
     [cancelConfirm, setCancelConfirm] = useState(false),
     [tab, setTab] = useState("answer");
+  const showPartialAnswer = tab === "answer" && !task.result && !task.error && !verification;
+  const partialAnswer = useMemo(() => showPartialAnswer ? answerFromProjectedEvents(events) : "", [events, showPartialAnswer]);
   const originalRequestId =
     typeof task.requestId === "string" && task.requestId.trim()
       ? task.requestId

@@ -44,11 +44,11 @@ export const taskLabel = (t: Task) =>
 // established behavior when no mode is present.
 // Merge only within a visible output span, keeping tools and state changes in
 // their original order. Raw task events remain untouched for reconciliation.
-export function taskEvents(task: Task, adapter?: Agent["adapter"]): Event[] {
+export function projectTaskEvents(rawEvents: Task["events"], adapter: Agent["adapter"], verification: boolean): Event[] {
   const rows: Event[] = [];
-  for (const item of task.events || []) {
+  for (const item of rawEvents || []) {
     if (["native", "reconciled"].includes(item.event.kind)) continue;
-    if (isVerificationTask(task) && item.event.kind === "output") continue;
+    if (verification && item.event.kind === "output") continue;
     const last = rows.at(-1);
     if (item.event.kind === "output" && last?.event.kind === "output") {
       const previous = last.event.text || "", next = item.event.text || "";
@@ -60,13 +60,19 @@ export function taskEvents(task: Task, adapter?: Agent["adapter"]): Event[] {
       }
     }
     rows.push({ ...item, event: { ...item.event,
-      ...(item.event.kind === "completed" ? { text: isVerificationTask(task) ? "模型真实回复验证通过。" : "本轮执行完成。" } : {}),
+      ...(item.event.kind === "completed" ? { text: verification ? "模型真实回复验证通过。" : "本轮执行完成。" } : {}),
     } });
   }
   return rows;
 }
+export function taskEvents(task: Task, adapter?: Agent["adapter"]): Event[] {
+  return projectTaskEvents(task.events, adapter, isVerificationTask(task));
+}
+export function answerFromProjectedEvents(events: Event[]): string {
+  return events.filter(e => e.event.kind === "output").map(e => e.event.text || "").join("\n\n");
+}
 export function streamingAnswer(task: Task, adapter?: Agent["adapter"]) {
-  return taskEvents(task, adapter).filter(e => e.event.kind === "output").map(e => e.event.text || "").join("\n\n");
+  return answerFromProjectedEvents(taskEvents(task, adapter));
 }
 export const agentLabel = (a: Agent) =>
   !a.enabled
