@@ -454,6 +454,9 @@ export default function McpConnectionSettings({
               </div>
             ))}
           </dl>
+          {view.nextStep && (
+            <p className="mcp-next-step"><strong>下一步</strong> {view.nextStep}</p>
+          )}
           <dl className="mcp-config-source">
             <dt>配置来源</dt>
             <dd>{view.ownershipLabel}</dd>

@@ -128,6 +128,13 @@
 .mcp-config-source dd {
   margin: 0;
 }
+.mcp-next-step {
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .mcp-status-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

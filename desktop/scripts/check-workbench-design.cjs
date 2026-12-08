@@ -375,8 +375,26 @@ async function checkContrast(theme) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const configure = page.locator(".inventory-configure").first();
+    const mcpMethods = [];
+    await page.route("**/rpc", async (route) => {
+      const payload = route.request().postDataJSON();
+      if (!payload.method.startsWith("mcp.")) return route.continue();
+      mcpMethods.push(payload.method);
+      if (payload.method !== "mcp.status") return route.abort();
+      return route.fulfill({ json: { ok: true, result: {
+        nodeId: payload.params.nodeId, adapter: payload.params.adapter,
+        enabled: true, installed: true, conflict: false, state: "installed",
+        facts: { config: "present", nativeLoad: "reload_required", connection: "unknown",
+          tools: "unknown", authorization: "valid", ownership: "bridge" },
+      } } });
+    });
     await configure.click();
     await expect(page.getByRole("dialog")).toBeVisible();
+    const nextStep = page.locator(".mcp-next-step");
+    await expect(nextStep).toContainText("请在原生客户端重新加载 MCP 配置后核对。");
+    assert.ok(mcpMethods.length > 0);
+    assert.ok(mcpMethods.every((method) => method === "mcp.status"));
+    report.checks.push("Agent configuration explains the next MCP step without probing or writing configuration");
     await capture("18-agent-configuration");
     await page.keyboard.press("Escape");
     await expect(configure).toBeFocused();

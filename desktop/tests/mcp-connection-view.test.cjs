@@ -236,3 +236,55 @@ test("diagnostic display redacts common native secret formats without altering a
     "/fixture/.claude.json",
   );
 });
+
+const nextStep = (value, at = now) =>
+  view(value, at).nextStep;
+
+test("MCP next step prioritizes target, configuration and authorization evidence", () => {
+  assert.equal(
+    nextStep(status({ nativeTargetChanged: true, conflict: true })),
+    "请先核对当前 Agent 的原生配置目标。",
+  );
+  assert.equal(
+    nextStep(status({ facts: { ...facts, config: "conflict", ownership: "external" } })),
+    "请在原生客户端核对 MCP 配置及条目归属。",
+  );
+  assert.equal(
+    nextStep(status({ facts: { ...facts, config: "disabled" } })),
+    "请在原生配置中核对该条目是否应启用。",
+  );
+  assert.equal(
+    nextStep(status({ facts: { ...facts, authorization: "revoked", nativeLoad: "not_loaded" } }), now + 60001),
+    "如需调用，请先核对当前连接授权。",
+  );
+  assert.equal(
+    nextStep(status({ facts: { ...facts, authorization: "unknown" } })),
+    "请核对当前连接授权。",
+  );
+});
+
+test("MCP next step uses current native facts and falls back to manual verification", () => {
+  const manual = "请在原生客户端核对 MCP 加载、连接和工具。";
+  for (const [dimension, expected] of [
+    [{ nativeLoad: "not_loaded" }, "请在原生客户端重新加载 MCP 配置后核对。"],
+    [{ connection: "disconnected" }, "请在原生客户端查看 MCP 连接详情。"],
+    [{ tools: "unavailable" }, "请在原生客户端核对 MCP 工具列表。"],
+  ]) {
+    const current = status({ facts: { ...facts, ...dimension } });
+    assert.equal(nextStep(current), expected);
+    assert.equal(nextStep(current, now + 60001), manual);
+  }
+  assert.equal(nextStep(status({ nativeProbeSupported: false })), manual);
+  const bridgeOnly = status();
+  bridgeOnly.evidence.toolsProbe = { kind: "bridge-stdio", outcome: "available" };
+  assert.equal(nextStep(bridgeOnly), manual);
+  assert.equal(nextStep(status({ facts: { ...facts, nativeLoad: "reload_required" } })),
+    "请在原生客户端重新加载 MCP 配置后核对。");
+});
+
+test("MCP next step is omitted for a ready client, absent config or a legacy response", () => {
+  assert.equal(nextStep(status()), undefined);
+  assert.equal(nextStep(status({ facts: { ...facts, config: "absent" } })), undefined);
+  assert.equal(nextStep(status({ facts: undefined, evidence: undefined })), undefined);
+  assert.equal(nextStep(null), undefined);
+});

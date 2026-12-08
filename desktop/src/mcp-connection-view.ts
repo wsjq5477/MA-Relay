@@ -58,6 +58,31 @@ export function mcpConnectionActions(
   };
 }
 
+function mcpNextStep(status: McpStatus | null, facts: McpFacts) {
+  if (!status) return;
+  if (status.nativeTargetChanged) return "请先核对当前 Agent 的原生配置目标。";
+  if (status.conflict || status.evidence?.configError || facts.config === "conflict")
+    return "请在原生客户端核对 MCP 配置及条目归属。";
+  if (facts.config === "disabled") return "请在原生配置中核对该条目是否应启用。";
+  if (facts.authorization === "revoked" || facts.tools === "unauthorized")
+    return "如需调用，请先核对当前连接授权。";
+
+  if (facts.config !== "present") return;
+  if (facts.nativeLoad === "not_loaded" || facts.nativeLoad === "reload_required")
+    return "请在原生客户端重新加载 MCP 配置后核对。";
+  if (facts.connection === "disconnected")
+    return "请在原生客户端查看 MCP 连接详情。";
+  if (facts.tools === "unavailable")
+    return "请在原生客户端核对 MCP 工具列表。";
+  if (facts.authorization === "unknown") return "请核对当前连接授权。";
+  if (
+    facts.nativeLoad !== "loaded" ||
+    facts.connection !== "connected" ||
+    facts.tools !== "available"
+  )
+    return "请在原生客户端核对 MCP 加载、连接和工具。";
+}
+
 /** Presentation only. Config, authorization and native observations never substitute for one another. */
 export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
   const observation = status?.evidence?.observation;
@@ -214,11 +239,13 @@ export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
             : "unknown",
     },
   ];
+  const nextStep = mcpNextStep(status, facts);
   return {
     summary,
     facts,
     ownershipLabel: ownershipLabel[facts.ownership],
     checks,
+    nextStep,
     fresh,
     configured,
     observedAt: observation?.observedAt,
