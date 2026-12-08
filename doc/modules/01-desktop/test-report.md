@@ -1,5 +1,7 @@
 # M01 桌面交互测试报告
 
+2026-12-09 97-PC：390 px 窗宽真实预览验证按需下载、重新打开不重复加载、Esc 焦点和失败提示。[证据](../../iterations/I08/workbench-frontend-20261208.md)。
+
 2026-12-09 97-PC：事件整理复用新增 3 项受控回归，覆盖 Claude、OpenCode、替换、验证脱敏和轮询的引用稳定性。[证据](../../iterations/I08/workbench-frontend-20261208.md)。
 
 2026-12-09 97-PC：模拟工作台中断和恢复，验证原 ID 保留、等待原任务读取期间不显示实时状态。[证据](../../iterations/I08/workbench-frontend-20261208.md)。

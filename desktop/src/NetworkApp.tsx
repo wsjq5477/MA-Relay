@@ -24,7 +24,6 @@ import RelationConflictPanel from './RelationConflictPanel';
 import AppShell, { type Page } from "./AppShell";
 import MachineInventory from "./MachineInventory";
 import { matchesDelegation } from "./delegation-evidence";
-import AgentConfigurationDialog from './AgentConfigurationDialog';
 import AgentIcon from "./AgentIcon";
 import { TasksPage, ConversationsPage, SettingsPage, type ExecutionAuditStatus } from "./WorkspacePages";
 import {useGraphRecovery,mergeRecoveryRows,executionRecoveryReason,relationRecoveryReason,querySummaryText,type ManagementLane} from './management-recovery';
@@ -44,6 +43,19 @@ import type {
 import "./network.css";
 import {sshNodeState} from './ssh-node-state';
 import {dshServicePendingLabel} from './connection-capabilities';
+
+const AgentConfigurationDialog = lazy(() =>
+  import("./AgentConfigurationDialog").catch(() => ({
+    default: function AgentConfigurationLoadError({ onClose }: { onClose: () => void }) {
+      return (
+        <div className="notice-banner" role="alert">
+          <span>无法加载 Agent 配置。请重新打开应用后再试。</span>
+          <button className="text-btn" onClick={onClose}>关闭</button>
+        </div>
+      );
+    },
+  })),
+);
 
 const TeamWorkspace = lazy(() =>
   import("./TeamWorkspace").catch(() => ({
@@ -985,13 +997,19 @@ export default function NetworkApp() {
           onQuery={() => void queryOriginals()}
         />
       )}
-      {configuration && <AgentConfigurationDialog
-        key={configuration.node.machineId+':'+configuration.node.nodeId}
-        node={allNodes.find(node=>node.nodeId===configuration.node.nodeId&&node.machineId===configuration.node.machineId)||configuration.node}
-        machine={allMachines.find(machine=>machine.machineId===configuration.machine.machineId)||configuration.machine}
-        unavailable={!nodes.some(node=>node.nodeId===configuration.node.nodeId&&node.machineId===configuration.node.machineId)||!machines.some(machine=>machine.machineId===configuration.machine.machineId)}
-        onClose={()=>setConfiguration(null)}
-      />}
+      {configuration && (
+        <Suspense fallback={
+          <p className="notice-banner" role="status">正在加载 Agent 配置…</p>
+        }>
+          <AgentConfigurationDialog
+            key={configuration.node.machineId+':'+configuration.node.nodeId}
+            node={allNodes.find(node=>node.nodeId===configuration.node.nodeId&&node.machineId===configuration.node.machineId)||configuration.node}
+            machine={allMachines.find(machine=>machine.machineId===configuration.machine.machineId)||configuration.machine}
+            unavailable={!nodes.some(node=>node.nodeId===configuration.node.nodeId&&node.machineId===configuration.node.machineId)||!machines.some(machine=>machine.machineId===configuration.machine.machineId)}
+            onClose={()=>setConfiguration(null)}
+          />
+        </Suspense>
+      )}
       {addAgent && (customRuntimeOpen ? (
         <CustomRuntimeDialog machine={addAgent} onClose={() => setCustomRuntimeOpen(false)} onCreated={async () => {
           await refresh();
