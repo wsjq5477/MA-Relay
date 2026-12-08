@@ -105,3 +105,9 @@ Windows 97-PC 本地受控生产 Edge：基线先确认修订 8，迟到的修�
 接入清单和关系图仍共用原配置弹窗，只有主动打开才请求其脚本。加载等待可见，模块不可用可关闭并提示重开应用。权限状态、正在进行的原操作及现有焦点行为不改变。
 
 97-PC 同一合成配置与生产 Edge，390 像素宽：首屏 JavaScript 解码响应体从 673824 降至 641249 字节（约 4.8%）；初次打开另载入 33456 字节，关闭重开不加请求。人为推迟或中断该块可验证等待、失败提示和关闭，正常 Esc 归还焦点。使用 desktop/scripts/check-agent-config-lazy.cjs 和 week-startup-config-feedback.log。该数字不是压缩网络传输量或加载耗时，不涉及真实 Agent。
+
+## 审计键盘交接与接入搜索空态
+
+从任务详情主动跳到原会话审计时，焦点落在会话页标题；普通关闭仍回原任务行，普通导航和轮询不会主动搬动焦点。接入页关键词未匹配任何机器或 Agent 时，切换状态筛选仍解释为关键词未命中；若匹配记录但没有待设置或异常，则继续提示状态筛选。原 ID、机器范围、授权及 RPC 行为保持。
+
+97-PC 生产 Edge 受控证据：基线原任务链接成功跳转但焦点丢到 BODY；候选 800×600、390×600 都正确交接，Esc 返回原位置，普通导航和轮询保留焦点。搜索基线切换状态后错误提示清除状态即可，候选两状态都正确指向关键词。详见 week-audit-hop-focus-baseline.log、week-audit-hop-focus-after.log、week-inventory-empty-baseline.log、week-inventory-empty-after.log。无外部服务或真实 Agent。

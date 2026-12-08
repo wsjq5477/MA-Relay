@@ -195,6 +195,7 @@ export default function MachineInventory(props: Props) {
   const groups = attentionOnly
     ? scopedGroups.filter((group) => group.attention.length > 0)
     : scopedGroups;
+  const noSearchMatches = query.length > 0 && scopedGroups.length === 0;
 
   return (
     <div
@@ -238,15 +239,15 @@ export default function MachineInventory(props: Props) {
         <div className="ui-empty inventory-empty" role={attentionOnly ? undefined : "status"}>
           {attentionOnly || query ? <Search size={26} /> : <Monitor size={26} />}
           <h2>
-            {attentionOnly
-              ? "没有匹配的待设置或异常记录"
-              : query ? "没有匹配的机器或 Agent" : "从一台机器开始"}
+            {noSearchMatches
+              ? "没有匹配的机器或 Agent"
+              : attentionOnly ? "没有匹配的待设置或异常记录" : "从一台机器开始"}
           </h2>
           <p>
-            {attentionOnly
-              ? "选择“全部状态”可清除状态筛选。"
-              : query
-                ? "试试机器名称、Agent 名称或安装位置。"
+            {noSearchMatches
+              ? "试试机器名称、Agent 名称或安装位置。"
+              : attentionOnly
+                ? "选择“全部状态”可清除状态筛选。"
                 : "本机工具会在扫描后出现在这里，也可以添加一台 Linux 机器。"}
           </p>
         </div>

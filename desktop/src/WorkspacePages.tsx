@@ -500,6 +500,7 @@ function TaskBoard({
 }
 
 export interface ConversationsPageProps extends SourceProps {
+  auditHeadingRef?: RefObject<HTMLHeadingElement | null>;
   detailRead?: DetailRead | null;
   onReload?: () => void;
   conversations: Conversation[];
@@ -521,6 +522,7 @@ export interface ConversationsPageProps extends SourceProps {
 }
 
 export function ConversationsPage({
+  auditHeadingRef,
   conversations,
   detailRead,
   onReload,
@@ -669,7 +671,9 @@ export function ConversationsPage({
     <section className="workspace-page workspace-conversations">
       <div className={"page-heading workspace-page-heading" + (auditOnly ? " audit-heading" : "")}>
         <div>
-          <h1>{auditOnly?"会话审计":"会话"}</h1>
+          <h1 ref={auditHeadingRef} tabIndex={auditHeadingRef ? -1 : undefined}>
+            {auditOnly?"会话审计":"会话"}
+          </h1>
         </div>
         {auditOnly && searchField}
         {!auditOnly&&onNew&&<button className="btn primary" onClick={onNew}>

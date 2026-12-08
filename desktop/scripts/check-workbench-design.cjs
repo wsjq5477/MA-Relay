@@ -6,6 +6,7 @@ const { chromium, expect } = require("../node_modules/@playwright/test");
 const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
 const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
+const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
@@ -990,6 +991,12 @@ async function checkInventoryStatusFilter() {
     await expect(selected).toHaveClass(/\bactive\b/);
     await expect(search).toHaveValue(" SYNTH READY ");
     await expect(rows).toHaveText(["Synth ready"]);
+    await search.fill("no-fixture-match");
+    const searchEmpty = inventoryPage.getByRole("heading", { name: "没有匹配的机器或 Agent", exact: true });
+    await expect(searchEmpty).toBeVisible();
+    await attention.press("Enter");
+    await expect(searchEmpty).toBeVisible();
+    await expect(inventoryPage.getByText("试试机器名称、Agent 名称或安装位置。", { exact: true })).toBeVisible();
     assert.deepEqual(unexpectedCalls, []);
     report.checks.push("Inventory status filter: recorded setup and error states, offline exclusion, scoped counts, keyboard reset, and no writes at 980 × 660");
   } finally {
@@ -1096,6 +1103,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
     await checkDetailFreshness(browser, preview.url);
     await checkTaskDetailSync(browser, preview.url);
+    await checkAuditFocus(browser, preview.url);
+    report.checks.push("Task audit keyboard handoff focuses the destination without stealing focus on ordinary entry or polling");
     report.checks.push("Original task drawer distinguishes workbench outage, recovery, and source read loss");
     report.checks.push("Late detail responses use current snapshot metadata and cannot replace a reopened original conversation");
   }

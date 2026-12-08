@@ -9,7 +9,7 @@ import {
   ArrowRight,
   Check,
 } from "lucide-react";
-import { bridge, call, invoke, isVerificationTask, labels } from "./api";
+import { bridge, call, invoke, isVerificationConversation, isVerificationTask, labels } from "./api";
 import { TaskDetail } from "./App";
 import DaemonDialog, {
   type BlockedOperationResult,
@@ -206,6 +206,18 @@ export default function NetworkApp() {
     alive = useRef(true),
     conversationSelection = useRef<DetailSelection | null>(null),
     taskSelection = useRef<DetailSelection | null>(null);
+  const conversationAuditHeading = useRef<HTMLHeadingElement>(null);
+  const pendingAuditHeadingFocus = useRef<DetailSelection | null>(null);
+  const taskDetailOpen = task !== null;
+  useEffect(() => {
+    const selection = pendingAuditHeadingFocus.current;
+    if (!selection || taskDetailOpen) return;
+    pendingAuditHeadingFocus.current = null;
+    // TaskDetail restores its opener during passive unmount cleanup.
+    if (page === "conversations" && conversationSelection.current === selection) {
+      conversationAuditHeading.current?.focus();
+    }
+  }, [page, taskDetailOpen]);
   const allMachines = data.machines || [],
     machines = useMemo(() => allMachines.filter((m) => !m.removed), [allMachines]);
   const allNodes = data.nodes || [],
@@ -526,9 +538,17 @@ export default function NetworkApp() {
       void refresh();
     }
   }
-  async function openConversation(c: Conversation) {
+  async function openConversation(c: Conversation, fromTaskDetail = false) {
     if (data.directory !== latestSnapshot.current.directory) return;
-    conversationSelection.current = { id: c.conversationId, machineId: c.machineId };
+    const selection = { id: c.conversationId, machineId: c.machineId };
+    conversationSelection.current = selection;
+    if (
+      fromTaskDetail &&
+      (machineFilter === "all" || c.machineId === machineFilter) &&
+      (showChecks || !isVerificationConversation(c))
+    ) {
+      pendingAuditHeadingFocus.current = selection;
+    }
     setConversationRead({id:c.conversationId,status:"loading"});
     setConversation(c);
     setPage("conversations");
@@ -940,6 +960,7 @@ export default function NetworkApp() {
       )}
       {snapshotReady && page === "conversations" && (
         <ConversationsPage
+          auditHeadingRef={conversationAuditHeading}
           scope={filters}
           executionLocked={executionLocked}
           conversations={scopedConversations}
@@ -1413,7 +1434,7 @@ export default function NetworkApp() {
             );
             taskSelection.current = null;
             setTask(null);
-            if (c) void openConversation(c);
+            if (c) void openConversation(c, true);
           }}
         />
       )}
