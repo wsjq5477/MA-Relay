@@ -7,6 +7,7 @@ const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
 const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
+const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
@@ -1113,6 +1114,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkDetailFreshness(browser, preview.url);
     await checkTaskDetailSync(browser, preview.url);
     await checkAuditFocus(browser, preview.url);
+    await checkCopyFallback(browser, preview.url);
+    report.checks.push("Clipboard fallback selects exact original ID but does not take focus after a delayed rejection");
     report.checks.push("Task audit keyboard handoff focuses the destination without stealing focus on ordinary entry or polling");
     report.checks.push("Original task drawer distinguishes workbench outage, recovery, and source read loss");
     report.checks.push("Late detail responses use current snapshot metadata and cannot replace a reopened original conversation");

@@ -2801,10 +2801,13 @@ export function TaskDetail({
     result: "copied" | "failed";
   } | null>(null);
   const copyAttempt = useRef(0);
+  const currentCopySource = useRef(copySource);
+  currentCopySource.current = copySource;
+  const originalRequestIdRef = useRef<HTMLElement>(null);
   const copyResult =
     copyStatus?.source === copySource ? copyStatus.result : null;
 
-  async function copyOriginalRequestId() {
+  async function copyOriginalRequestId(trigger: HTMLButtonElement) {
     if (!originalRequestId) return;
     const attempt = ++copyAttempt.current;
     setCopyStatus(null);
@@ -2814,8 +2817,11 @@ export function TaskDetail({
     } catch {
       result = "failed";
     }
-    if (attempt === copyAttempt.current) {
+    if (attempt === copyAttempt.current && copySource === currentCopySource.current) {
       setCopyStatus({ source: copySource, result });
+      if (result === "failed" && document.activeElement === trigger) {
+        originalRequestIdRef.current?.focus();
+      }
     }
   }
   useEffect(() => {
@@ -2976,6 +2982,7 @@ export function TaskDetail({
                   {originalRequestId ? (
                     <div className="task-audit-request-id">
                       <code
+                        ref={originalRequestIdRef}
                         tabIndex={0}
                         onFocus={(event) => {
                           const selection = window.getSelection();
@@ -2993,7 +3000,7 @@ export function TaskDetail({
                         className="icon-btn"
                         aria-label="复制原请求 ID"
                         title="复制原请求 ID"
-                        onClick={() => void copyOriginalRequestId()}
+                        onClick={event => void copyOriginalRequestId(event.currentTarget)}
                       >
                         <Copy size={14} aria-hidden="true" />
                       </button>

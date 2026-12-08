@@ -266,8 +266,14 @@ export default function AgentGraph(props:Props){
     ...nodes.filter(n=>machineById(n.machineId)).map(n=>({id:n.nodeId,type:'agent' as const,parentId:'machine:'+n.machineId,extent:'parent' as const,position:dragPositions?.get(n.nodeId)||state.layout.nodes[n.nodeId]||defaultNodes[n.nodeId]!,draggable:!layoutLocked,selected:selection===n.nodeId,ariaLabel:machineById(n.machineId)?.name+' / '+n.name,width:nodeWidth,height:nodeHeight,measured:measurements[n.nodeId],data:toolData.get(n.nodeId)!}))
   ],[machines,nodes,state.layout,layoutLocked,selection,machineData,toolData,measurements,dragPositions]);
   const confirmed=state.base.revision>relation.revision?state.base:relation;
-  const obstacleKey=flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=flowNodes.find(p=>p.id===n.parentId)!;return [n.id,parent.position.x+n.position.x,parent.position.y+n.position.y].join(':');}).join('|');
-  const obstacles=useMemo<Obstacle[]>(()=>flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=flowNodes.find(p=>p.id===n.parentId)!;return {x:parent.position.x+n.position.x,y:parent.position.y+n.position.y,width:nodeWidth,height:nodeHeight};}),[obstacleKey]);
+  // Machines precede Agents. Keep the first match for each parent ID.
+  const parentPositions=new Map<string,Point>();
+  for(const n of flowNodes){
+    if(n.type!=='machine')break;
+    if(!parentPositions.has(n.id))parentPositions.set(n.id,n.position);
+  }
+  const obstacleKey=flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=parentPositions.get(n.parentId!)!;return [n.id,parent.x+n.position.x,parent.y+n.position.y].join(':');}).join('|');
+  const obstacles=useMemo<Obstacle[]>(()=>flowNodes.filter(n=>n.type==='agent').map(n=>{const parent=parentPositions.get(n.parentId!)!;return {x:parent.x+n.position.x,y:parent.y+n.position.y,width:nodeWidth,height:nodeHeight};}),[obstacleKey]);
   const savedEdges=confirmed.leaderId?confirmed.memberIds.map(id=>({source:confirmed.leaderId!,target:id})):[],draftEdges=state.draft.leaderId?state.draft.memberIds.map(id=>({source:state.draft.leaderId!,target:id})):[];
   const edges=[...savedEdges,...draftEdges.filter(e=>!savedEdges.some(s=>s.source===e.source&&s.target===e.target))].filter(e=>nodes.some(n=>n.nodeId===e.source)&&nodes.some(n=>n.nodeId===e.target)).map(e=>{
     const added=!savedEdges.some(s=>s.source===e.source&&s.target===e.target),removed=!draftEdges.some(s=>s.source===e.source&&s.target===e.target);
