@@ -650,6 +650,54 @@ async function checkSnapshotFreshness() {
   }
 }
 
+async function checkFirstUseReadiness() {
+  const fixture = await browser.newPage({ viewport: { width: 980, height: 660 } });
+  let connectedCount = 0;
+  const unexpected = [];
+  try {
+    await fixture.route("**/rpc", async route => {
+      const { method } = route.request().postDataJSON();
+      if (method === "preview.preferences") return route.continue();
+      if (method !== "snapshot") {
+        unexpected.push(method);
+        return route.abort();
+      }
+      const response = await route.fetch();
+      const payload = await response.json();
+      const data = payload.result;
+      data.directory = "";
+      data.nodes = data.nodes.filter(node => node.connected).slice(0, connectedCount);
+      data.tasks = [];
+      data.conversations = [];
+      data.delegations = [];
+      data.relations = [];
+      data.collaboration = { leaderId: null, memberIds: [], revision: 0 };
+      return route.fulfill({ response, json: payload });
+    });
+    await fixture.goto(preview.url);
+    const guide = fixture.locator(".access-guide");
+    const step = guide.locator('[aria-current="step"]');
+    const authorize = guide.getByRole("button", { name: "设置授权" });
+    const refresh = fixture.getByRole("button", { name: "刷新数据" });
+    await expect(step).toContainText("接入 Agent");
+    await expect(guide).toContainText("先接入至少两个 Agent");
+    await expect(authorize).toHaveCount(0);
+    connectedCount = 1;
+    await refresh.click();
+    await expect(guide).toContainText("再接入一个 Agent");
+    await expect(step).toContainText("接入 Agent");
+    await expect(authorize).toHaveCount(0);
+    connectedCount = 2;
+    await refresh.click();
+    await expect(step).toContainText("配置关系");
+    await expect(authorize).toBeVisible();
+    assert.deepEqual(unexpected, []);
+    report.checks.push("First delegation requires two connected agents before showing relationship setup");
+  } finally {
+    await fixture.close();
+  }
+}
+
 async function checkInventoryStatusFilter() {
   const inventoryPage = await browser.newPage({ viewport: { width: 980, height: 660 } });
   const unexpectedCalls = [];
@@ -812,6 +860,7 @@ async function checkContrast(theme, audit = false, targetPage = page) {
   if (!captureOnly) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
+    await checkFirstUseReadiness();
     await checkAuditNavigation();
     await checkGraphDrag(browser, preview.url);
     report.checks.push("A held graph pointer drag saves only the final position after release");

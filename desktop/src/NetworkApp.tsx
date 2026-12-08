@@ -581,7 +581,7 @@ export default function NetworkApp() {
     item => item.status === "succeeded" && !isVerificationTask(item)
       && data.delegations?.some(delegation => matchesDelegation(item, delegation)),
   );
-  const firstUse = successfulDelegation ? 3 : hasConnectedRelation ? 2 : connected.size ? 1 : 0;
+  const firstUse = successfulDelegation ? 3 : hasConnectedRelation ? 2 : connected.size >= 2 ? 1 : 0;
   const source = task && data.delegations?.find(delegation => matchesDelegation(task, delegation));
   function machineAction(
     m: Machine,
@@ -741,7 +741,7 @@ export default function NetworkApp() {
                   ))}
                 </ol>
                 <p>{[
-                  "在机器列表接入已检测到的 Agent，或扫描本机已安装的工具。",
+                  connected.size === 1 ? "再接入一个 Agent，才能配置委派的发起方与接收方。" : "先接入至少两个 Agent，可在机器列表添加，或扫描本机已安装的工具。",
                   "设置主 Agent 与子 Agent，并在主 Agent 的配置里检查 MCP 加载。",
                   "在主 Agent 的原生会话中，委派一个只读任务，例如列出项目顶层文件。回到执行审计查看原任务。",
                   "已记录一条成功的委派。",

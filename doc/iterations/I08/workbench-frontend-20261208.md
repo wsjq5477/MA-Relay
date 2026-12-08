@@ -65,3 +65,8 @@
 
 拖动时坐标仅供画布预览，按住不动不触发布局保存。松手后只按最终坐标开始防抖；隐藏或已有原布局操作时仍不发新写入，授权不受影响。无协议或数据格式变化。
 97-PC 生产构建、49 项布局与原操作回归、28 组工作台验证通过。合成机器组实测暂停 1250 ms：基线在松手前写 1 次；候选为 0 次，松手后只写 1 次最终位置。见 week-graph-drag-baseline.log、week-graph-drag-after.log、week-drag-regression.tap 和 workbench-week-drag/report.json。无外部服务或真实 Agent。
+
+## 首次委派与小队草稿
+
+接入引导区分零个、一个和至少两个已接入 Agent。只有具备两个端点才引导配置关系；已有授权或成功委派走原路径。小队名册短暂没有可用成员时，保留未提交的队名和公共约定，仅在当前工作目录的窗口内存中。不会自动选主智能体或保存。
+97-PC 生产构建、29 组工作台验证、独立小队受控读测试通过。已复现名册恢复后基线清空队名，候选保留名称、约定和原待核对操作。见 week-team-roster-baseline.log、week-setup-team.log、workbench-week-setup/report.json。没有实际启动 Agent 或保存小队。

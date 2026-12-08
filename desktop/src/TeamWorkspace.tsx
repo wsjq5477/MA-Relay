@@ -31,6 +31,9 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
   const [storageError,setStorageError]=useState(false);
   const [pending, setPending] = useState<Pending | null>(null), [config, setConfig] = useState<TeamConnection | null>(null);
   const [kind, setKind] = useState<'native' | 'mcp'>('native'), [memberIds, setMemberIds] = useState<string[]>([]);
+  const [storedTeamDraft, setTeamDraft] = useState(() => ({ directory, name: '', charter: '' }));
+  const teamDraft = storedTeamDraft.directory === directory ? storedTeamDraft : { directory, name: '', charter: '' };
+  if (teamDraft !== storedTeamDraft) setTeamDraft(teamDraft);
   const [doc, setDoc] = useState<TeamDocument | null>(null), [editingDoc, setEditingDoc] = useState(false);
   const [docTitle, setDocTitle] = useState(''), [docContent, setDocContent] = useState(''), [editorIds, setEditorIds] = useState<string[]>([]);
   const [message, setMessage] = useState(''), [notifyIds, setNotifyIds] = useState<string[]>([]), [replyTo, setReplyTo] = useState('');
@@ -180,13 +183,13 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
       {agents.length > 0 && <div className="team-stack">{agents.map(a => <article className="team-card" key={a.agentId}><h2><AgentIcon adapter={nodes.find(n => n.nodeId === a.nodeId)?.adapter} size={22}/> {a.name}</h2><span className="team-meta">{a.kind === 'native' ? '原生节点' : '外部 MCP'}</span><p>{a.purpose}</p><dl><dt>输入</dt><dd>{a.inputs || '未说明'}</dd><dt>交付</dt><dd>{a.outputs || '未说明'}</dd><dt>边界</dt><dd>{a.limitations || '未说明'}</dd></dl><button className="btn small" disabled={disabled} onClick={() => { if (confirm('停用此智能体将撤销其当前工作访问，不取消已有执行。')) void act('team.disableAgent', { agentId: a.agentId }); }}>停用接入</button></article>)}</div>}
     </div>}
     {snapshotReady && tab === 'teams' && <div className="team-columns team-setup">
-      {agents.length > 0 ? <form className="team-card" onSubmit={e => { const p = form(e); void act('team.createTeam', { ...p, memberIds }, () => { setMemberIds([]); setNotice(settingsOnly?'小队已建立，可以在「工作范围与审计」建立工作范围。':'小队已建立，可以发起工作。'); }); }}>
+      {agents.length > 0 ? <form className="team-card" onSubmit={e => { const p = form(e); void act('team.createTeam', { ...p, memberIds }, () => { setMemberIds([]); setTeamDraft(previous => previous === teamDraft ? { directory, name: '', charter: '' } : previous); setNotice(settingsOnly?'小队已建立，可以在「工作范围与审计」建立工作范围。':'小队已建立，可以发起工作。'); }); }}>
         <h2 ref={setupHeading} tabIndex={-1}>创建小队</h2>
         <p className="team-meta team-setup-help">勾选队员，再从已勾选的队员中选择主智能体。</p>
-        <label>小队名称<input aria-label="小队名称" name="name" maxLength={100} required/></label>
+        <label>小队名称<input aria-label="小队名称" name="name" maxLength={100} required value={teamDraft.name} onChange={e => setTeamDraft({ ...teamDraft, name: e.target.value })}/></label>
         <fieldset><legend>队员</legend>{agents.map(a => <label className="team-check" key={a.agentId}><input type="checkbox" checked={memberIds.includes(a.agentId)} onChange={() => setMemberIds(toggle(memberIds, a.agentId))}/>{a.name} — {a.purpose}</label>)}</fieldset>
         <label>主智能体<select aria-label="主智能体" name="leaderId" required defaultValue=""><option value="" disabled>从队员中选择</option>{agents.filter(a => memberIds.includes(a.agentId)).map(a => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}</select></label>
-        <label>小队公共约定<textarea aria-label="小队公共约定" name="charter" maxLength={8000} rows={6} placeholder="职责边界、协作约定及需要人工决定的事项"/></label>
+        <label>小队公共约定<textarea aria-label="小队公共约定" name="charter" maxLength={8000} rows={6} value={teamDraft.charter} onChange={e => setTeamDraft({ ...teamDraft, charter: e.target.value })} placeholder="职责边界、协作约定及需要人工决定的事项"/></label>
         <p className="team-meta">成员可在本次工作群内交流；只能编辑本人或你明确授权的文档，不能增删队员或更改权限。</p><button className="btn primary" disabled={disabled || memberIds.length === 0}>保存小队</button>
       </form> : registryEmpty}
       {data.teams.length > 0 && <div className="team-stack">{data.teams.map(t => <article className="team-card" key={t.teamId}><h2>{t.name}</h2><p>主智能体：{name(t.leaderId)}</p><p>队员：{t.memberIds.map(name).join('、')}</p><pre>{t.charter || '未填写公共约定'}</pre></article>)}</div>}

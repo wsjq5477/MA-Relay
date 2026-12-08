@@ -114,10 +114,37 @@ async function main() {
     await expect(save).toBeDisabled();
     assert.equal(await page.evaluate(key => localStorage.getItem(key), pendingKey), intent);
     assert.deepEqual(snapshots.filter((value, index) => value !== snapshots[index - 1]), ["failed", "empty", "failed", "recovered"]);
+    const settings = team.getByRole("button", { name: "小队设置", exact: true });
+    const teamName = team.getByRole("textbox", { name: "小队名称", exact: true });
+    const charter = team.getByRole("textbox", { name: "小队公共约定", exact: true });
+    const member = team.getByRole("checkbox", { name: /预览名册成员/ });
+    const saveTeam = team.getByRole("button", { name: "保存小队", exact: true });
+    await settings.press("Enter");
+    await teamName.fill("未提交的小队");
+    await charter.fill("先核对来源。\n发布前由人工确认。");
+    await member.check();
+    await team.getByRole("combobox", { name: "主智能体", exact: true })
+      .selectOption("fixture-agent");
+    mode = "failed";
+    await expect(cached).toBeVisible({ timeout: 10_000 });
+    await expect(teamName).toHaveValue("未提交的小队");
+    await expect(charter).toHaveValue("先核对来源。\n发布前由人工确认。");
+    mode = "empty";
+    await expect(roster).toBeVisible({ timeout: 10_000 });
+    await expect(cached).toHaveCount(0);
+    await expect(teamName).toHaveCount(0);
+    await expect(charter).toHaveCount(0);
+    mode = "recovered";
+    await expect(member).toBeChecked({ timeout: 10_000 });
+    await expect(settings).toHaveAttribute("aria-current", "page");
+    await expect(saveTeam).toBeDisabled();
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), pendingKey), intent);
+    await expect(teamName).toHaveValue("未提交的小队");
+    await expect(charter).toHaveValue("先核对来源。\n发布前由人工确认。");
     assert.deepEqual(queries, [{ operationId }]);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(pageErrors, []);
-    console.log("Team snapshot read feedback and retry passed in the controlled preview.");
+    console.log("Team snapshot read feedback, retry and roster-remount draft preservation passed in the controlled preview.");
   } finally {
     try {
       await browser?.close();
