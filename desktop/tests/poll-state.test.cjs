@@ -29,3 +29,38 @@ test('polling applies removed fields, added fields, empty arrays and reordered r
   assert.deepEqual(shareUnchanged(after, { rows: [], online: false }), { rows: [], online: false });
   assert.equal(shareUnchanged(null, before), before);
 });
+
+test('polling preserves unusual own keys while replacing a field in an unchanged-size object', () => {
+  const previous = JSON.parse('{"__proto__":{"id":"original"},"stable":[1],"constructor":{"old":true}}');
+  const incoming = JSON.parse('{"__proto__":{"id":"original"},"stable":[1],"toString":{"new":true}}');
+  const updated = shareUnchanged(previous, incoming);
+
+  assert.deepEqual(updated, incoming);
+  assert.equal(Object.getPrototypeOf(updated), Object.prototype);
+  assert.equal(Object.hasOwn(updated, '__proto__'), true);
+  assert.equal(Object.hasOwn(updated, 'constructor'), false);
+  assert.equal(updated.__proto__, previous.__proto__);
+  assert.equal(updated.stable, previous.stable);
+});
+
+test('polling retains sparse array length and distinguishes holes from own undefined values', () => {
+  const previous = [{ id: 'original' }];
+  previous.length = 3;
+  const incoming = [{ id: 'original' }];
+  incoming.length = 5;
+
+  const grown = shareUnchanged(previous, incoming);
+  assert.deepEqual(grown, incoming);
+  assert.equal(grown[0], previous[0]);
+  assert.deepEqual(shareUnchanged(grown, previous), previous);
+  assert.equal(shareUnchanged(grown, incoming), grown);
+  assert.deepEqual(shareUnchanged(new Array(1), [undefined]), [undefined]);
+  assert.deepEqual(shareUnchanged([undefined], new Array(1)), new Array(1));
+});
+
+test('polling uses Object.is for leaf equality when deciding whether to preserve a parent', () => {
+  const previous = { value: NaN };
+  assert.equal(shareUnchanged(previous, { value: NaN }), previous);
+  const updated = shareUnchanged({ value: -0 }, { value: 0 });
+  assert.equal(Object.is(updated.value, 0), true);
+});
