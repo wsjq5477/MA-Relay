@@ -238,9 +238,14 @@ export default function NetworkApp() {
     allMachines.find((m) => m.machineId === id)?.name || "原机器";
   const nodeName = (id?: string) =>
     allNodes.find((n) => n.nodeId === id)?.name || "历史 Agent";
+  const auditNodesById = useMemo(() => {
+    const index = new Map<string, AgentNode>();
+    for (const node of allNodes) if (!index.has(node.nodeId)) index.set(node.nodeId, node);
+    return index;
+  }, [allNodes]);
   const nodeFor = (t: Task | Conversation) =>
     t.nodeId
-      ? allNodes.find((n) => n.nodeId === t.nodeId)
+      ? auditNodesById.get(t.nodeId)
       : nodes.find(
           (n) =>
             n.machineId === t.machineId &&

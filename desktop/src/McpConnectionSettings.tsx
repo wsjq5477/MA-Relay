@@ -46,6 +46,35 @@ function CheckIcon({ tone }: { tone: "ok" | "unknown" | "failed" }) {
     />
   );
 }
+function McpConfigPath({ configPath }: { configPath?: string }) {
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  const attempt = useRef(0);
+  async function copy() {
+    if (!configPath) return;
+    const ticket = ++attempt.current;
+    setFeedback(null);
+    let result: "copied" | "failed" = "copied";
+    try { await navigator.clipboard.writeText(configPath); }
+    catch { result = "failed"; }
+    if (attempt.current === ticket) setFeedback(result);
+  }
+  return (
+    <>
+      <div className="mcp-config-path">
+        <div>
+          <span>原生配置路径</span>
+          <code title={configPath || undefined}>{configPath || "暂无配置路径"}</code>
+        </div>
+        <button className="btn small" disabled={!configPath} onClick={() => void copy()}>
+          <Copy size={14} />
+          复制
+        </button>
+      </div>
+      {feedback === "copied" && <p className="mcp-feedback" role="status">已复制原生配置路径。</p>}
+      {feedback === "failed" && <p className="mcp-feedback mcp-tone-failed" role="alert">复制失败，请从路径中手动复制。</p>}
+    </>
+  );
+}
 export default function McpConnectionSettings({
   node,
   disabled = false,
@@ -462,27 +491,7 @@ export default function McpConnectionSettings({
             <dd>{view.ownershipLabel}</dd>
           </dl>
         </section>
-        <div className="mcp-config-path">
-          <div>
-            <span>原生配置路径</span>
-            <code title={status?.configPath || undefined}>
-              {status?.configPath || "暂无配置路径"}
-            </code>
-          </div>
-          <button
-            className="btn small"
-            disabled={!status?.configPath}
-            onClick={() =>
-              void navigator.clipboard
-                .writeText(status!.configPath)
-                .then(() => setNotice("已复制原生配置路径。"))
-                .catch(() => setError("复制失败，请从路径中手动复制。"))
-            }
-          >
-            <Copy size={14} />
-            复制
-          </button>
-        </div>
+        <McpConfigPath key={JSON.stringify([source, status?.configPath])} configPath={status?.configPath} />
         {notice && (
           <p className="mcp-feedback" role="status">
             {notice}

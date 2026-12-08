@@ -8,6 +8,7 @@ const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
+const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
@@ -314,6 +315,7 @@ async function checkLargeAudit() {
         history = Array.from({ length: total }, (_, index) => ({
           ...original,
           taskId: "large-task-" + index,
+          ...(index === deep ? { nodeId: "deep-audit-history-agent" } : {}),
           requestId: index === deep ? requestId : "large-request-" + index,
           executionId: "large-execution-" + index,
           conversationId: "large-conversation-" + index,
@@ -323,6 +325,7 @@ async function checkLargeAudit() {
           lastSummary: "",
         }));
       }
+      payload.result.nodes = [...payload.result.nodes, { ...payload.result.nodes[0], nodeId: "deep-audit-history-agent", machineId: history[deep].machineId, name: "Deep audit history agent", removed: true }];
       payload.result.tasks = history.map((task, index) =>
         refreshed && index === 50 ? { ...task, lastSummary: refreshedSummary } : task,
       ).reverse();
@@ -367,6 +370,11 @@ async function checkLargeAudit() {
     await expect(status).toHaveText("当前机器范围内显示 50 个任务，符合筛选 525 个，共 525 个。");
     await expect(rows.first()).toContainText(title(0));
     await expect(rows.filter({ hasText: title(deep) })).toHaveCount(0);
+    await search.fill("deep audit history agent");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(title(deep));
+    await search.fill("");
+    await expect(rows).toHaveCount(50);
 
     await more.focus();
     await more.press("Enter");
@@ -515,6 +523,7 @@ async function checkLargeConversationAudit() {
           const title = titleAt(index) + (index < deepIndex ? ` · ${deepId} · ${verificationId}` : "");
           const updatedAt = new Date(stamp - index * 1000).toISOString();
           return { ...template, conversationId, machineId, title, turns: 1,
+            ...(index === deepIndex ? { nodeId: "deep-conversation-history-agent" } : {}),
             kind: index === verificationIndex ? "verification" : template.kind,
             createdAt: updatedAt, updatedAt,
             items: [{ ...task, taskId: `paging-task-${index}`, requestId: `paging-request-${index}`,
@@ -524,6 +533,7 @@ async function checkLargeConversationAudit() {
         fixture = { machine, history };
       }
       snapshot.machines.push(other);
+      snapshot.nodes = [...snapshot.nodes, { ...snapshot.nodes[0], nodeId: "deep-conversation-history-agent", machineId: fixture.machine.machineId, name: "Deep conversation history agent", removed: true }];
       snapshot.conversations = fixture.history;
       return route.fulfill({ response, json: payload });
     });
@@ -567,6 +577,9 @@ async function checkLargeConversationAudit() {
     await expect(audit.locator('.workspace-conversation-choice[aria-current="true"]')).toHaveCount(0);
     await expect(selectedId).toHaveText(idAt(50));
 
+    await search.fill("deep conversation history agent");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().locator("strong")).toHaveText(titleAt(deepIndex));
     await search.fill(` ${deepId.toUpperCase()} `);
     await expect(rows).toHaveCount(50);
     await expect(rows.first().locator("strong")).toHaveText(titleAt(deepIndex));
@@ -1118,6 +1131,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTaskDetailSync(browser, preview.url);
     await checkAuditFocus(browser, preview.url);
     await checkCopyFallback(browser, preview.url);
+    await checkMcpCopyIdentity(browser, preview.url);
+    report.checks.push("MCP clipboard result belongs to the configuration path that was actually copied");
     report.checks.push("Clipboard fallback selects exact original ID but does not take focus after a delayed rejection");
     report.checks.push("Task audit keyboard handoff focuses the destination without stealing focus on ordinary entry or polling");
     report.checks.push("Original task drawer distinguishes workbench outage, recovery, and source read loss");
