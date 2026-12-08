@@ -45,6 +45,7 @@ import type {
   Task,
 } from "./types";
 import AgentIcon from "./AgentIcon";
+import { UtcTimestamp } from "./UtcTimestamp";
 
 type SourceProps = {
   machineName: (id?: string) => string;
@@ -760,6 +761,7 @@ export function ConversationsPage({
                       <span aria-hidden="true">/</span>
                       {node?.name || "历史 Agent"}
                     </p>
+                    <p>最近更新（UTC） <UtcTimestamp value={selected.updatedAt} /></p>
                     {auditOnly && (
                       <p className="audit-conversation-id">
                         <span>原会话 ID</span>

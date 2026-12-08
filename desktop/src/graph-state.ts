@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {call} from './api';
 import type {AgentNode,Collaboration,GraphLayout,GraphReceipt} from './types';
 import {bridgeCallerReason,canCallBridge,canReceiveDelegation} from './connection-capabilities';
@@ -40,7 +40,7 @@ interface State {base:Collaboration;draft:Collaboration;layout:GraphLayout;layou
 const rejected=new Set(['INVALID_INPUT','NODE_NOT_FOUND','NODE_DISCONNECTED','REVISION_CONFLICT','LAYOUT_REVISION_CONFLICT','OPERATION_CONFLICT','OPERATION_LIMIT','GRAPH_INTENT_FAILED']);
 // A pending write survives page switches and window reopen. Its only recovery
 // action is querying the original operation; absence of a receipt stays unknown.
-export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:string)=>void,online:boolean){
+export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:string)=>void,online:boolean,layoutHidden=false){
   const storageKey='agentbridge.graph.'+directory;
   const [state,setState]=useState<State>(()=>{
     try{const stored=JSON.parse(localStorage.getItem(storageKey)||'null');if(stored?.base&&stored?.draft&&stored?.layout)return stored;}catch{/* Keep authoritative data if the browser cache is unreadable. */}
@@ -52,6 +52,11 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
   const [layoutFailure,setLayoutFailure]=useState(false);
   const [storageError,setStorageError]=useState(false);
   const mounted=useRef(true);
+  const layoutVisible=useRef(false);
+  useLayoutEffect(()=>{
+    layoutVisible.current=!layoutHidden;
+    return()=>{layoutVisible.current=false;};
+  },[layoutHidden]);
   function remember(next:State){localStorage.setItem(storageKey,JSON.stringify(next));}
   function update(fn:(s:State)=>State){setState(s=>{const next=fn(s);current.current=next;return next;});}
   useEffect(()=>{try{remember(state);setStorageError(false);}catch{setStorageError(true);notify('本机无法保存图草稿；请检查桌面存储空间。');}},[state,storageKey]);
@@ -114,6 +119,7 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
   const pendingKey=(state.relationPending?.operationId||'')+':'+(state.layoutPending?.operationId||'');
   useEffect(()=>{if(!state.relationPending&&!state.layoutPending)return;void reconcile('relation');void reconcile('layout');const timer=setInterval(()=>{void reconcile('relation');void reconcile('layout');},5000);return()=>clearInterval(timer);},[pendingKey,online]);
   async function save(lane:'relation'|'layout'){
+    if(lane==='layout'&&!layoutVisible.current)return;
     const s=current.current;
     if(!online||storageError||(lane==='relation'?s.relationPending||sameRelation(s.base,s.draft)||remote.revision>s.base.revision:!loaded||!layoutAvailable||s.layoutPending||!s.layoutDirty||s.layout.layoutRevision!==serverLayout.layoutRevision))return;
     const id=crypto.randomUUID();
@@ -136,7 +142,7 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
       notify((e as Error).message);
     }
   }
-  useEffect(()=>{if(!loaded||!layoutAvailable||!state.layoutDirty||state.layoutPending||layoutConflict||layoutFailure||!online)return;const timer=setTimeout(()=>void save('layout'),650);return()=>clearTimeout(timer);},[state.layout,loaded,layoutAvailable,state.layoutDirty,state.layoutPending,layoutConflict,layoutFailure,online]);
+  useEffect(()=>{if(layoutHidden||!loaded||!layoutAvailable||!state.layoutDirty||state.layoutPending||layoutConflict||layoutFailure||!online)return;const timer=setTimeout(()=>void save('layout'),650);return()=>clearTimeout(timer);},[state.layout,loaded,layoutAvailable,state.layoutDirty,state.layoutPending,layoutConflict,layoutFailure,online,layoutHidden]);
   return {state,loaded,layoutAvailable,layoutError,storageError,dirty,conflict,layoutConflict,
     edit:(fn:(r:Collaboration)=>Collaboration)=>{
       if(current.current.relationPending||!online)return false;
@@ -144,11 +150,11 @@ export function useGraphDraft(directory:string,remote:Collaboration,notify:(s:st
       try{remember(next);}catch{setStorageError(true);notify('本机无法持久保存授权草稿；请检查桌面存储空间并重开。');return false;}
       update(()=>next);return true;
     },
-    move:(fn:(l:GraphLayout)=>GraphLayout)=>{if(!current.current.layoutPending&&loaded){setLayoutFailure(false);update(s=>{const layout=fn(s.layout);return JSON.stringify(layout)===JSON.stringify(s.layout)?s:{...s,layout,layoutDirty:true};});}},
+    move:(fn:(l:GraphLayout)=>GraphLayout)=>{if(layoutVisible.current&&!current.current.layoutPending&&loaded){setLayoutFailure(false);update(s=>{const layout=fn(s.layout);return JSON.stringify(layout)===JSON.stringify(s.layout)?s:{...s,layout,layoutDirty:true};});}},
     saveRelation:()=>save('relation'),queryRelation:()=>reconcile('relation'),queryLayout:()=>reconcile('layout'),
     retryLayout:()=>save('layout'),
     discard:()=>{if(!current.current.relationPending)update(s=>{const latest=s.base.revision>remote.revision?s.base:remote;return {...s,base:latest,draft:latest};});},
     rebase:()=>{if(!current.current.relationPending)update(s=>({...s,base:remote,draft:{...s.draft,revision:remote.revision}}));},
-    rebaseLayout:()=>{if(!current.current.layoutPending)update(s=>({...s,layout:{...s.layout,layoutRevision:serverLayout.layoutRevision}}));},
+    rebaseLayout:()=>{if(layoutVisible.current&&!current.current.layoutPending)update(s=>({...s,layout:{...s.layout,layoutRevision:serverLayout.layoutRevision}}));},
     reloadLayout:readLayout};
 }

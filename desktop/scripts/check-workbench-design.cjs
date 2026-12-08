@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, expect } = require("../node_modules/@playwright/test");
 const { checkAddMachineFocus } = require("./check-add-machine-focus.cjs");
+const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
+const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
 const { startPreview } = require("./preview-ui.cjs");
 
@@ -400,7 +402,10 @@ async function checkAuditNavigation() {
       const { method, params } = request;
       requests.push(request);
       if (method === "ipc" && ["task", "conversation"].includes(params.op)) {
-        return route.fulfill({ json: { ok: true, result: fixture[params.op] } });
+        const result = params.op === "task"
+          ? { ...fixture.task, updatedAt: "2026-12-08T11:00:12.345+99:00" }
+          : fixture.conversation;
+        return route.fulfill({ json: { ok: true, result } });
       }
       if (method !== "snapshot") return route.continue();
       const response = await route.fetch();
@@ -415,10 +420,12 @@ async function checkAuditNavigation() {
         const task = {
           ...original, conversationId: "navigation-original-conversation",
           message: taskQuery, status: "succeeded", waiting: undefined,
+          createdAt: "2026-12-08T11:00:12.345+08:00",
         };
         const conversation = {
           ...template, conversationId: task.conversationId, machineId: task.machineId,
           nodeId: task.nodeId, targetAgent: task.targetAgent, items: [task], turns: 1,
+          updatedAt: "2026-12-08T00:00:45.678-04:00",
         };
         fixture = { task, conversation, machine, directory: snapshot.directory };
       }
@@ -478,6 +485,13 @@ async function checkAuditNavigation() {
     await row.press("Enter");
     const detail = auditPage.getByRole("dialog", { name: "任务详情" });
     await expect(detail.locator(".task-audit-origin dd")).toHaveText(fixture.task.requestId);
+    const diagnostics = detail.locator(".technical-details");
+    await diagnostics.locator("summary").press("Enter");
+    await expect(diagnostics.getByText("不可用", { exact: true })).toBeVisible();
+    const created = diagnostics.locator("time");
+    await expect(created).toBeVisible();
+    await expect(created).toHaveText("2026-12-08T03:00:12.345Z");
+    await expect(created).toHaveAttribute("datetime", fixture.task.createdAt);
     await detail.getByRole("button", { name: /^(?!.*复制).*会话/ }).click();
     await expect(detail).toHaveCount(0);
     await expect(conversationSearch).toHaveValue(conversationQuery);
@@ -486,6 +500,10 @@ async function checkAuditNavigation() {
     await expect(conversations.locator(".workspace-conversation-choice")).toHaveCount(0);
     await expect(conversations.locator(".audit-conversation-id code"))
       .toHaveText(fixture.conversation.conversationId);
+    const updated = conversations.locator(".workspace-conversation-heading time");
+    await expect(updated).toBeVisible();
+    await expect(updated).toHaveText("2026-12-08T04:00:45.678Z");
+    await expect(updated).toHaveAttribute("datetime", fixture.conversation.updatedAt);
     for (const op of ["task", "conversation"]) {
       const id = op + "Id";
       await expect.poll(() => requests.some(({ method, params }) =>
@@ -534,7 +552,7 @@ async function checkAuditNavigation() {
 }
 
 async function checkSnapshotFreshness() {
-  const readPage = await browser.newPage();
+  const readPage = await browser.newPage({ viewport: { width: 980, height: 660 } });
   const callStart = preview.fixture.calls.length;
   let failSnapshot = true;
   try {
@@ -579,6 +597,8 @@ async function checkSnapshotFreshness() {
     const sync = readPage.locator(".sync-status");
     const connection = readPage.locator(".connection-dot");
     const machines = readPage.locator(".inventory-machine h2");
+    const inventoryHelp = readPage.locator(".inventory-status-source");
+    const eligibility = "“待设置或异常”仅匹配清单中在线的机器与 Agent。";
     const nodes = readPage.locator(".inventory-node");
     const tasks = readPage.locator(".workspace-task");
     const pending = readPage.locator(".notice-banner").filter({ hasText: "原执行资源保留占位" });
@@ -587,12 +607,14 @@ async function checkSnapshotFreshness() {
     await expect(alert.locator("time")).toHaveCount(0);
     await expect(sync).toHaveText("读取失败");
     await expect(machines).toHaveCount(0);
+    await expect(inventoryHelp).toHaveCount(0);
 
     failSnapshot = false;
     await expect(nodes).toHaveCount(3);
     const machineNames = await machines.allTextContents();
     assert.ok(machineNames.length);
     await expect(sync).toHaveText("自动同步");
+    await expect(inventoryHelp).toHaveText(eligibility);
     await expect(pending).toBeVisible();
     await sidebar.getByRole("button", { name: "执行审计", exact: true }).click();
     await expect(tasks).toHaveCount(4);
@@ -607,14 +629,14 @@ async function checkSnapshotFreshness() {
     await expect(pending).toBeVisible();
     await sidebar.getByRole("button", { name: "接入配置", exact: true }).click();
     await expect(machines).toHaveText(machineNames);
-    await expect(readPage.locator(".inventory-status-source")).toContainText("依据上次读取的清单");
+    await expect(inventoryHelp).toHaveText(eligibility + "依据上次读取的清单，当前状态可能已变化。");
 
     failSnapshot = false;
     await expect(alert).toHaveCount(0);
     await expect(sync).toHaveText("自动同步");
     await expect(connection).toHaveText(/^\d+ 台机器在线$/);
     await expect(machines).toHaveText(machineNames);
-    await expect(readPage.locator(".inventory-status-source")).toContainText("依据上次读取的清单");
+    await expect(inventoryHelp).toHaveText(eligibility);
     await expect(pending).toBeVisible();
     await sidebar.getByRole("button", { name: "执行审计", exact: true }).click();
     await expect(tasks).toHaveCount(4);
@@ -790,6 +812,10 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
     await checkAuditNavigation();
+    await checkHiddenGraphLayout(browser, preview.url);
+    report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
+    await checkDetailFreshness(browser, preview.url);
+    report.checks.push("Late detail responses use current snapshot metadata and cannot replace a reopened original conversation");
   }
   page = await browser.newPage({
     viewport: { width: 1440, height: 960 },

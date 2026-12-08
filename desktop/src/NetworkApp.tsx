@@ -95,6 +95,8 @@ const nodeStatus = (n: AgentNode) =>
                 : n.lastError
                   ? "最近执行失败"
                   : "已接入");
+type DetailSelection = { id: string; machineId?: string };
+
 type WorkspaceView = {
   directory: string;
   machineFilter: string;
@@ -148,7 +150,8 @@ export default function NetworkApp() {
     [task, setTask] = useState<Task | null>(null);
   const [conversationRead,setConversationRead]=useState<DetailRead|null>(null),
     [taskRead,setTaskRead]=useState<DetailRead|null>(null);
-  const detailJobs=useRef(new Set<string>()),conversationMachine=useRef<string|undefined>(undefined),taskMachine=useRef<string|undefined>(undefined);
+  const detailJobs = useRef(new WeakSet<DetailSelection>());
+  const latestSnapshot = useRef<Snapshot>(empty);
   const [stopDialog, setStopDialog] = useState(false);
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[]>([]),
     [querying, setQuerying] = useState(false);
@@ -187,8 +190,8 @@ export default function NetworkApp() {
     nextAclRead = useRef(0),
     preferencesRequest = useRef<"idle" | "reading" | "ready">("idle"),
     alive = useRef(true),
-    conversationId = useRef<string | null>(null),
-    taskId = useRef<string | null>(null);
+    conversationSelection = useRef<DetailSelection | null>(null),
+    taskSelection = useRef<DetailSelection | null>(null);
   const allMachines = data.machines || [],
     machines = useMemo(() => allMachines.filter((m) => !m.removed), [allMachines]);
   const allNodes = data.nodes || [],
@@ -218,19 +221,19 @@ export default function NetworkApp() {
               data.agents.items.find((a) => a.agentId === t.targetAgent)
                 ?.adapter,
         );
-  async function refreshDetail(kind: "conversation" | "task", snapshot: Snapshot) {
-    const id=kind==='conversation'?conversationId.current:taskId.current;
-    const source=kind==='conversation'?conversationMachine.current:taskMachine.current;
-    if(!id)return;
-    const key=kind+':'+source+':'+id;
-    if(detailJobs.current.has(key))return;
-    detailJobs.current.add(key);
-    const current=()=>alive.current&&(kind==='conversation'?conversationId.current===id&&conversationMachine.current===source:taskId.current===id&&taskMachine.current===source);
+  async function refreshDetail(kind: "conversation" | "task") {
+    const selected = kind === "conversation" ? conversationSelection : taskSelection;
+    const selection = selected.current;
+    if (!selection?.id || detailJobs.current.has(selection)) return;
+    const { id, machineId: source } = selection;
+    detailJobs.current.add(selection);
+    const current = () => alive.current && selected.current === selection;
     try {
       const value=await invoke<Conversation|Task>(kind,{[kind==='conversation'?'conversationId':'taskId']:id,machineId:source});
       if((kind==='conversation'?(value as Conversation)?.conversationId:(value as Task)?.taskId)!==id||(source&&value.machineId&&value.machineId!==source))
         throw Object.assign(Error('原记录身份不匹配。'),{code:'RECEIPT_MISMATCH'});
       if(!current())return;
+      const snapshot = latestSnapshot.current;
       if(kind==='conversation'){
         const meta=snapshot.conversations.find(c=>c.conversationId===id&&(!source||c.machineId===source));
         setConversation(previous=>shareUnchanged(previous,{...value as Conversation,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
@@ -246,7 +249,9 @@ export default function NetworkApp() {
       const label=kind==='conversation'?'会话':'任务';
       const state:DetailRead={id,status:missing?'missing':'error',message:(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
       if(kind==='conversation')setConversationRead(previous=>shareUnchanged(previous,state));else setTaskRead(previous=>shareUnchanged(previous,state));
-    }finally{detailJobs.current.delete(key);}
+    } finally {
+      detailJobs.current.delete(selection);
+    }
   }
   async function refreshPreferences() {
     if (preferencesRequest.current !== "idle") return;
@@ -263,7 +268,6 @@ export default function NetworkApp() {
     }
   }
   async function refreshSnapshot(reconnect: boolean) {
-    let snapshot: Snapshot;
     try {
       const api = bridge();
       if (reconnect) {
@@ -278,8 +282,17 @@ export default function NetworkApp() {
       ]);
       if (snapshotRead.status === "rejected") throw snapshotRead.reason;
       if (pendingRead.status === "rejected") throw pendingRead.reason;
-      snapshot = snapshotRead.value;
       if (!alive.current) return;
+      const snapshot = snapshotRead.value;
+      if (snapshot.directory !== latestSnapshot.current.directory) {
+        conversationSelection.current = null;
+        taskSelection.current = null;
+        setConversation(null);
+        setTask(null);
+        setConversationRead(null);
+        setTaskRead(null);
+      }
+      latestSnapshot.current = snapshot;
       lastSuccessAt.current = Date.now();
       setSnapshot(previous=>shareUnchanged(previous,snapshot));
       setJournal(previous=>shareUnchanged(previous,pendingRead.value));
@@ -299,8 +312,8 @@ export default function NetworkApp() {
     }
     // Detail reads have independent lifetimes and errors. A slow/missing object
     // cannot interrupt machine snapshots or an unrelated selected object.
-    void refreshDetail('conversation',snapshot);
-    void refreshDetail('task',snapshot);
+    void refreshDetail("conversation");
+    void refreshDetail("task");
   }
   async function refresh(reconnect = false) {
     if (!reconnect && Date.now() < nextAclRead.current) return;
@@ -494,16 +507,16 @@ export default function NetworkApp() {
     }
   }
   async function openConversation(c: Conversation) {
-    conversationId.current = c.conversationId;
-    conversationMachine.current=c.machineId;
+    if (data.directory !== latestSnapshot.current.directory) return;
+    conversationSelection.current = { id: c.conversationId, machineId: c.machineId };
     setConversationRead({id:c.conversationId,status:"loading"});
     setConversation(c);
     setPage("conversations");
     await refresh();
   }
   async function openTask(t: Task) {
-    taskId.current = t.taskId;
-    taskMachine.current=t.machineId;
+    if (data.directory !== latestSnapshot.current.directory) return;
+    taskSelection.current = { id: t.taskId, machineId: t.machineId };
     setTaskRead({id:t.taskId,status:"loading"});
     setTask(t);
     await refresh();
@@ -793,6 +806,7 @@ export default function NetworkApp() {
                   relation={relationship}
                   filter={machineFilter}
                   query={machineQuery}
+                  stale={error?.lastSuccessAt != null}
                   executionLocked={executionLocked}
                   busy={busy}
                   metadataBusy={managementLocked}
@@ -1361,7 +1375,7 @@ export default function NetworkApp() {
             (taskRead?.id===task.taskId&&taskRead.status!=="ready")
           }
           onClose={() => {
-            taskId.current = null;
+            taskSelection.current = null;
             setTask(null);
           }}
           act={act}
@@ -1370,7 +1384,7 @@ export default function NetworkApp() {
             const c = data.conversations.find(
               (c) => c.conversationId === task.conversationId,
             );
-            taskId.current = null;
+            taskSelection.current = null;
             setTask(null);
             if (c) void openConversation(c);
           }}

@@ -80,6 +80,7 @@ import type {
 } from "./types";
 import { MachinesView, toolName } from "./MachinesView";
 import AgentIcon from "./AgentIcon";
+import { UtcTimestamp } from "./UtcTimestamp";
 type Page =
   "machines" | "overview" | "agents" | "board" | "conversations" | "settings";
 type Toast = { text: string; error?: boolean };
@@ -3107,6 +3108,10 @@ export function TaskDetail({
               <dd>{task.taskId}</dd>
               <dt>请求 ID</dt>
               <dd>{task.requestId}</dd>
+              <dt>创建时间（UTC）</dt>
+              <dd><UtcTimestamp value={task.createdAt} /></dd>
+              <dt>最近更新（UTC）</dt>
+              <dd><UtcTimestamp value={task.updatedAt} /></dd>
               {verification && (
                 <>
                   <dt>原始验证请求</dt>

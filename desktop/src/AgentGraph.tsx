@@ -95,7 +95,7 @@ interface Props{
 export default function AgentGraph(props:Props){
   const {machines,nodes,relation,notify}=props;
   const metadataReasonFor=(id:string,nodeId?:string)=>props.managementReason?.(id,nodeId)??"";
-  const editor=useGraphDraft(props.directory,relation,notify,props.online),{state}=editor;
+  const editor=useGraphDraft(props.directory,relation,notify,props.online,props.hidden),{state}=editor;
   const [flow,setFlow]=useState<ReactFlowInstance<FlowNode>|null>(null),[selection,setSelection]=useState<string|null>(null),[edge,setEdge]=useState<string|null>(null),[keySource,setKeySource]=useState<string|null>(null),[keyTarget,setKeyTarget]=useState<string|null>(null);
   // React Flow uses measured dimensions to retain its DOM-derived handle
   // bounds. Dropping them when rebuilding controlled nodes unmounts every
@@ -207,10 +207,10 @@ export default function AgentGraph(props:Props){
   const defaultGroups=defaults.current.groups,defaultNodes=defaults.current.nodes;
   const identityKey=machines.map(m=>m.machineId).join('|')+':'+nodes.map(n=>n.nodeId).join('|');
   useEffect(()=>{
-    if(!editor.loaded||layoutLocked)return;
+    if(props.hidden||!editor.loaded||layoutLocked)return;
     if(machines.some(m=>!m.machineId.startsWith('draft-')&&!state.layout.groups[m.machineId])||nodes.some(n=>!state.layout.nodes[n.nodeId]))
       editor.move(l=>({...l,groups:{...Object.fromEntries(machines.filter(m=>!m.machineId.startsWith('draft-')).map(m=>[m.machineId,defaultGroups[m.machineId]!])),...l.groups},nodes:{...Object.fromEntries(nodes.map(n=>[n.nodeId,defaultNodes[n.nodeId]!])),...l.nodes}}));
-  },[editor.loaded,identityKey,layoutLocked]);
+  },[editor.loaded,identityKey,layoutLocked,props.hidden]);
   function move(id:string,group:boolean,delta:Point){
     const key=group?'groups':'nodes',point=state.layout[key][id]||(group?defaultGroups[id]:defaultNodes[id]);
     if(!point)return;

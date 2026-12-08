@@ -47,6 +47,7 @@ interface Props {
   busy: boolean;
   executionLocked?: boolean;
   metadataBusy: boolean;
+  stale?: boolean;
   managementReason?: (machineId:string,nodeId?:string)=>string;
   executionReason?: (machineId?:string,nodeId?:string)=>string;
   managementSupported: boolean;
@@ -229,7 +230,8 @@ export default function MachineInventory(props: Props) {
           {attentionCount} 个有待设置或异常记录。
         </p>
         <p className="inventory-status-source">
-          依据上次读取的清单，仅匹配当时在线的机器与 Agent。当前状态可能已变化。
+          “待设置或异常”仅匹配清单中在线的机器与 Agent。
+          {props.stale && "依据上次读取的清单，当前状态可能已变化。"}
         </p>
       </div>
       {!groups.length && (
