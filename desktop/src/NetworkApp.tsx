@@ -98,7 +98,7 @@ const nodeStatus = (n: AgentNode) =>
 export default function NetworkApp() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
     [page, setPage] = useState<Page>("machines"),
-    [error, setError] = useState<{ code?: string; message: string } | null>(null),
+    [error, setError] = useState<{ code?: string; message: string; lastSuccessAt: number | null } | null>(null),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
@@ -151,6 +151,7 @@ export default function NetworkApp() {
     editing?: boolean;
   } | null>(null);
   const updating = useRef<Promise<void> | null>(null),
+    lastSuccessAt = useRef<number | null>(null),
     nextAclRead = useRef(0),
     preferencesRequest = useRef<"idle" | "reading" | "ready">("idle"),
     alive = useRef(true),
@@ -247,6 +248,7 @@ export default function NetworkApp() {
       if (pendingRead.status === "rejected") throw pendingRead.reason;
       snapshot = snapshotRead.value;
       if (!alive.current) return;
+      lastSuccessAt.current = Date.now();
       setSnapshot(previous=>shareUnchanged(previous,snapshot));
       setJournal(previous=>shareUnchanged(previous,pendingRead.value));
       nextAclRead.current = 0;
@@ -257,6 +259,7 @@ export default function NetworkApp() {
       if (alive.current) setError(previous => shareUnchanged(previous, {
         code: failure?.code,
         message: failure?.message || "无法读取后台数据。",
+        lastSuccessAt: lastSuccessAt.current,
       }));
       return;
     } finally {
@@ -588,7 +591,7 @@ export default function NetworkApp() {
       preferencesFailed={preferencesFailed}
       onlineCount={machines.filter((m) => m.online).length}
       loading={loading}
-      error={!!error}
+      error={error}
       connectionError={privateDirectoryFailure}
       counts={{
         machines: machines.length,
@@ -601,14 +604,6 @@ export default function NetworkApp() {
       onRefresh={() => void refresh(!!error)}
       onWindow={(action) => void bridge().window(action)}
     >
-      {error && (
-        <div className="error-banner" role="alert">
-          {error.message}
-          <button className="btn small" disabled={loading} onClick={() => void refresh(true)}>
-            {loading ? "正在连接" : "重新连接"}
-          </button>
-        </div>
-      )}
       {error && !privateDirectoryFailure && <RelationConflictPanel onRecovered={message=>{setNotice(message);void refresh();}}/>}
       {journal.length > 0 && (
         <div className="notice-banner">

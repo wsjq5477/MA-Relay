@@ -73,7 +73,7 @@ export default function AppShell({
   preferencesFailed: boolean;
   onlineCount: number;
   loading: boolean;
-  error: boolean;
+  error: { message: string; lastSuccessAt: number | null } | null;
   connectionError?: string;
   counts: Partial<Record<Page, number>>;
   onTheme: () => void;
@@ -90,11 +90,23 @@ export default function AppShell({
   });
   const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [page]);
-  const connectionStatus = loading
-    ? "正在连接后台"
-    : error
-      ? connectionError || "后台连接异常"
-      : `${onlineCount} 台机器在线`;
+  const lastSuccessAt = error?.lastSuccessAt ?? null;
+  const lastRead = lastSuccessAt === null ? null : new Date(lastSuccessAt);
+  const connecting = loading && !lastRead;
+  const connectionStatus = lastRead
+    ? "显示上次读取的数据"
+    : connecting
+      ? "正在连接后台"
+      : error
+        ? connectionError || "后台读取失败"
+        : `${onlineCount} 台机器在线`;
+  const syncStatus = lastRead
+    ? "同步中断"
+    : connecting
+      ? "正在同步"
+      : error
+        ? "读取失败"
+        : "自动同步";
 
   function navItem(id: Page) {
     const item = pages.find((entry) => entry.id === id)!;
@@ -109,7 +121,9 @@ export default function AppShell({
       >
         <item.icon size={17} />
         <span>{item.label}</span>
-        {id === "board" && !!counts[id] && <b>{counts[id]}</b>}
+        {id === "board" && !!counts[id] && (
+          <b title={lastRead ? "上次读取时的运行任务数" : undefined}>{counts[id]}</b>
+        )}
       </button>
     );
   }
@@ -176,7 +190,7 @@ export default function AppShell({
             title={connectionStatus}
             className={
               "connection-dot " +
-              (loading ? "is-loading" : !error && onlineCount ? "online" : "")
+              (connecting ? "is-loading" : !error && onlineCount ? "online" : "")
             }
           >
             <i />
@@ -221,11 +235,11 @@ export default function AppShell({
             <span
               className={
                 "sync-status " +
-                (loading ? "is-loading" : error ? "has-error" : "")
+                (connecting ? "is-loading" : error ? "has-error" : "")
               }
             >
               <i />
-              {loading ? "正在同步" : error ? "同步中断" : "自动同步"}
+              {syncStatus}
             </span>
             <button
               className="icon-btn"
@@ -238,7 +252,25 @@ export default function AppShell({
             </button>
           </div>
         </div>
-        <div ref={contentRef} className="content">{children}</div>
+        <div ref={contentRef} className="content">
+          {error && (
+            <div className="error-banner" role="alert">
+              <span>
+                {lastRead ? (
+                  <>
+                    机器、Agent 与任务状态均为上次读取结果，当前状态未知。
+                    上次成功读取于 <time dateTime={lastRead.toISOString()}>{lastRead.toLocaleString()}</time>。
+                  </>
+                ) : "尚未成功读取后台数据。"}{" "}
+                {error.message}
+              </span>
+              <button className="btn small" disabled={loading} onClick={onRefresh}>
+                {loading ? "正在连接" : "重新连接"}
+              </button>
+            </div>
+          )}
+          {children}
+        </div>
       </main>
     </div>
   );

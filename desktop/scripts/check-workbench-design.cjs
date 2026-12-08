@@ -219,6 +219,98 @@ async function checkLargeAudit() {
   }
 }
 
+async function checkSnapshotFreshness() {
+  const readPage = await browser.newPage();
+  const callStart = preview.fixture.calls.length;
+  let failSnapshot = true;
+  try {
+    readPage.on("pageerror", error => report.pageErrors.push(error.message));
+    await readPage.route("**/preview-preload.js", async route => {
+      const response = await route.fetch();
+      const preload = await response.text();
+      await route.fulfill({
+        response,
+        body: `${preload}\nwindow.agentbridge.pending = async () => [\n` +
+          '  { id: "preview-pending", state: "unknown" },\n];\n',
+      });
+    });
+    await readPage.route("**/rpc", async route => {
+      const { method } = route.request().postDataJSON();
+      if (method === "preview.preferences") return route.continue();
+      if (method !== "snapshot") {
+        return route.fulfill({
+          json: {
+            ok: false,
+            error: { code: "PREVIEW_READ_ONLY", message: "此预览场景仅转发读取。" },
+          },
+        });
+      }
+      if (failSnapshot) {
+        return route.fulfill({
+          json: {
+            ok: false,
+            error: { code: "PREVIEW_READ_FAILED", message: "预览注入：后台读取失败。" },
+          },
+        });
+      }
+      const response = await route.fetch();
+      const payload = await response.json();
+      // This scenario only exercises workspace polling, with no directory-scoped RPCs.
+      payload.result.directory = "";
+      return route.fulfill({ response, json: payload });
+    });
+
+    await readPage.goto(preview.url);
+    const alert = readPage.locator(".error-banner");
+    const sync = readPage.locator(".sync-status");
+    const connection = readPage.locator(".connection-dot");
+    const machines = readPage.locator(".inventory-machine h2");
+    const nodes = readPage.locator(".inventory-node");
+    const tasks = readPage.locator(".workspace-task");
+    const pending = readPage.locator(".notice-banner").filter({ hasText: "原执行资源保留占位" });
+    const sidebar = readPage.locator(".sidebar");
+    await expect(alert).toContainText("尚未成功读取后台数据。");
+    await expect(alert.locator("time")).toHaveCount(0);
+    await expect(sync).toHaveText("读取失败");
+    await expect(machines).toHaveCount(0);
+
+    failSnapshot = false;
+    await expect(nodes).toHaveCount(3);
+    const machineNames = await machines.allTextContents();
+    assert.ok(machineNames.length);
+    await expect(sync).toHaveText("自动同步");
+    await expect(pending).toBeVisible();
+    await sidebar.getByRole("button", { name: "执行审计", exact: true }).click();
+    await expect(tasks).toHaveCount(4);
+
+    failSnapshot = true;
+    await expect(alert).toContainText("当前状态未知。");
+    await expect(alert.locator("time")).toHaveAttribute("datetime", /^\d{4}-/);
+    await expect(sync).toHaveText("同步中断");
+    await expect(connection).toHaveText("显示上次读取的数据");
+    await expect(tasks).toHaveCount(4);
+    await expect(tasks.filter({ hasText: "核对 Linux 后台的连接恢复" })).toContainText("结果待核对");
+    await expect(pending).toBeVisible();
+    await sidebar.getByRole("button", { name: "接入配置", exact: true }).click();
+    await expect(machines).toHaveText(machineNames);
+
+    failSnapshot = false;
+    await expect(alert).toHaveCount(0);
+    await expect(sync).toHaveText("自动同步");
+    await expect(connection).toHaveText(/^\d+ 台机器在线$/);
+    await expect(machines).toHaveText(machineNames);
+    await expect(pending).toBeVisible();
+    await sidebar.getByRole("button", { name: "执行审计", exact: true }).click();
+    await expect(tasks).toHaveCount(4);
+    assert.ok(preview.fixture.calls.slice(callStart).every(({ method }) => method === "snapshot"));
+    report.checks.push(
+      "Initial poll failure, stale machine/task rows and retained pending records, and recovery using read-only preview requests",
+    );
+  } finally {
+    await readPage.close();
+  }
+}
+
 async function checkContrast(theme, audit = false) {
   const samples = await page.evaluate((audit) => {
     function paintedBackground(selector) {
@@ -301,6 +393,7 @@ async function checkContrast(theme, audit = false) {
   browser = await chromium.launch({ ...(process.env.AGENTBRIDGE_TEST_CHROMIUM ? {executablePath: process.env.AGENTBRIDGE_TEST_CHROMIUM} : {channel: "msedge"}), headless: true });
   report.browserVersion = browser.version();
   report.nodeVersion = process.version;
+  if (!captureOnly) await checkSnapshotFreshness();
   page = await browser.newPage({
     viewport: { width: 1440, height: 960 },
     reducedMotion: "reduce",
