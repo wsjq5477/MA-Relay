@@ -294,13 +294,26 @@ async function checkLargeAudit() {
     ? "合成历史任务 " + index + " · " + "原执行记录".repeat(24)
     : "合成历史任务 " + index + " · 引用 " + executionId;
   const refreshedSummary = "预览已刷新第 51 条记录。";
+  const initialAgent = "Deep audit history agent";
+  const newAgent = "Renamed historical audit agent";
+  const newMachine = "Renamed execution audit machine";
   const auditPage = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   auditPage.on("pageerror", (error) => report.pageErrors.push(error.message));
 
   try {
     let history;
     let refreshed = false;
+    let renamed = false;
     let auditCalls;
+    await auditPage.addInitScript(() => {
+      const normalize = String.prototype.toLocaleLowerCase;
+      window.auditFixtureNormalizations = 0;
+      String.prototype.toLocaleLowerCase = function(...args) {
+        if (String(this).startsWith("合成历史任务 ")) window.auditFixtureNormalizations++;
+        return normalize.apply(this, args);
+      };
+    });
+    const normalizations = () => auditPage.evaluate(() => window.auditFixtureNormalizations);
     await auditPage.route("**/rpc", async (route) => {
       const request = route.request().postDataJSON();
       auditCalls?.push(request);
@@ -329,7 +342,10 @@ async function checkLargeAudit() {
           lastSummary: "",
         }));
       }
-      payload.result.nodes = [...payload.result.nodes, { ...payload.result.nodes[0], nodeId: "deep-audit-history-agent", machineId: history[deep].machineId, name: "Deep audit history agent", removed: true }];
+      payload.result.nodes = [...payload.result.nodes, { ...payload.result.nodes[0], nodeId: "deep-audit-history-agent", machineId: history[deep].machineId, name: renamed ? newAgent : initialAgent, removed: true }];
+      if (renamed) payload.result.machines = payload.result.machines.map(machine =>
+        machine.machineId === history[deep].machineId ? { ...machine, name: newMachine } : machine,
+      );
       payload.result.tasks = history.map((task, index) =>
         refreshed && index === 50 ? { ...task, lastSummary: refreshedSummary } : task,
       ).reverse();
@@ -374,9 +390,28 @@ async function checkLargeAudit() {
     await expect(status).toHaveText("当前机器范围内显示 50 个任务，符合筛选 525 个，共 525 个。");
     await expect(rows.first()).toContainText(title(0));
     await expect(rows.filter({ hasText: title(deep) })).toHaveCount(0);
-    await search.fill("deep audit history agent");
+    const initialNormalizations = await normalizations();
+    assert.ok(initialNormalizations >= total);
+    await search.fill(initialAgent.toLowerCase());
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText(title(deep));
+    await search.fill("");
+    await expect(rows).toHaveCount(50);
+    evidence.candidate.warmTitleNormalizations = (await normalizations()) - initialNormalizations;
+    assert.equal(evidence.candidate.warmTitleNormalizations, 0,
+      "searching an unchanged snapshot must reuse normalized task titles");
+
+    await search.fill(initialAgent.toLowerCase());
+    await expect(rows).toHaveCount(1);
+    renamed = true;
+    await expect(rows).toHaveCount(0);
+    await search.fill(newAgent.toLowerCase());
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(title(deep));
+    await expect(rows).toContainText(newMachine);
+    await search.fill(newMachine.toLowerCase());
+    await expect(rows).toHaveCount(50);
+    await expect(rows.first()).toContainText(title(0));
     await search.fill("");
     await expect(rows).toHaveCount(50);
 
@@ -438,7 +473,8 @@ async function checkLargeAudit() {
     const detail = auditPage.getByRole("dialog", { name: "任务详情" });
     await expect(detail.locator(".task-audit-origin dd")).toHaveText(requestId);
     await expect.poll(() => auditCalls.some(({ method, params }) =>
-      method === "ipc" && params.op === "task" && params.taskId === taskId,
+      method === "ipc" && params.op === "task" && params.taskId === taskId
+        && params.machineId === history[deep].machineId,
     )).toBe(true);
     await auditPage.keyboard.press("Escape");
     await expect(detail).toHaveCount(0);

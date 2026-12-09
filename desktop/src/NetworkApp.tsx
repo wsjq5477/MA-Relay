@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shareUnchanged } from "./poll-state";
 import {
   Monitor,
@@ -78,6 +78,8 @@ const empty: Snapshot = {
   tasks: [],
   conversations: [],
 };
+const emptyMachines: Machine[] = [];
+const emptyNodes: AgentNode[] = [];
 const defaultPreferences: Preferences = { theme: "system", distribution: "", directory: "" };
 const privateDirectoryRetryMs = 30_000;
 function privateDirectoryStatus(code?: string) {
@@ -218,10 +220,10 @@ export default function NetworkApp() {
       conversationAuditHeading.current?.focus();
     }
   }, [page, taskDetailOpen]);
-  const allMachines = data.machines || [],
+  const allMachines = data.machines ?? emptyMachines,
     machines = useMemo(() => allMachines.filter((m) => !m.removed), [allMachines]);
   const machineScopeUnavailable = machineFilter !== "all" && !machines.some(m => m.machineId === machineFilter);
-  const allNodes = data.nodes || [],
+  const allNodes = data.nodes ?? emptyNodes,
     nodes = useMemo(() => allNodes.filter(
       (n) =>
         !n.removed &&
@@ -234,8 +236,8 @@ export default function NetworkApp() {
       revision: 0,
     };
   const [policyOpen,setPolicyOpen]=useState(false);
-  const machineName = (id?: string) =>
-    allMachines.find((m) => m.machineId === id)?.name || "原机器";
+  const machineName = useCallback((id?: string) =>
+    allMachines.find((m) => m.machineId === id)?.name || "原机器", [allMachines]);
   const nodeName = (id?: string) =>
     allNodes.find((n) => n.nodeId === id)?.name || "历史 Agent";
   const auditNodesById = useMemo(() => {
@@ -243,16 +245,12 @@ export default function NetworkApp() {
     for (const node of allNodes) if (!index.has(node.nodeId)) index.set(node.nodeId, node);
     return index;
   }, [allNodes]);
-  const nodeFor = (t: Task | Conversation) =>
-    t.nodeId
-      ? auditNodesById.get(t.nodeId)
-      : nodes.find(
-          (n) =>
-            n.machineId === t.machineId &&
-            n.adapter ===
-              data.agents.items.find((a) => a.agentId === t.targetAgent)
-                ?.adapter,
-        );
+  const agentItems = data.agents.items;
+  const nodeFor = useCallback((t: Task | Conversation) => {
+    if (t.nodeId) return auditNodesById.get(t.nodeId);
+    const adapter = agentItems.find(a => a.agentId === t.targetAgent)?.adapter;
+    return nodes.find(n => n.machineId === t.machineId && n.adapter === adapter);
+  }, [auditNodesById, nodes, agentItems]);
   async function refreshDetail(kind: "conversation" | "task") {
     const selected = kind === "conversation" ? conversationSelection : taskSelection;
     const selection = selected.current;
@@ -609,11 +607,11 @@ export default function NetworkApp() {
   const scopedConversations = data.conversations.filter(
     (c) => machineFilter === "all" || c.machineId === machineFilter,
   );
-  const visibleTasks = data.tasks.filter(
+  const visibleTasks = useMemo(() => data.tasks.filter(
     (t) =>
       !t.verification &&
       (machineFilter === "all" || t.machineId === machineFilter),
-  );
+  ), [data.tasks, machineFilter]);
   const running = data.tasks.filter(
     (t) =>
       !t.verification && ["queued", "accepted", "running"].includes(t.status),

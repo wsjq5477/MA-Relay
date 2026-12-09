@@ -1,7 +1,7 @@
 import type {DetailRead} from './types';
 import { BrowserSettings } from './BrowserSettings';
 import {laneNames,redactedOperation,recoveryKey,type RecoveryRow,type QueryOutcome,type ManagementLane} from './management-recovery';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {managementLabel, type ManagementRecord} from './operation-recovery';
 import {
   ArrowUpRight,
@@ -193,7 +193,7 @@ const auditFilters = [
 
 export type ExecutionAuditStatus = (typeof auditFilters)[number]["id"];
 
-function auditGroup(task: Task): ExecutionAuditStatus {
+function auditGroup(task: Task): Exclude<ExecutionAuditStatus, "all"> {
   if (task.status === "unknown" || (task.waiting && !isTerminal(task))) return "attention";
   if (task.status === "succeeded") return "finished";
   if (isTerminal(task)) return "stopped";
@@ -232,24 +232,45 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
     setLimit(auditPageSize);
   }
 
-  const records = tasks.map(task => {
+  const records = useMemo(() => tasks.map(task => {
     const node = nodeFor(task);
-    const ids = [task.taskId, task.requestId, task.executionId, task.conversationId];
-    const exact = !!query && ids.some(id => id?.toLocaleLowerCase() === query);
-    return { task, node, ids, exact, machine: machineName(task.machineId), group: auditGroup(task) };
-  });
-  const matching = records.filter(({ task, node, ids, machine }) =>
-    !query || [task.message, ...ids, node?.name || "历史 Agent", machine]
-      .some(value => value?.toLocaleLowerCase().includes(query)),
-  );
-  const filtered = matching.filter(row => filter === "all" || row.group === filter)
-    .sort((a, b) => Number(b.exact) - Number(a.exact)
-      || (Date.parse(b.task.updatedAt) || 0) - (Date.parse(a.task.updatedAt) || 0));
+    const machine = machineName(task.machineId);
+    const ids = [task.taskId, task.requestId, task.executionId, task.conversationId]
+      .map(id => id?.toLocaleLowerCase());
+    const fields = [task.message, node?.name || "历史 Agent", machine]
+      .map(value => value?.toLocaleLowerCase());
+    return {
+      task, node, machine, ids, fields, group: auditGroup(task),
+      updated: Date.parse(task.updatedAt) || 0,
+    };
+  }).sort((a, b) => b.updated - a.updated), [tasks, machineName, nodeFor]);
+
+  const matches = useMemo(() => {
+    const exact: typeof records = [];
+    const partial: typeof records = [];
+    const counts = { attention: 0, active: 0, finished: 0, stopped: 0 };
+    const exactCounts = { ...counts };
+    for (const row of records) {
+      const exactId = !!query && row.ids.includes(query);
+      if (exactId) {
+        exact.push(row);
+        exactCounts[row.group]++;
+      } else if (!query || row.ids.some(id => id?.includes(query))
+          || row.fields.some(field => field?.includes(query))) {
+        partial.push(row);
+      } else {
+        continue;
+      }
+      counts[row.group]++;
+    }
+    return { rows: exact.length ? exact.concat(partial) : partial, counts, exactCounts, exactCount: exact.length };
+  }, [records, query]);
+  const matching = matches.rows;
+  const filtered = useMemo(() => filter === "all" ? matching
+    : matching.filter(row => row.group === filter), [matching, filter]);
   const shown = filtered.slice(0, limit);
   const remaining = filtered.length - shown.length;
-  const hiddenExact = filter !== "all" && query
-    ? matching.filter(row => row.group !== filter && row.exact).length
-    : 0;
+  const hiddenExact = filter === "all" ? 0 : matches.exactCount - matches.exactCounts[filter];
   const hiddenByStatus = filtered.length === 0 && matching.length > 0;
   const searchMiss = !!query && tasks.length > 0 && matching.length === 0;
 
@@ -265,7 +286,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
           {auditFilters.map(({ id, label }) => (
             <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}
               aria-pressed={filter === id} onClick={() => changeFilter(id)}>
-              {label}<span>{id === "all" ? matching.length : matching.filter(row => row.group === id).length}</span>
+              {label}<span>{id === "all" ? matching.length : matches.counts[id]}</span>
             </button>
           ))}
         </div>
