@@ -72,3 +72,9 @@
 .team-dependency-evidence summary { cursor: pointer; }
 .team-dependency-evidence ul { display: grid; gap: 6px; margin: 8px 0; padding-inline-start: 18px; }
 .team-dependency-evidence li > strong { color: var(--secondary); margin-inline-start: 6px; }
+
+.team-task-grid > .team-task[hidden] { display: none; }
+.team-task-quick-find { margin-bottom: 8px; min-width: 0; }
+.team-task-quick-find label { display: flex; gap: 5px 10px; align-items: center; flex-wrap: wrap; max-width: 100%; }
+.team-task-quick-find input { min-width: 0; max-width: 100%; }
+.team-task-quick-find p { color: var(--secondary); margin-block: 2px 0; }

@@ -23,11 +23,19 @@ function DependencyEvidence({ references, items }: { references: unknown; items:
   </details>;
 }
 export default function TeamTaskBoard({ context, act, disabled, policyOnly = false }: { context: TeamContext; act: Act; disabled: boolean; policyOnly?: boolean }) {
+  const [search, setSearch] = useState(() => ({ runId: context.run.runId, query: "" }));
+  const activeSearch = search.runId === context.run.runId ? search.query : "";
+  if (search.runId !== context.run.runId) setSearch({ runId: context.run.runId, query: "" });
+  const updateSearch = (query: string) => setSearch({ runId: context.run.runId, query });
   const [kind, setKind] = useState<'delivery' | 'verification'>('delivery');
   const [dependencies, setDependencies] = useState<string[]>([]), [fromId, setFromId] = useState(''), [toId, setToId] = useState('');
   if (!Array.isArray(context.workItems)) return <p>当前后台只支持公共空间；更新并重启后台后可使用任务板。</p>;
   const items = context.workItems, runId = context.run.runId, active = context.run.state === 'active' && !context.run.paused;
   const name = (id: string) => context.members.find(a => a.agentId === id)?.name || '已撤权成员';
+  const query = activeSearch.trim().toLocaleLowerCase();
+  const exact = query ? items.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
+  const visibleItems = !query ? items : exact.length ? exact : items.filter(item =>
+    [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
   const title = (id: string) => items.find(x => x.workItemId === id)?.title || '历史任务';
   const dependencyItems = new Map<string, TeamWorkItem[]>();
   const duplicateKeys = new Map<TeamWorkItem, string>();
@@ -44,12 +52,20 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     <div className="team-row"><h2>任务板与交接</h2><span className="team-meta">{items.filter(x => x.state === 'completed').length} / {items.length} 项已验收</span></div>
     <p className="team-meta">主智能体分配，负责人接手和报告；报错与交接通知主智能体。交接保存后，仅用户已授权且支持自动续接的原生成员会由事件激活；其他成员手动执行。每次工作最多 50 项，每项最多 5 轮。</p>
     {context.acceptance && <p role="status">总工作已验收：{context.acceptance.summary}</p>}
+    {items.length > 0 && <div className="team-task-quick-find">
+      <label>搜索小队任务 <input type="search" aria-label="搜索小队任务" placeholder="任务名、负责人或任务 ID"
+        value={activeSearch} onChange={event => updateSearch(event.currentTarget.value)}
+        onKeyDown={event => { if (event.key === "Escape" && activeSearch) {
+          event.preventDefault(); event.stopPropagation(); updateSearch("");
+        } }} /></label>
+      {query && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + items.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
+    </div>}
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);
       const canHandoff = target && (item.kind === 'delivery' ? item.state === 'review' && target.state === 'ready' : item.state === 'blocked');
       const native = context.members.find(a => a.agentId === item.ownerId)?.kind === 'native';
-      return <article className="team-task" key={duplicateKeys.get(item)} aria-label={'任务：' + item.title}>
+      return <article className="team-task" hidden={!visibleItems.includes(item)} key={duplicateKeys.get(item)} aria-label={'任务：' + item.title}>
         <div className="team-row"><h3>{item.title}</h3><strong>{states[item.state] || item.state}</strong></div>
         <small>{name(item.ownerId)} · {item.kind === 'delivery' ? '交付' : '独立复验'} · 第 {item.round} 轮 · 修订 {item.revision}</small>
         <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>

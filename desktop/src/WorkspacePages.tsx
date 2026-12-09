@@ -1,5 +1,5 @@
 import type {DetailRead} from './types';
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -33,7 +33,7 @@ import type {
   Task,
 } from "./types";
 import AgentIcon from "./AgentIcon";
-import { UtcTimestamp } from "./UtcTimestamp";
+import { formatUtcTimestamp, UtcTimestamp } from "./UtcTimestamp";
 
 type SourceProps = {
   machineName: (id?: string) => string;
@@ -163,6 +163,7 @@ export interface TasksPageProps extends SourceProps {
   onNew?: () => void;
   auditOnly?: boolean;
   auditControls?: {
+    directory?: string;
     presets?: ReactNode;
     search: string;
     status: ExecutionAuditStatus;
@@ -172,6 +173,8 @@ export interface TasksPageProps extends SourceProps {
 }
 
 const auditPageSize = 50;
+const auditTimeWindows = { "24h": 86_400_000, "7d": 604_800_000 } as const;
+type AuditTimeRange = "all" | keyof typeof auditTimeWindows;
 const auditFilters = [
   { id: "all", label: "全部" },
   { id: "attention", label: "待处理" },
@@ -198,6 +201,16 @@ function auditGroup(task: Task): Exclude<ExecutionAuditStatus, "all"> {
 function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditControls }: TasksPageProps) {
   const [localSearch, setLocalSearch] = useState("");
   const [localFilter, setLocalFilter] = useState<ExecutionAuditStatus>("all");
+  const directory = auditControls?.directory ?? "";
+  const [timeView, setTimeView] = useState<{ directory: string; range: AuditTimeRange }>(() => ({ directory, range: "all" }));
+  const range = timeView.directory === directory ? timeView.range : "all";
+  if (timeView.directory !== directory) setTimeView({ directory, range: "all" });
+  const [rangeNow, setRangeNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (range === "all") return;
+    const timer = window.setInterval(() => setRangeNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [range]);
   const search = auditControls?.search ?? localSearch;
   const filter = auditControls?.status ?? localFilter;
   const setSearch = auditControls?.onSearchChange ?? setLocalSearch;
@@ -205,6 +218,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const [limit, setLimit] = useState(auditPageSize);
   const searchInput = useRef<HTMLInputElement>(null);
   const allStatuses = useRef<HTMLButtonElement>(null);
+  const timeSelect = useRef<HTMLSelectElement>(null);
   const firstNewRow = useRef<HTMLButtonElement>(null);
   const focusNewRow = useRef(false);
   const listId = useId();
@@ -227,6 +241,12 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
     setLimit(auditPageSize);
   }
 
+  function changeTimeRange(value: string) {
+    if (value !== "all" && value !== "24h" && value !== "7d") return;
+    setRangeNow(Date.now());
+    setTimeView({ directory, range: value });
+    setLimit(auditPageSize);
+  }
   const records = useMemo(() => tasks.map(task => {
     const node = nodeFor(task);
     const machine = machineName(task.machineId);
@@ -236,30 +256,36 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       .map(value => value?.toLocaleLowerCase());
     return {
       task, node, machine, ids, fields, group: auditGroup(task),
-      updated: Date.parse(task.updatedAt) || 0,
+      updated: (() => { const time = formatUtcTimestamp(task.updatedAt); return time ? Date.parse(time) : null; })(),
     };
-  }).sort((a, b) => b.updated - a.updated), [tasks, machineName, nodeFor]);
+  }).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0)), [tasks, machineName, nodeFor]);
 
   const matches = useMemo(() => {
     const exact: typeof records = [];
     const partial: typeof records = [];
     const counts = { attention: 0, active: 0, finished: 0, stopped: 0 };
     const exactCounts = { ...counts };
+    let hiddenExactByTime = 0, hiddenByTime = 0;
+    const since = range === "all" ? null : rangeNow - auditTimeWindows[range];
     for (const row of records) {
       const exactId = !!query && row.ids.includes(query);
+      const partialMatch = !query || row.ids.some(id => id?.includes(query)) || row.fields.some(field => field?.includes(query));
+      if (!exactId && !partialMatch) continue;
+      if (since !== null && (row.updated === null || row.updated < since || row.updated > rangeNow)) {
+        hiddenByTime++;
+        if (exactId) hiddenExactByTime++;
+        continue;
+      }
       if (exactId) {
         exact.push(row);
         exactCounts[row.group]++;
-      } else if (!query || row.ids.some(id => id?.includes(query))
-          || row.fields.some(field => field?.includes(query))) {
-        partial.push(row);
       } else {
-        continue;
+        partial.push(row);
       }
       counts[row.group]++;
     }
-    return { rows: exact.length ? exact.concat(partial) : partial, counts, exactCounts, exactCount: exact.length };
-  }, [records, query]);
+    return { rows: exact.length ? exact.concat(partial) : partial, counts, exactCounts, exactCount: exact.length, hiddenExactByTime, hiddenByTime };
+  }, [records, query, range, rangeNow]);
   const matching = matches.rows;
   const filtered = useMemo(() => filter === "all" ? matching
     : matching.filter(row => row.group === filter), [matching, filter]);
@@ -267,7 +293,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const remaining = filtered.length - shown.length;
   const hiddenExact = filter === "all" ? 0 : matches.exactCount - matches.exactCounts[filter];
   const hiddenByStatus = filtered.length === 0 && matching.length > 0;
-  const searchMiss = !!query && tasks.length > 0 && matching.length === 0;
+  const searchMiss = !!query && tasks.length > 0 && matching.length === 0 && matches.hiddenByTime === 0;
 
   return (
     <section className="workspace-page execution-audit">
@@ -278,6 +304,11 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       <div className="workspace-audit-controls">
         {scope != null && <div className="workspace-scope">{scope}</div>}
         {auditControls?.presets}
+        <label className="audit-time-range">时间范围 <select ref={timeSelect} aria-label="时间范围" value={range}
+          onChange={event => changeTimeRange(event.currentTarget.value)}>
+          <option value="all">不限时间</option><option value="24h">过去 24 小时</option><option value="7d">过去 7 天</option>
+        </select></label>
+        {range !== "all" && <p className="workspace-meta">按任务最近更新时间筛选，缺失或无效时间不计入。</p>}
         <div className="audit-filters" role="group" aria-label="按任务状态筛选">
           {auditFilters.map(({ id, label }) => (
             <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}
@@ -289,9 +320,15 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
         <div className="workspace-audit-summary">
           <p role="status">
             当前机器范围内显示 {shown.length} 个任务，{remaining > 0 && `符合筛选 ${filtered.length} 个，`}共 {tasks.length} 个。
+            {matches.hiddenExactByTime > 0 && ("时间范围隐藏了 " + matches.hiddenExactByTime + " 个 ID 完全匹配的任务。")}
             {hiddenExact > 0 ? `当前状态隐藏了 ${hiddenExact} 个 ID 完全匹配的任务。`
               : hiddenByStatus && `其他状态有 ${matching.length} 个可显示的任务。`}
           </p>
+          {matches.hiddenByTime > 0 && (matches.hiddenExactByTime > 0 || matching.length === 0) && (
+            <button type="button" className="text-btn" onClick={() => { changeTimeRange("all"); timeSelect.current?.focus(); }}>
+              查看不限时间
+            </button>
+          )}
           {(hiddenExact > 0 || hiddenByStatus) && (
             <button type="button" className="text-btn" onClick={() => {
               changeFilter("all");
@@ -358,7 +395,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       ) : tasks.length ? (
         <div className="audit-empty">
           <EmptyState icon={Search} title={hiddenByStatus ? "当前状态下没有匹配的任务" : "没有匹配的任务"} compact>
-            {!hiddenByStatus && "请检查关键词和上方机器范围。"}
+            {!hiddenByStatus && (matches.hiddenByTime > 0 ? "部分记录不在所选时间范围，或没有有效时间。" : "请检查关键词和上方机器范围。")}
           </EmptyState>
         </div>
       ) : (

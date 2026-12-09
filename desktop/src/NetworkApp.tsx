@@ -1155,6 +1155,7 @@ export default function NetworkApp() {
           onOpen={(t) => void openTask(t)}
           auditOnly
           auditControls={{
+            directory: data.directory,
             presets: data.directory ? (
               <AuditPresetControls
                 key={data.directory}
