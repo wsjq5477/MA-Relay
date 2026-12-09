@@ -42,7 +42,7 @@ import type {
 } from "./types";
 import "./network.css";
 import {sshNodeState} from './ssh-node-state';
-import {dshServicePendingLabel} from './connection-capabilities';
+import {canCallBridge,canReceiveDelegation,dshServicePendingLabel} from './connection-capabilities';
 
 const AgentConfigurationDialog = lazy(() =>
   import("./AgentConfigurationDialog").catch(() => ({
@@ -616,16 +616,29 @@ export default function NetworkApp() {
     (t) =>
       !t.verification && ["queued", "accepted", "running"].includes(t.status),
   ).length;
-  const connected = new Set(nodes.filter(node => node.connected).map(node => node.nodeId));
-  const hasConnectedRelation = (data.relations ?? [{ ...relationship, enabled: true }]).some(
-    relation => relation.enabled && !!relation.leaderId && connected.has(relation.leaderId)
-      && relation.memberIds.some(id => connected.has(id)),
+  const connected = nodes.filter(node => node.connected);
+  const callers = new Set(connected.filter(canCallBridge).map(node => node.nodeId));
+  const recipients = new Set(connected.filter(canReceiveDelegation).map(node => node.nodeId));
+  const hasCompatiblePair = callers.size > 0 && recipients.size > 0
+    && (callers.size > 1 || recipients.size > 1 || !recipients.has(callers.values().next().value!));
+  const hasCompatibleRelation = (data.relations ?? [{ ...relationship, enabled: true }]).some(
+    relation => relation.enabled && !!relation.leaderId && callers.has(relation.leaderId)
+      && relation.memberIds.some(id => id !== relation.leaderId && recipients.has(id)),
   );
   const successfulDelegation = page === "machines" && data.tasks.find(
     item => item.status === "succeeded" && !isVerificationTask(item)
       && data.delegations?.some(delegation => matchesDelegation(item, delegation)),
   );
-  const firstUse = successfulDelegation ? 3 : hasConnectedRelation ? 2 : connected.size >= 2 ? 1 : 0;
+  const firstUse = successfulDelegation ? 3 : hasCompatibleRelation ? 2 : hasCompatiblePair ? 1 : 0;
+  const firstUseConnectionHint = !connected.length
+    ? "先接入至少两个 Agent：一个可调用 Bridge MCP，另一个可接收委派。可在机器列表添加，或扫描本机已安装的工具。"
+    : connected.length === 1
+      ? "再接入一个 Agent；主 Agent 要能调用 Bridge MCP，子 Agent 要能接收委派。"
+      : !callers.size
+        ? "已接入的 Agent 没有确认能调用 Bridge MCP 的节点。接入或核对一个可作为主 Agent 的节点。"
+        : !recipients.size
+          ? "已接入的 Agent 没有确认能接收委派的节点。接入或核对一个可作为子 Agent 的节点。"
+          : "当前只有同一个节点可以担任这两个角色。请再接入一个可调用 Bridge MCP 或可接收委派的 Agent。";
   const source = task && data.delegations?.find(delegation => matchesDelegation(task, delegation));
   function machineAction(
     m: Machine,
@@ -790,8 +803,8 @@ export default function NetworkApp() {
                   ))}
                 </ol>
                 <p>{[
-                  connected.size === 1 ? "再接入一个 Agent，才能配置委派的发起方与接收方。" : "先接入至少两个 Agent，可在机器列表添加，或扫描本机已安装的工具。",
-                  "设置主 Agent 与子 Agent，并在主 Agent 的配置里检查 MCP 加载。",
+                  firstUseConnectionHint,
+                  "为能调用 Bridge MCP 的主 Agent 与能接收委派的子 Agent 保存授权，再检查主 Agent 的 MCP 加载。",
                   "在主 Agent 的原生会话中，委派一个只读任务，例如列出项目顶层文件。回到执行审计查看原任务。",
                   "已记录一条成功的委派。",
                 ][firstUse]}</p>

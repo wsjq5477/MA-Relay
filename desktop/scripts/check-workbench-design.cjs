@@ -934,6 +934,8 @@ async function checkSnapshotFreshness() {
 async function checkFirstUseReadiness() {
   const fixture = await browser.newPage({ viewport: { width: 980, height: 660 } });
   let connectedCount = 0;
+  let callerCapable = false;
+  let relationState = "none";
   const unexpected = [];
   try {
     await fixture.route("**/rpc", async route => {
@@ -947,12 +949,27 @@ async function checkFirstUseReadiness() {
       const payload = await response.json();
       const data = payload.result;
       data.directory = "";
-      data.nodes = data.nodes.filter(node => node.connected).slice(0, connectedCount);
+      data.nodes = data.nodes.filter(node => node.connected).slice(0, connectedCount).map((node, index) => ({
+        ...node, adapter: "codex", executionSupported: true, capabilitySource: undefined,
+        connectionCapabilities: { execution: true, bridgeMcp: index === 0 && callerCapable, delegation: index === 1 },
+      }));
       data.tasks = [];
       data.conversations = [];
       data.delegations = [];
       data.relations = [];
       data.collaboration = { leaderId: null, memberIds: [], revision: 0 };
+      if (relationState !== "none") {
+        const [caller, recipient] = data.nodes;
+        assert.ok(caller && recipient);
+        data.collaboration = { leaderId: caller.nodeId, memberIds: [recipient.nodeId], revision: 1 };
+        data.machines = data.machines.map((machine, index) => index === 0 ? { ...machine, name: "Guide fixture " + relationState } : machine);
+        if (relationState === "legacy") delete data.relations;
+        if (relationState === "disabled") data.relations = [{ ...data.collaboration, enabled: false }];
+        if (relationState === "reversed") data.relations = [{
+          ...data.collaboration, leaderId: recipient.nodeId, memberIds: [caller.nodeId], enabled: true,
+        }];
+        if (relationState === "valid") data.relations = [{ ...data.collaboration, enabled: true }];
+      }
       return route.fulfill({ response, json: payload });
     });
     await fixture.goto(preview.url);
@@ -970,10 +987,33 @@ async function checkFirstUseReadiness() {
     await expect(authorize).toHaveCount(0);
     connectedCount = 2;
     await refresh.click();
+    await expect(guide).toContainText("没有确认能调用 Bridge MCP");
+    await expect(step).toContainText("接入 Agent");
+    await expect(authorize).toHaveCount(0);
+
+    callerCapable = true;
+    await refresh.click();
     await expect(step).toContainText("配置关系");
     await expect(authorize).toBeVisible();
+    const audit = guide.getByRole("button", { name: "查看执行审计" });
+    async function readRelation(state) {
+      relationState = state;
+      await refresh.click();
+      await expect(fixture.locator(".machine-tabs").getByRole("button", { name: "Guide fixture " + state, exact: true })).toBeVisible();
+    }
+    for (const state of ["empty", "disabled", "reversed"]) {
+      await readRelation(state);
+      await expect(step).toContainText("配置关系");
+      await expect(audit).toHaveCount(0);
+    }
+
+    for (const state of ["legacy", "valid"]) {
+      await readRelation(state);
+      await expect(step).toContainText("从原生会话委派");
+      await expect(audit).toBeVisible();
+    }
     assert.deepEqual(unexpected, []);
-    report.checks.push("First delegation requires two connected agents before showing relationship setup");
+    report.checks.push("First delegation checks directional roles, explicit empty/disabled relations, valid legacy fallback, and saved pair");
   } finally {
     await fixture.close();
   }
