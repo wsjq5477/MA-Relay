@@ -23,7 +23,7 @@ import ConnectionPolicyPanel from "./ConnectionPolicyPanel";
 import RelationConflictPanel from './RelationConflictPanel';
 import AppShell, { type Page } from "./AppShell";
 import MachineInventory from "./MachineInventory";
-import { matchesDelegation } from "./delegation-evidence";
+import { indexDelegationEvidence } from "./delegation-evidence";
 import AgentIcon from "./AgentIcon";
 import { TasksPage, ConversationsPage, type ExecutionAuditStatus } from "./WorkspacePages";
 import {useGraphRecovery,mergeRecoveryRows,executionRecoveryReason,relationRecoveryReason,querySummaryText,type ManagementLane} from './management-recovery';
@@ -714,10 +714,16 @@ export default function NetworkApp() {
     relation => relation.enabled && !!relation.leaderId && callers.has(relation.leaderId)
       && relation.memberIds.some(id => id !== relation.leaderId && recipients.has(id)),
   );
-  const successfulDelegation = page === "machines" && data.tasks.find(
-    item => item.status === "succeeded" && !isVerificationTask(item)
-      && data.delegations?.some(delegation => matchesDelegation(item, delegation)),
+  const delegationEvidence = useMemo(
+    () => indexDelegationEvidence(data.tasks, data.delegations ?? []),
+    [data.tasks, data.delegations],
   );
+  const firstSuccessfulDelegation = useMemo(() => data.delegations?.length
+    ? data.tasks.find(item => item.status === "succeeded" && !isVerificationTask(item)
+      && delegationEvidence.hasOriginal(item))
+    : undefined,
+  [data.tasks, data.delegations, delegationEvidence]);
+  const successfulDelegation = page === "machines" ? firstSuccessfulDelegation : undefined;
   const firstUse = successfulDelegation ? 3 : hasCompatibleRelation ? 2 : hasCompatiblePair ? 1 : 0;
   const firstUseConnectionHint = !connected.length
     ? "先接入至少两个 Agent：一个可调用 Bridge MCP，另一个可接收委派。可在机器列表添加，或扫描本机已安装的工具。"
@@ -728,7 +734,7 @@ export default function NetworkApp() {
         : !recipients.size
           ? "已接入的 Agent 没有确认能接收委派的节点。接入或核对一个可作为子 Agent 的节点。"
           : "当前只有同一个节点可以担任这两个角色。请再接入一个可调用 Bridge MCP 或可接收委派的 Agent。";
-  const source = task && data.delegations?.find(delegation => matchesDelegation(task, delegation));
+  const source = task && delegationEvidence.source(task);
   const originalConversations = task?.conversationId ? data.conversations.filter(c =>
     c.conversationId === task.conversationId && (c.machineId || undefined) === (task.machineId || undefined),
   ) : [];
@@ -1048,7 +1054,8 @@ export default function NetworkApp() {
         <section className="network-topology" aria-label="最近委派">
           <h2>最近委派</h2>
           {data.delegations.slice().reverse().map(delegation => {
-            const original = data.tasks.find(item => matchesDelegation(item, delegation));
+            const resolved = delegationEvidence.original(delegation);
+            const original = resolved?.state === "matched" ? resolved.task : undefined;
             return (
               <button className="network-delegation" key={delegation.delegationId}
                 disabled={!original}
@@ -1061,6 +1068,7 @@ export default function NetworkApp() {
                 <strong>{nodeName(delegation.leaderId)} → {nodeName(delegation.memberId)}</strong>
                 <span>{delegation.message}</span>
                 <small>{original ? labels[original.status]
+                  : resolved?.state === "ambiguous" ? "无法确认原任务归属"
                   : delegation.state === "pending" ? "待委派"
                     : delegation.state === "rejected" ? "委派未接收" : "原任务未读取"}</small>
               </button>
