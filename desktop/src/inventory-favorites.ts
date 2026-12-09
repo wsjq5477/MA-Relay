@@ -76,5 +76,5 @@ export function useInventoryFavorites(scope: string) {
     }
   }
 
-  return { ...value, toggle, message: message?.scope === scope ? message.text : "" };
+  return { ...value, toggle, message: message && message.scope === scope ? message.text : "" };
 }
