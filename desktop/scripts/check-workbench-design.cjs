@@ -22,6 +22,7 @@ const { checkAuditTimeRange } = require("./check-audit-time-range.cjs");
 const { checkTeamTaskQuickFind } = require("./check-team-task-quick-find.cjs");
 const { checkAgentCapabilityComparison } = require("./check-agent-capability-comparison.cjs");
 const { checkAuditConversationReference } = require("./check-audit-conversation-reference.cjs");
+const { checkConversationLocator } = require("./check-conversation-locator.cjs");
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
 const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
@@ -1260,6 +1261,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkInventoryAdapterView(browser, preview.url);
     await checkAgentCapabilityComparison(browser, preview.url);
     await checkAuditConversationReference(browser, preview.url);
+    await checkConversationLocator(browser, preview.url);
+    report.checks.push("Conversation locator opens only a unique exact authorized audit record after a user gesture");
     await checkAgentAuditScope(browser, preview.url);
     await checkAuditComparison(browser, preview.url);
     await checkOriginalAgentNavigation(browser, preview.url);

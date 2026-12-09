@@ -34,6 +34,7 @@ import type {
 } from "./types";
 import AgentIcon from "./AgentIcon";
 import { AuditComparisonPanel, useAuditComparison } from "./AuditComparison";
+import ConversationLocator from "./ConversationLocator";
 import { formatUtcTimestamp, UtcTimestamp } from "./UtcTimestamp";
 
 type SourceProps = {
@@ -576,6 +577,9 @@ function TaskBoard({
 }
 
 export interface ConversationsPageProps extends SourceProps {
+  auditDirectory?: string;
+  auditSnapshotStale?: boolean;
+  onLocateAudit?: (conversation: Conversation) => void;
   auditHeadingRef?: RefObject<HTMLHeadingElement | null>;
   detailRead?: DetailRead | null;
   onReload?: () => void;
@@ -636,6 +640,9 @@ function conversationSourceKey(conversation: Conversation) {
 
 export function ConversationsPage({
   auditHeadingRef,
+  auditDirectory,
+  auditSnapshotStale = false,
+  onLocateAudit,
   conversations,
   detailRead,
   onReload,
@@ -817,6 +824,8 @@ export function ConversationsPage({
       {auditOnly ? (
         <div className="workspace-audit-controls">
           {scope != null && <div className="workspace-scope">{scope}</div>}
+          {onLocateAudit && <ConversationLocator key={auditDirectory} records={conversations} selected={selected}
+            showChecks={showChecks} blocked={auditSnapshotStale} open={onLocateAudit} />}
           <div className="workspace-audit-summary">
             {checksFilter}
             <p role="status">

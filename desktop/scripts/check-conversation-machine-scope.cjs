@@ -61,6 +61,16 @@ async function checkConversationMachineScope(browser, url, { baseline = false } 
     await scope(b.name).click();
     await expect(scope(b.name)).toHaveAttribute("aria-pressed","true");
     if (!baseline) { await expect(current).toHaveCount(0); await expect(detail).toHaveCount(0); }
+    if (!baseline) {
+      const before = reads.filter(source => source === a.machineId).length;
+      const refreshed = page.waitForResponse(response => {
+        try { return response.request().postDataJSON()?.method === "snapshot"; } catch { return false; }
+      });
+      await page.getByRole("button", { name: "刷新数据", exact: true }).click();
+      await refreshed;
+      await expect(current).toHaveCount(0);
+      assert.equal(reads.filter(source => source === a.machineId).length, before, "out-of-scope conversation must not refresh");
+    }
     console.log("other-active", await current.count(), "other-detail", await detail.count());
     await nav("执行审计").click();
     await page.locator(".execution-audit").getByRole("button", { name: /Fixture task Beta/ }).click();

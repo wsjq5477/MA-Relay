@@ -122,7 +122,11 @@ const nodeStatus = (n: AgentNode) =>
                 : n.lastError
                   ? "最近执行失败"
                   : "已接入");
-type DetailSelection = { id: string; machineId?: string; teamIdentity?: { requestId: string; nodeId: string } };
+type DetailSelection = {
+  id: string; machineId?: string;
+  teamIdentity?: { requestId: string; nodeId: string };
+  locatorIdentity?: { nodeId: string; verification: boolean };
+};
 
 type WorkspaceView = {
   directory: string;
@@ -202,6 +206,8 @@ export default function NetworkApp() {
     : initialWorkspaceView(data.directory);
   if (view !== storedView) setWorkspaceView(view);
   const { machineFilter, machineQuery, showChecks } = view;
+  const liveMachineFilter = useRef(machineFilter);
+  liveMachineFilter.current = machineFilter;
   const [agentAudit, setAgentAudit] = useState<{ directory: string; machineId: string; nodeId: string; label: string } | null>(null);
   const agentScope = page === "board" && agentAudit?.directory === data.directory ? agentAudit : null;
   const taskAuditHeading = useRef<HTMLHeadingElement>(null);
@@ -213,6 +219,7 @@ export default function NetworkApp() {
     if (agentScope) taskAuditHeading.current?.focus();
   }, [agentScope]);
   function updateWorkspaceView(controls: Partial<Omit<WorkspaceView, "directory">>) {
+    if (controls.machineFilter !== undefined) liveMachineFilter.current = controls.machineFilter;
     setWorkspaceView(previous => previous.directory === data.directory
       ? { ...previous, ...controls }
       : previous);
@@ -316,9 +323,11 @@ export default function NetworkApp() {
     if (!selection?.id || detailJobs.current.has(selection)) return;
     const { id } = selection;
     const source = selection.machineId || undefined;
+    const inScope = () => kind !== "conversation" || liveMachineFilter.current === "all" || source === liveMachineFilter.current;
+    if (!inScope()) return;
     detailJobs.current.add(selection);
     const readGeneration = syncFailureGeneration.current;
-    const current = () => alive.current && selected.current === selection;
+    const current = () => alive.current && selected.current === selection && inScope();
     try {
       if (!source) {
         if (current()) {
@@ -335,7 +344,14 @@ export default function NetworkApp() {
       if(!current())return;
       const snapshot = latestSnapshot.current;
       if(kind==='conversation'){
-        const meta=snapshot.conversations.find(c=>c.conversationId===id&&c.machineId===source);
+        const candidates = snapshot.conversations.filter(c => c.conversationId === id && c.machineId === source);
+        const meta = candidates[0];
+        const identity = selection.locatorIdentity;
+        const reply = value as Conversation;
+        if (identity && (candidates.length !== 1 || !meta || meta.nodeId !== identity.nodeId || reply.nodeId !== identity.nodeId
+          || isVerificationConversation(meta) !== identity.verification || isVerificationConversation(reply) !== identity.verification)) {
+          throw Object.assign(Error("原会话定位码来源未核对。"), { code: "LOCATOR_SOURCE_MISMATCH" });
+        }
         setConversation(previous=>shareUnchanged(previous,{...value as Conversation,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setConversationRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
       }else{
@@ -355,7 +371,7 @@ export default function NetworkApp() {
       if(!current())return;
       const missing=['NOT_FOUND','CONVERSATION_NOT_FOUND','TASK_NOT_FOUND'].includes((error as {code?:string}).code||'');
       const label=kind==='conversation'?'会话':'任务';
-      const state:DetailRead={id,machineId:source,status:missing?'missing':'error',message:(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
+      const state:DetailRead={id,machineId:source,status:missing?'missing':'error',message:(error as {code?:string}).code==='LOCATOR_SOURCE_MISMATCH'?'详情来源与定位码不一致，未打开返回的详情。':(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
       if(kind==='conversation')setConversationRead(previous=>shareUnchanged(previous,state));else setTaskRead(previous=>shareUnchanged(previous,state));
     } finally {
       detailJobs.current.delete(selection);
@@ -686,9 +702,17 @@ export default function NetworkApp() {
       void refresh();
     }
   }
-  async function openConversation(c: Conversation, fromTaskDetail = false) {
+  async function openConversation(c: Conversation, fromTaskDetail = false, fromLocator = false) {
     if (data.directory !== latestSnapshot.current.directory) return;
-    const selection = { id: c.conversationId, machineId: c.machineId };
+    const selection: DetailSelection = { id: c.conversationId, machineId: c.machineId };
+    if (fromLocator) {
+      if (error || !c.machineId || !c.nodeId || (machineFilter !== "all" && c.machineId !== machineFilter)) return;
+      const matches = latestSnapshot.current.conversations.filter(row => row.machineId === c.machineId && row.conversationId === c.conversationId);
+      const original = matches[0];
+      if (matches.length !== 1 || !original || original.nodeId !== c.nodeId || (!showChecks && isVerificationConversation(original))) return;
+      selection.locatorIdentity = { nodeId: c.nodeId, verification: isVerificationConversation(original) };
+      c = original;
+    }
     conversationSelection.current = selection;
     if (
       fromTaskDetail &&
@@ -1159,7 +1183,7 @@ export default function NetworkApp() {
         />
       )}
       {snapshotReady && page === "relations" && !!data.delegations?.length && (
-        <DelegationHistory key={data.directory} delegations={data.delegations} evidence={delegationEvidence}
+        <DelegationHistory key={"delegation-history:" + data.directory} delegations={data.delegations} evidence={delegationEvidence}
           nodeName={nodeName} stale={!!error}
           open={(original) => { setPage("board"); void openTask(original); }} />
       )}
@@ -1201,6 +1225,9 @@ export default function NetworkApp() {
       {snapshotReady && page === "conversations" && (
         <ConversationsPage
           auditHeadingRef={conversationAuditHeading}
+          auditDirectory={data.directory}
+          auditSnapshotStale={!!error}
+          onLocateAudit={(c) => void openConversation(c, false, true)}
           scope={filters}
           executionLocked={executionLocked}
           conversations={scopedConversations}

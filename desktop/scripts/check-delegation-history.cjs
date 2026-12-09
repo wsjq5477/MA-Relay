@@ -68,7 +68,7 @@ async function checkDelegationHistory(browser,url) {
     await expect(rows).toHaveCount(1);
     await rows.first().press("Enter");
     await expect.poll(()=>reads[0]).toBe("history-B");
-    assert.deepEqual(reads,["history-B"]);
+    assert.ok(reads.length > 0 && reads.every(source => source === "history-B"), "periodic refresh may reread only the explicitly selected source");
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

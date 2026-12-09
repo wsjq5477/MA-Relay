@@ -1509,3 +1509,12 @@
 .workbench .audit-comparison-values dd { margin: 0; min-width: 0; }
 .workbench .audit-comparison-toggle, .workbench .audit-comparison-row { justify-self: start; align-self: start; text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
 .workbench .audit-comparison-row { margin: 2px 0 5px 12px; }
+
+.workbench .conversation-locator { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
+.workbench .conversation-locator summary { cursor: pointer; padding: 5px 0; }
+.workbench .conversation-locator p:not(:empty) { font-size: 13px; color: var(--secondary); margin: 4px 0; overflow-wrap: anywhere; }
+.workbench .conversation-locator-controls { display: grid; gap: 6px; min-width: 0; padding-bottom: 6px; }
+.workbench .conversation-locator-controls label { display: grid; gap: 4px; min-width: 0; }
+.workbench .conversation-locator-controls input { min-width: 0; width: 100%; }
+.workbench .conversation-locator-controls button { justify-self: start; min-height: 24px; }
+.workbench .conversation-locator-controls span { font-size: 13px; color: var(--secondary); }
