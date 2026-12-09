@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { previewWorkflowRecipe } from "./workflow-recipe-preview";
 
 const nameFields = [
@@ -22,6 +22,12 @@ const fieldStyle = {
 } as const;
 
 type NameKey = (typeof nameFields)[number]["key"];
+const issueGroups: { label: string; keys: NameKey[] }[] = [
+  { label: "工作流设置", keys: ["workflow", "owner"] },
+  { label: "第 1 步", keys: ["first"] },
+  { label: "第 2 步", keys: ["second"] },
+];
+
 type Draft = {
   names: Record<NameKey, string>;
   prompts: Record<(typeof promptFields)[number]["key"], string | null>;
@@ -36,6 +42,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
   result: DraftResult | null;
   onResultChange: (result: DraftResult | null) => void;
 }) {
+  const draftId = useId();
   const [draft, setDraft] = useState<Draft>({
     names: { workflow: "", owner: "", first: "", second: "" },
     prompts: { first: null, second: null },
@@ -47,6 +54,14 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
     const prompt = draft.prompts[key];
     return prompt !== null && (!prompt.trim() || prompt.length > maxPromptLength);
   });
+  const issues = [
+    ...missingNames.map(({ key, label }) => ({
+      key, target: `${draftId}-name-${key}`, label: `填写${label}`,
+    })),
+    ...invalidPrompts.map(({ key, label }) => ({
+      key, target: `${draftId}-prompt-${key}`, label: `填写${label}（非空白，最多 ${maxPromptLength} 个字符）`,
+    })),
+  ];
   const canShowJson = missingNames.length === 0 && invalidPrompts.length === 0;
   const json = result && "json" in result ? result.json : undefined;
 
@@ -102,7 +117,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
       <p>草稿只在当前页面保留，不保存、不执行。名称均为必填项，每项最多 {maxNameLength} 个字符。</p>
       {nameFields.map(({ key, label }) => <label key={key}>
         {label}
-        <input type="text" value={draft.names[key]} required maxLength={maxNameLength}
+        <input id={`${draftId}-name-${key}`} type="text" value={draft.names[key]} required maxLength={maxNameLength}
           autoComplete="off" style={fieldStyle}
           onKeyDown={event => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
@@ -138,7 +153,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           </label>
           {prompt !== null && <label style={{ display: "block" }}>
             {label}
-            <textarea value={prompt} required maxLength={maxPromptLength} rows={3}
+            <textarea id={`${draftId}-prompt-${key}`} value={prompt} required maxLength={maxPromptLength} rows={3}
               autoComplete="off" spellCheck={false} style={fieldStyle}
               onChange={event => edit({
                 prompts: { ...draft.prompts, [key]: event.currentTarget.value },
@@ -146,19 +161,32 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           </label>}
         </div>;
       })}
+      <ol aria-label="草稿步骤顺序">
+        <li>{draft.handoff ? "生成产物" : "输出文本"}</li>
+        <li>{draft.handoff ? "核对第 1 步的产物" : "输出文本（无产物依赖）"}</li>
+      </ol>
+      {issues.length > 0 && <ul aria-label="草稿待处理项">
+        {issueGroups.map(({ label, keys }) => {
+          const group = issues.filter(issue => keys.includes(issue.key));
+          if (group.length === 0) return null;
+          return <li key={label}>
+            <span>{label}</span>
+            <ul>
+              {group.map(issue => <li key={issue.target}>
+                <button type="button" onClick={() => document.getElementById(issue.target)?.focus()}>
+                  {issue.label}
+                </button>
+              </li>)}
+            </ul>
+          </li>;
+        })}
+      </ul>}
       <div>
         <button className="btn small" type="button" disabled={!canShowJson} onClick={showJson}>
           查看草稿 JSON
         </button>
       </div>
       <div role="status">
-        {missingNames.length > 0 && (
-          <div>请填写{missingNames.map(({ label }) => label).join("、")}。</div>
-        )}
-        {invalidPrompts.length > 0 && (
-          <div>{invalidPrompts.map(({ label }) => label).join("、")}须填写非空白内容，最多 {maxPromptLength} 个字符。</div>
-        )}
-        {draft.handoff && <div>第二步依赖第一步的产物，草稿会自动添加引用。</div>}
         {result && ("error" in result ? result.error : "草稿 JSON 已就绪。")}
       </div>
       {json !== undefined && <label>

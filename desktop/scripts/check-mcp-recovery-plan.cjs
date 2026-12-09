@@ -5,6 +5,7 @@ async function checkMcpRecoveryPlan(browser, url) {
   const origin = new URL(url).origin;
   const page = await browser.newPage({ viewport: { width: 390, height: 850 }, serviceWorkers: "block" });
   const calls = [], unexpected = [], errors = [];
+  const priorObservedAt = "2000-01-01T00:00:00.000Z";
   let mode = "healthy", selectedAdapter = null;
   try {
     page.on("pageerror", error => errors.push(error.message));
@@ -32,14 +33,22 @@ async function checkMcpRecoveryPlan(browser, url) {
       }
       if (mode === "revoked") { facts.authorization = "revoked"; facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; }
       if (mode === "blocked") { facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; facts.tools = "unavailable"; }
+      const observations = {
+        stale: { freshness: "stale", observedAt: priorObservedAt },
+        expired: { freshness: "current", observedAt: priorObservedAt },
+        "stale-no-time": { freshness: "stale" },
+      };
       const status = {
         nodeId: params.nodeId, adapter: params.adapter, profile: mode === "wrong-profile" ? "other" : params.profile, configPath: "E:/Private-fixture/token.toml",
         installed: mode !== "missing", enabled: mode !== "missing", conflict: false,
         state: mode === "missing" ? "absent" : "installed", facts,
         nativeTargetChanged: mode === "changed",
-        evidence: { observation: { freshness: mode === "stale" ? "stale" : "current",
-          observedAt: new Date(Date.now() - (mode === "stale" ? 120000 : 1000)).toISOString(),
-          reason: "fixture private raw evidence" } },
+        evidence: mode === "unobserved" ? undefined : {
+          observation: {
+            ...(observations[mode] ?? { freshness: "current", observedAt: new Date(Date.now() - 1000).toISOString() }),
+            reason: "fixture private raw evidence",
+          },
+        },
       };
       return route.fulfill({ json: { ok: true, result: status } });
     });
@@ -57,16 +66,28 @@ async function checkMcpRecoveryPlan(browser, url) {
     await expect(plan).toHaveCount(0);
     await change("blocked");
     await dialog.getByText("查看排查顺序", {exact:true}).press("Enter");
-    await expect(plan.getByRole("listitem").first()).toContainText(/加载/);
+    await expect(plan.getByRole("listitem").first()).toHaveText("在原生客户端重新加载配置，并核对是否列出 Bridge MCP。");
+    const observationTime = plan.locator("time");
+    await expect(observationTime).toHaveCount(0);
     await expect(plan).not.toContainText("fixture private");
     await expect(plan).not.toContainText("E:/Private");
     assert.ok(await plan.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await change("revoked");
     await expect(plan.getByRole("listitem")).toHaveCount(1);
     await expect(plan.getByRole("listitem").first()).toContainText("核对该连接的授权");
-    await change("stale");
-    await expect(plan).toContainText(/过期|没有当前|未验证/);
-    await expect(plan).not.toContainText(/已断开|未加载/);
+    const expiredStep = "原生观测已过期；请在原生客户端重新核对加载和握手，不能把旧结果当成当前状态。";
+    for (const next of ["stale", "expired"]) {
+      await change(next);
+      await expect(plan.getByRole("listitem")).toHaveText([`${expiredStep} 上次观测时间 ${priorObservedAt}。`]);
+      await expect(observationTime).toHaveText(priorObservedAt);
+      await expect(observationTime).toHaveAttribute("datetime", priorObservedAt);
+    }
+    await change("stale-no-time");
+    await expect(plan.getByRole("listitem")).toHaveText([expiredStep]);
+    await expect(observationTime).toHaveCount(0);
+    await change("unobserved");
+    await expect(plan.getByRole("listitem")).toHaveText(["没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。"]);
+    await expect(observationTime).toHaveCount(0);
     await change("changed");
     await expect(plan.getByRole("listitem").first()).toContainText(/目标/);
     await change("missing");

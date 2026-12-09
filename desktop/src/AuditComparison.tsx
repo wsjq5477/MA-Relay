@@ -40,6 +40,18 @@ const idle = (scope: string): Choice => ({ scope, open: false, selected: emptySe
 
 type ComparisonReceipt = { key: string; text: string };
 
+function comparisonStatus(status: Fact["status"]) {
+  return Object.hasOwn(labels, status) ? labels[status] : null;
+}
+
+function comparisonResult(a: string | null, b: string | null) {
+  return a === null || b === null ? "未知" : a === b ? "相同" : "不同";
+}
+
+function comparisonSummaryLine(label: string, a: string | null, b: string | null, unknown = "未知") {
+  return `${label}：${comparisonResult(a, b)}（A ${a ?? unknown}，B ${b ?? unknown}）`;
+}
+
 export function buildAuditComparisonReceipt(
   scope: string,
   current: boolean,
@@ -68,16 +80,13 @@ export function buildAuditComparisonReceipt(
     }
   }
 
-  const differences: string[] = [];
-  if (Object.hasOwn(labels,a.status) && Object.hasOwn(labels,b.status) && a.status !== b.status) differences.push("状态");
-  if (a.updatedAt !== null && b.updatedAt !== null && a.updatedAt !== b.updatedAt) differences.push("更新（UTC）");
-
   return {
     key: JSON.stringify([scope, a.key, b.key]),
     text: [
       "执行记录对比收据",
       "新鲜度：已核对两条当前记录",
-      `差异字段：${differences.join("、") || "无"}`,
+      comparisonSummaryLine("状态", comparisonStatus(a.status), comparisonStatus(b.status), "未确认"),
+      comparisonSummaryLine("更新（UTC）", a.updatedAt, b.updatedAt),
     ].join("\n"),
   };
 }
@@ -163,7 +172,7 @@ function comparisonField<T extends string | null>(
 ) {
   return {
     label,
-    result: a === null || b === null ? "未知" : a === b ? "相同" : "不同",
+    result: comparisonResult(a, b),
     a: display(a),
     b: display(b),
   };
@@ -182,7 +191,7 @@ function AuditComparisonFields({ a, b }: { a: Fact; b: Fact }) {
     comparisonField("机器 ID", a.machineId, b.machineId),
     comparisonField("原任务 ID", a.taskId, b.taskId),
     comparisonField("来源", source(a), source(b)),
-    comparisonField("状态", Object.hasOwn(labels,a.status) ? labels[a.status] : null, Object.hasOwn(labels,b.status) ? labels[b.status] : null, status => status ?? "未确认"),
+    comparisonField("状态", comparisonStatus(a.status), comparisonStatus(b.status), status => status ?? "未确认"),
     comparisonField("更新（UTC）", a.updatedAt, b.updatedAt, comparisonTimestamp),
   ];
   const visible = view === "全部" ? fields : fields.filter(field => field.result === view);
@@ -266,7 +275,7 @@ function ComparisonReceiptCopy({ text }: { text: string }) {
           对比收据
           <textarea
             ref={manualCopy}
-            rows={3}
+            rows={4}
             readOnly
             value={text}
             onFocus={event => event.currentTarget.select()}

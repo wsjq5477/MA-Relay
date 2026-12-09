@@ -1,7 +1,7 @@
 import { MCP_OBSERVATION_TTL, mcpConnectionView } from "./mcp-connection-view";
 import type { McpStatus } from "./types";
 
-type Step = { id: string; text: string };
+type Step = { id: string; text: string; observedAt?: string };
 function stepsFor(status: McpStatus, now: number): Step[] {
   const view = mcpConnectionView(status, now);
   const { facts } = view;
@@ -28,9 +28,15 @@ function stepsFor(status: McpStatus, now: number): Step[] {
   const observedAt = Date.parse(view.observedAt || "");
   const expired = status.evidence?.observation?.freshness === "stale"
     || (status.evidence?.observation?.freshness === "current" && Number.isFinite(observedAt) && now >= observedAt && now - observedAt > MCP_OBSERVATION_TTL);
-  if (!view.fresh) steps.push({ id: "freshness", text: expired
-    ? "原生观测已过期；请在原生客户端重新核对加载和握手，不能把旧结果当成当前状态。"
-    : "没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。" });
+  if (!view.fresh) steps.push({
+    id: "freshness",
+    text: expired
+      ? "原生观测已过期；请在原生客户端重新核对加载和握手，不能把旧结果当成当前状态。"
+      : "没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。",
+    observedAt: expired && Number.isFinite(observedAt) && observedAt <= now
+      ? new Date(observedAt).toISOString()
+      : undefined,
+  });
   else {
     if (facts.nativeLoad !== "loaded") steps.push({ id: "load", text: "在原生客户端重新加载配置，并核对是否列出 Bridge MCP。" });
     if (facts.connection !== "connected")
@@ -55,7 +61,10 @@ export default function McpRecoveryPlan({ status, now, dshProfile }: {
     <summary>{steps.length ? "查看排查顺序" : "核对 DSH 原会话回读"}</summary>
     {steps.length > 0 && <section aria-label="MCP 排查顺序">
       <p>以下步骤需要手动核对。展开不会运行检测或修改配置。</p>
-      <ol>{steps.map(step => <li key={step.id}>{step.text}</li>)}</ol>
+      <ol>{steps.map(step => <li key={step.id}>
+        {step.text}
+        {step.observedAt && <> 上次观测时间 <time dateTime={step.observedAt}>{step.observedAt}</time>。</>}
+      </li>)}</ol>
     </section>}
     {showDshReadback && <section aria-label="DSH 原会话回读验收">
       <p><strong>原会话回读：未验证</strong>。配置、握手和工具可用不代表结果回到了同一会话。</p>

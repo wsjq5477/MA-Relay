@@ -644,17 +644,42 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const second = textbox("第二步名称");
   const workflowName = '交接 "稿" <b>🧪</b>';
   const secondName = "核".repeat(160);
+  const issues = draft.getByRole("list", {name:"草稿待处理项", exact:true});
+  const groups = issues.locator(":scope > li");
+  const order = draft.getByRole("list", {name:"草稿步骤顺序", exact:true}).getByRole("listitem");
+  const textOrder = ["输出文本", "输出文本（无产物依赖）"];
+  await expect(order).toHaveText(textOrder);
   await expect(show).toBeDisabled();
-  await expect(status).toHaveText("请填写工作流名称、负责人角色名称、第一步名称、第二步名称。");
+  await expect(status).toHaveText("");
+  await expect(groups).toHaveCount(3);
+  await expect(groups.nth(0).getByText("工作流设置", {exact:true})).toBeVisible();
+  await expect(groups.nth(0).getByRole("button")).toHaveText(["填写工作流名称", "填写负责人角色名称"]);
+  await expect(groups.nth(1).getByText("第 1 步", {exact:true})).toBeVisible();
+  await expect(groups.nth(1).getByRole("button")).toHaveText(["填写第一步名称"]);
+  const secondGroup = groups.nth(2);
+  await expect(secondGroup.getByText("第 2 步", {exact:true})).toBeVisible();
+  const secondPromptToggle = draft.getByRole("checkbox", {name:"自定义第二步提示词", exact:true});
+  await secondPromptToggle.press("Space");
+  await expect(secondGroup.getByRole("button")).toHaveText([
+   "填写第二步名称", "填写第二步提示词（非空白，最多 4096 个字符）",
+  ]);
+  await secondGroup.getByRole("button", {name:"填写第二步名称", exact:true}).press("Enter");
+  await expect(second).toBeFocused();
+  await secondGroup.getByRole("button", {name:"填写第二步提示词（非空白，最多 4096 个字符）", exact:true}).press("Space");
+  await expect(textbox("第二步提示词")).toBeFocused();
+  await secondPromptToggle.press("Space");
+  await expect(secondGroup.getByRole("button")).toHaveText(["填写第二步名称"]);
   await expect(output).toHaveCount(0);
   await textbox("负责人角色名称").fill(" 材料负责人 ");
   await textbox("第一步名称").fill("整理材料");
   await second.fill(secondName);
   await workflow.fill("   ");
   await expect(show).toBeDisabled();
-  await expect(status).toHaveText("请填写工作流名称。");
+  await expect(groups).toHaveCount(1);
+  await expect(issues.getByRole("button")).toHaveText(["填写工作流名称"]);
   await workflow.fill(workflowName);
   await expect(show).toBeEnabled();
+  await expect(issues).toHaveCount(0);
   await expect(status).toHaveText("");
   await expect(output).toHaveCount(0);
 
@@ -678,7 +703,8 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const handoff = draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true});
   await handoff.press("Space");
   await expect(handoff).toBeChecked();
-  await expect(status).toHaveText("第二步依赖第一步的产物，草稿会自动添加引用。");
+  await expect(order).toHaveText(["生成产物", "核对第 1 步的产物"]);
+  await expect(output).toHaveCount(0);
   await show.press("Space");
   assert.deepEqual(JSON.parse(await output.inputValue()), {
    ...textDraft,
@@ -701,6 +727,7 @@ async function checkWorkflowDraftBuilder(browser, url) {
   assert.equal(JSON.parse(await output.inputValue()).steps[1].name, "核对并记录");
   await handoff.press("Space");
   await expect(handoff).not.toBeChecked();
+  await expect(order).toHaveText(textOrder);
   await expect(status).toHaveText("");
   await expect(output).toHaveCount(0);
   await expect(changes.getByRole("listitem")).toHaveText("第 1 步 事前审查（无 → 有）");
@@ -721,6 +748,7 @@ async function checkWorkflowDraftPrompts(browser, url) {
   const first = box.getByRole("textbox", { name: "第一步提示词", exact: true });
   const second = box.getByRole("textbox", { name: "第二步提示词", exact: true });
   const handoff = box.getByRole("checkbox", { name: "第二步核对第一步的产物", exact: true });
+  const issues = box.getByRole("list", { name: "草稿待处理项", exact: true });
   const firstPrompt = '  整理 "{{示例}}"。\n保留反斜杠 \\ 和空格。  ';
   const secondPrompt = "核对示例。\n</textarea><span data-draft-probe>正文</span>";
   const expected = steps => JSON.stringify({
@@ -752,7 +780,7 @@ async function checkWorkflowDraftPrompts(browser, url) {
   await expect(show).toBeDisabled();
   await first.fill(" \t\n");
   await expect(show).toBeDisabled();
-  await expect(box.getByRole("status")).toHaveText("第一步提示词须填写非空白内容，最多 4096 个字符。");
+  await expect(issues.getByRole("button")).toHaveText(["填写第一步提示词（非空白，最多 4096 个字符）"]);
   await first.fill(firstPrompt);
   await expect(json).toHaveCount(0);
   await show.press("Enter");
@@ -764,7 +792,7 @@ async function checkWorkflowDraftPrompts(browser, url) {
   await secondToggle.check();
   await expect(json).toHaveCount(0);
   await expect(show).toBeDisabled();
-  await expect(box.getByRole("status")).toHaveText("第二步提示词须填写非空白内容，最多 4096 个字符。");
+  await expect(issues.getByRole("button")).toHaveText(["填写第二步提示词（非空白，最多 4096 个字符）"]);
   await second.fill(secondPrompt);
   await handoff.check();
   await expect(json).toHaveCount(0);

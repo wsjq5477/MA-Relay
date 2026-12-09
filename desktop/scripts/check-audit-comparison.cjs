@@ -17,6 +17,7 @@ async function checkAuditComparison(browser, url) {
   const repeated = row(a.machineId,"ambiguous-task","succeeded");
   const errors=[], unexpected=[];
   let change=false, snapshotReads=0;
+  let currentOther=other;
   try {
     page.on("pageerror",error=>errors.push(error.message));
     await page.route("**/*",async route=>{
@@ -29,7 +30,7 @@ async function checkAuditComparison(browser, url) {
       if(method==="snapshot"){
         snapshotReads++;
         result={directory:"E:/Synthetic-Audit-Comparison",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
-          tasks:[first,change?{...second,status:"cancelled"}:second,missing,other,repeated,{...repeated}],conversations:[]};
+          tasks:[first,change?{...second,status:"cancelled"}:second,missing,...(currentOther?[currentOther]:[]),repeated,{...repeated}],conversations:[]};
       }
       if(method==="graphPending")result=[];
       if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -90,7 +91,21 @@ async function checkAuditComparison(browser, url) {
     await expect(copy).toBeDisabled();
     await choose(b.machineId,"equal-task").press("Enter");
     await choose(a.machineId,"another-task").press("Enter");
-    const receiptText="执行记录对比收据\n新鲜度：已核对两条当前记录\n差异字段：更新（UTC）";
+    const summaryLine=async (field,result)=>{
+      const cells=table.getByRole("row")
+        .filter({has:page.getByRole("rowheader",{name:field,exact:true})})
+        .getByRole("cell");
+      await expect(cells.nth(2)).toHaveText(result);
+      const [valueA,valueB]=await cells.allTextContents();
+      return `${field}：${result}（A ${valueA}，B ${valueB}）`;
+    };
+    const expectedReceipt=async (statusResult,timestampResult)=>[
+      "执行记录对比收据",
+      "新鲜度：已核对两条当前记录",
+      await summaryLine("状态",statusResult),
+      await summaryLine("更新（UTC）",timestampResult),
+    ].join("\n");
+    const receiptText=await expectedReceipt("相同","不同");
     const copied=panel.getByText("已复制对比收据。",{exact:true});
     const failed=panel.getByText("复制失败，请从下方字段手动复制。",{exact:true});
     const fallback=panel.getByRole("textbox",{name:"对比收据",exact:true});
@@ -168,6 +183,31 @@ async function checkAuditComparison(browser, url) {
     await expect(failed).toHaveCount(0);
     await expect(fallback).toHaveCount(0);
     await expect(control).toBeFocused();
+
+    await choose(a.machineId,"equal-task").press("Enter");
+    await choose(a.machineId,"another-task").press("Enter");
+    await expect(copy).toBeEnabled();
+    const refreshWithOther=async next=>{
+      currentOther=next;
+      const count=snapshotReads;
+      await page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
+      await expect.poll(()=>snapshotReads).toBeGreaterThan(count);
+      await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
+      await expect(copy).toBeDisabled();
+    };
+
+    await refreshWithOther({...other,status:"failed",updatedAt:first.updatedAt});
+    await choose(a.machineId,"another-task").press("Enter");
+    await expect(copy).toBeEnabled();
+    const changedReceiptText=await expectedReceipt("不同","相同");
+    await copy.press("Enter");
+    assert.equal(await page.evaluate(()=>window.auditComparisonCopies[6]),changedReceiptText);
+    await settleCopy(6,true);
+    await expect(copied).toBeVisible();
+
+    await refreshWithOther(null);
+    await expect(choose(a.machineId,"another-task")).toHaveCount(0);
+    await expect(copied).toHaveCount(0);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {
