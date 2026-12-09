@@ -213,6 +213,10 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+.workbench .audit-conversation-reference { min-width: 0; }
+.workbench .workspace-conversation-heading .audit-conversation-id { flex-wrap: wrap; }
+.workbench .audit-conversation-id .text-btn { text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
+.workbench .audit-conversation-copy-status { font-size: 13px; color: var(--secondary); }
 .workbench .audit-heading .workspace-search { width: min(345px, 100%); }
 @media (max-width: 620px) {
   .workbench .audit-heading .workspace-search { width: 100%; }

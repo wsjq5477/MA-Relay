@@ -575,6 +575,39 @@ export interface ConversationsPageProps extends SourceProps {
   blocked: (machineId?: string, nodeId?: string) => boolean;
 }
 
+function AuditConversationReference({ id }: { id: string }) {
+  const [status, setStatus] = useState<"copied" | "failed" | null>(null);
+  const value = useRef<HTMLElement>(null);
+  const attempt = useRef(0);
+  async function copy(trigger: HTMLButtonElement) {
+    const current = ++attempt.current;
+    setStatus(null);
+    let result: "copied" | "failed" = "copied";
+    try { await navigator.clipboard.writeText(id); } catch { result = "failed"; }
+    if (current !== attempt.current || !trigger.isConnected) return;
+    setStatus(result);
+    if (result === "failed" && document.activeElement === trigger && value.current) {
+      value.current.focus();
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(value.current);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+  }
+  return <div className="audit-conversation-reference">
+    <p className="audit-conversation-id">
+      <span>原会话 ID</span>
+      <code ref={value} tabIndex={-1}>{id}</code>
+      <button type="button" className="text-btn" onClick={event => void copy(event.currentTarget)}>复制原会话 ID</button>
+    </p>
+    <span className="audit-conversation-copy-status" role="status">
+      {status === "copied" && "已复制原会话 ID。"}
+      {status === "failed" && "复制失败，请选中原会话 ID 手动复制。"}
+    </span>
+  </div>;
+}
+
 function conversationSourceKey(conversation: Conversation) {
   return JSON.stringify([conversation.machineId || null, conversation.conversationId]);
 }
@@ -651,7 +684,7 @@ export function ConversationsPage({
   const auditMatches = useMemo(() => {
     if (!auditRows) return null;
     const rows: Conversation[] = [];
-    let exact: Conversation | undefined;
+    const exact: Conversation[] = [];
     let hidden = 0, hiddenExact = false;
     for (const [i, { conversation, verification }] of auditRows.rows.entries()) {
       const searchable = auditSearchFields?.[i];
@@ -661,14 +694,14 @@ export function ConversationsPage({
       if (!showChecks && verification) {
         hidden++;
         hiddenExact ||= exactId;
-      } else if (exactId && !exact) {
-        exact = conversation;
+      } else if (exactId) {
+        exact.push(conversation);
       } else {
         rows.push(conversation);
       }
     }
-    if (exact) rows.unshift(exact);
-    return { rows, hidden, hiddenExact };
+    const exactSources = new Set(exact.map(conversation => conversation.machineId || null)).size;
+    return { rows: [...exact, ...rows], hidden, hiddenExact, exactSources };
   }, [auditRows, auditSearchFields, query, showChecks]);
   const normal = auditRows ? [] : conversations.filter(
     conversation => showChecks || !isVerificationConversation(conversation),
@@ -768,6 +801,7 @@ export function ConversationsPage({
               当前机器范围内显示 {shown.length} 个会话，{remaining > 0 && `符合筛选 ${visible.length} 个，`}共 {conversations.length} 个。
               {hiddenExactCheck ? "连接验证筛选隐藏了 ID 完全匹配的会话。"
                 : revealChecks && `有 ${hiddenChecks} 个匹配会话属于隐藏的连接验证记录。`}
+              {(auditMatches?.exactSources ?? 0) > 1 && "有多个机器来源匹配该 ID，请按来源选择。"}
             </p>
             {revealChecks && (
               <button type="button" className="text-btn" onClick={() => {
@@ -882,12 +916,7 @@ export function ConversationsPage({
                       {node?.name || "历史 Agent"}
                     </p>
                     <p>最近更新（UTC） <UtcTimestamp value={selected.updatedAt} /></p>
-                    {auditOnly && (
-                      <p className="audit-conversation-id">
-                        <span>原会话 ID</span>
-                        <code>{selected.conversationId}</code>
-                      </p>
-                    )}
+                    {auditOnly && <AuditConversationReference key={conversationSourceKey(selected)} id={selected.conversationId} />}
                   </div>
                   {verification ? (
                     <span className="ui-status ui-status-neutral">
