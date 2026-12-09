@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { toolLabel } from "./agent-tools";
 import { connectionCapability } from "./connection-capabilities";
 import type { AgentNode, Machine } from "./types";
@@ -65,10 +65,23 @@ function compare(machines: Machine[], nodes: AgentNode[], filter: string) {
 type Props = { machines: Machine[]; nodes: AgentNode[]; filter: string; unavailable?: boolean; stale?: boolean };
 export default function AgentCapabilityComparison({ machines, nodes, filter, unavailable, stale }: Props) {
   const [open, setOpen] = useState(false);
+  const id = useId();
+  const [goal, setGoal] = useState<0 | 1 | 2 | null>(null);
+  const [supportOnly, setSupportOnly] = useState(false);
   const [limit, setLimit] = useState(pageSize);
   const data = useMemo(() => open && !unavailable ? compare(machines, nodes, filter) : null,
     [open, unavailable, machines, nodes, filter]);
-  const count = data?.result.reduce((sum, group) => sum + group.rows.length, 0) ?? 0;
+  const goalCounts = goal === null || stale || !data ? null : data.result.reduce<[number, number, number]>((counts, group) => {
+    for (const row of group.rows) {
+      const value = row.facts[goal];
+      counts[value === true ? 0 : value === false ? 1 : 2]++;
+    }
+    return counts;
+  }, [0, 0, 0]);
+  const filtered = data?.result.map(group => ({ ...group,
+    rows: supportOnly && goal !== null && !stale ? group.rows.filter(row => row.facts[goal] === true) : group.rows
+  })).filter(group=>group.rows.length);
+  const count = filtered?.reduce((sum, group)=>sum+group.rows.length,0) ?? 0;
   let remaining = limit;
   return (
     <details className="agent-capability-comparison" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -77,9 +90,24 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
         <p>按当前机器范围对比已记录的能力。清单搜索和状态筛选不会影响这里；不代表在线、已授权或当前可运行。</p>
         {unavailable ? <p role="status">当前机器范围不可用，没有可对比的记录。</p> : <>
           {stale && <p role="status">依据上次读取的清单，能力记录可能已变化。</p>}
+          <section aria-label="按能力目标筛选">
+            <label htmlFor={id}>能力目标</label>
+            <select id={id} value={goal ?? ""} onChange={event=>{
+              const answer = event.currentTarget.value;
+              setGoal(answer === "0" ? 0 : answer === "1" ? 1 : answer === "2" ? 2 : null);
+              setSupportOnly(false); setLimit(pageSize);
+            }}>
+              <option value="">显示所有能力</option>
+              {fields.map((field,index)=><option key={field} value={index}>{field}</option>)}
+            </select>
+            {goalCounts && <p role="status">已记录支持 {goalCounts[0]} · 已记录不支持 {goalCounts[1]} · 未确认 {goalCounts[2]}</p>}
+            {goalCounts && <label><input type="checkbox" checked={supportOnly}
+              onChange={event=>{setSupportOnly(event.currentTarget.checked);setLimit(pageSize);}}/>只显示已记录支持的 Agent</label>}
+            {stale && goal !== null && <p>清单未刷新，不按旧能力筛选。</p>}
+          </section>
           {data?.conflicts && <p>有重复的 Agent 记录不一致。冲突项显示为未确认，身份冲突的记录不列出。</p>}
           {!count && <p role="status">当前范围没有可对比的 Agent。</p>}
-          {data?.result.map(({ machine, rows }) => {
+          {filtered?.map(({ machine, rows }) => {
             if (remaining <= 0) return null;
             const shown = rows.slice(0, remaining);
             remaining -= shown.length;

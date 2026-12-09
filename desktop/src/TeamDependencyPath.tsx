@@ -2,7 +2,12 @@ import { useMemo, useState } from "react";
 import type { TeamWorkItem } from "./team-types";
 
 type Kind = "leaf" | "missing" | "duplicate" | "cycle" | "unknown" | "limit";
-type Evidence = { path: readonly string[]; kind: Kind; label: string };
+type Evidence = {
+  path: readonly string[];
+  kind: Kind;
+  label: string;
+  target?: TeamWorkItem;
+};
 const states: Record<string,string> = { waiting:"等待依赖", ready:"待接手", running:"进行中", blocked:"受阻", review:"待验收" };
 const maxSteps=64,maxDepth=10;
 function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): Evidence[] {
@@ -41,7 +46,9 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): E
       if (!walk(child,[...parents,id],next)) allDone=false;
       if (limited) break;
     }
-    if (allDone) rows.push({path:next,kind:"leaf",label:states[row.state] ?? "状态未确认"});
+    if (allDone) {
+      rows.push({ path: next, kind: "leaf", label: states[row.state] ?? "状态未确认", target: row });
+    }
     return false;
   }
 
@@ -53,10 +60,11 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): E
   return rows;
 }
 
-export default function TeamDependencyPath({ root, items, stale }: {
+export default function TeamDependencyPath({ root, items, stale, onLocate }: {
   root: TeamWorkItem;
-  items: ReadonlyMap<string,TeamWorkItem[]>;
+  items: ReadonlyMap<string, TeamWorkItem[]>;
   stale?: boolean;
+  onLocate: (target: TeamWorkItem) => void;
 }) {
   const [open,setOpen]=useState(false);
   const evidence=useMemo(()=>open&&!stale?trace(root,items):[],[open,stale,root,items]);
@@ -68,6 +76,9 @@ export default function TeamDependencyPath({ root, items, stale }: {
         <p>只追踪记录中的依赖，不判断实际根因。已验收的环节不会继续往下查。</p>
         {evidence.length ? <ul>{evidence.map((row,i)=><li key={JSON.stringify([row.kind,row.path,i])}>
           {row.path.length>0&&<span>{row.path.join(" → ")} · </span>}<strong>{row.label}</strong>
+          {row.target && <button type="button" className="text-btn"
+            aria-label={`定位依赖任务：${row.target.title} · ${row.target.workItemId}`}
+            onClick={onLocate.bind(null, row.target)}>定位任务</button>}
         </li>)}</ul> : <p>已记录的前置任务均已验收；当前任务的状态仍以原记录为准。</p>}
       </>}
     </section>

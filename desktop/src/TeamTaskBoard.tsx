@@ -5,6 +5,11 @@ import type { FormEvent } from 'react';
 import type { TeamContext, TeamWorkItem } from './team-types';
 
 type Act = (method: string, params: Record<string, unknown>, done?: () => void) => Promise<void>;
+type DependencyJump = {
+  runId: TeamContext["run"]["runId"];
+  items: readonly TeamWorkItem[];
+  target: TeamWorkItem;
+};
 const states: Record<string, string> = { waiting: '等待依赖', ready: '待接手', running: '进行中', blocked: '受阻', review: '待验收', completed: '已验收' };
 const outcomes: Record<string, string> = { submitted: '已交付', passed: '复验通过', failed: '失败', blocked: '受阻' };
 
@@ -37,6 +42,15 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const followUpOnly = canFilterFollowUp && followUp === context.run.runId;
   useEffect(() => { if (followUp && !followUpOnly) setFollowUp(null); }, [followUp, followUpOnly]);
   const taskHeadings = useRef(new Map<TeamWorkItem, HTMLHeadingElement>());
+  const [jumpRequest, setJumpRequest] = useState<DependencyJump | null>(null);
+  const jumpControl = useRef<HTMLButtonElement>(null);
+  const currentJump = jumpRequest && !stale &&
+    jumpRequest.runId === context.run.runId && jumpRequest.items === context.workItems
+    ? jumpRequest : null;
+  if (jumpRequest && !currentJump) setJumpRequest(null);
+  useEffect(() => {
+    if (currentJump) jumpControl.current?.focus();
+  }, [currentJump]);
   const reviewHint = useId();
   const [search, setSearch] = useState(() => ({ runId: context.run.runId, query: "" }));
   const activeSearch = search.runId === context.run.runId ? search.query : "";
@@ -71,6 +85,39 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     rows.push(item);
     dependencyItems.set(item.workItemId, rows);
   }
+  const isUniqueTarget = (target: TeamWorkItem) => {
+    const matches = dependencyItems.get(target.workItemId);
+    return !stale && matches?.length === 1 && matches[0] === target;
+  };
+
+  const locateDependency = (target: TeamWorkItem) => {
+    if (!isUniqueTarget(target)) return;
+    if (!visibleItems.includes(target)) {
+      setJumpRequest({ runId, items, target });
+      return;
+    }
+    const heading = taskHeadings.current.get(target);
+    if (heading) {
+      heading.focus();
+      setJumpRequest(null);
+    }
+  };
+
+  const dependencyJumpAction = (target: TeamWorkItem) => {
+    if (!inOwner.includes(target)) {
+      if (ownerId) {
+        return { label: "清除负责人筛选", run: () => setOwner({ runId, id: "" }) };
+      }
+      return { label: "清除待验收或受阻筛选", run: () => setFollowUp(null) };
+    }
+    if (!visibleItems.includes(target)) {
+      return { label: "清除搜索", run: () => updateSearch("") };
+    }
+    return { label: "定位依赖任务", run: () => locateDependency(target) };
+  };
+
+  const jumpAction = currentJump && isUniqueTarget(currentJump.target)
+    ? dependencyJumpAction(currentJump.target) : null;
   const acceptanceReceipt = !stale ? teamAcceptanceReceipt(context) : null;
   const grant = context.handoffGrants.find(g => g.fromTaskId === fromId && g.toTaskId === toId);
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
@@ -129,6 +176,14 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         ? "所选负责人不可确认，未展示对应记录。" : "显示 " + visibleItems.length + " / " + inOwner.length + " 项待验收或受阻任务。"}</p>
       : (query || followUpOnly) && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + inOwner.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
     </div>}
+    {currentJump && jumpAction && <section aria-label="依赖任务定位">
+      <p>{currentJump.target.title} · {currentJump.target.workItemId}
+        {!visibleItems.includes(currentJump.target) && "（当前筛选下不可见）"}
+      </p>
+      <button ref={jumpControl} type="button" className="text-btn" onClick={jumpAction.run}>
+        {jumpAction.label}
+      </button>
+    </section>}
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);
@@ -141,7 +196,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         }}>{item.title}</h3><strong>{states[item.state] || item.state}</strong></div>
         <small>{name(item.ownerId)} · {item.kind === 'delivery' ? '交付' : '独立复验'} · 第 {item.round} 轮 · 修订 {item.revision}</small>
         <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>
-        <TeamDependencyPath root={item} items={dependencyItems} stale={stale} />
+        <TeamDependencyPath root={item} items={dependencyItems} stale={stale}
+          onLocate={locateDependency} />
         {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
         {current && <p>{outcomes[current.outcome]}{current.targetVersion ? ' · 版本 ' + current.targetVersion : ''}：{current.summary}</p>}
         {current?.evidenceReference && <p>证据引用：{current.evidenceReference} · {current.accessConfirmed ? '成员确认已取得产物' : '未确认取得产物'}</p>}

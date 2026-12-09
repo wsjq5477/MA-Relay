@@ -1,6 +1,7 @@
 const identifier = /^[a-z][a-z0-9-]{0,46}$/;
 const outputKinds = ["text", "commit", "artifact", "artifact-check"] as const;
 type Output = (typeof outputKinds)[number];
+type StepCondition = { input: number; option: number };
 
 function requireValid(test: unknown): asserts test {
   if (!test) throw new Error("Invalid workflow recipe");
@@ -75,14 +76,15 @@ export function previewWorkflowRecipe(paste: string) {
   requireValid(string(recipe.version, 64).trim().length > 0);
 
   const inputs = new Map(
-    namedRows(recipe.inputs, 32, ["choices"]).map(({ key, row }) => {
+    namedRows(recipe.inputs, 32, ["choices"]).map(({ key, row }, index) => {
       const choices = row.choices === undefined
         ? []
         : list(row.choices, 32).map(choice => string(choice, 160).trim());
       requireValid(choices.every(Boolean) && new Set(choices).size === choices.length);
-      return [key, choices] as const;
+      return [key, { ordinal: index + 1, choices }] as const;
     }),
   );
+
   const roles = new Map(
     namedRows(recipe.roles, 16, ["binding"]).map(({ key, row }) => {
       const binding = row.binding;
@@ -100,6 +102,7 @@ export function previewWorkflowRecipe(paste: string) {
   const dataflowEdges: { from: number; to: number; role: "artifactSource" | "checkedArtifact" }[] = [];
   const outputs = new Set<Output>();
   const stepShapes: { binding: "invoker" | "team"; output: Output | undefined; review: boolean; condition: boolean; exclusive: boolean }[] = [];
+  const stepConditions: (StepCondition | null)[] = [];
   for (const { key, row } of steps) {
     const position = stepShapes.length + 1;
     const role = id(row.role);
@@ -123,13 +126,25 @@ export function previewWorkflowRecipe(paste: string) {
       requireValid(check?.output === "artifact-check" && check.role === role);
       dataflowEdges.push({ from: check.position, to: position, role: "checkedArtifact" });
     }
+    let condition: StepCondition | null = null;
     if (row.when !== undefined) {
       const when = record(row.when, ["input", "equals"]);
       const equals = string(when.equals, 160);
-      requireValid(inputs.get(id(when.input))?.includes(equals));
+      const input = inputs.get(id(when.input));
+      requireValid(input !== undefined);
+      const option = input.choices.indexOf(equals) + 1;
+      requireValid(option > 0);
+      condition = { input: input.ordinal, option };
     }
 
-    stepShapes.push({ binding, output, review: row.reviewBefore === true, condition: row.when !== undefined, exclusive: row.exclusiveInput !== undefined });
+    stepConditions.push(condition);
+    stepShapes.push({
+      binding,
+      output,
+      review: row.reviewBefore === true,
+      condition: condition !== null,
+      exclusive: row.exclusiveInput !== undefined,
+    });
     earlier.set(key, { role, output, position });
     if (output !== undefined) outputs.add(output);
   }
@@ -137,7 +152,8 @@ export function previewWorkflowRecipe(paste: string) {
   dataflowEdges.sort((left, right) => left.to - right.to || left.from - right.from);
   return {
     roleBindings: [...roles.values()],
-    inputChoiceCounts: [...inputs.values()].map(choices => choices.length),
+    inputChoiceCounts: [...inputs.values()].map(({ choices }) => choices.length),
+    stepConditions,
     outputKinds: [...outputs],
     stepCount: steps.length,
     stepShapes,

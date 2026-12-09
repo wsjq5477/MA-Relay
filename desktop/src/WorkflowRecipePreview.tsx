@@ -45,19 +45,72 @@ function compare(before: Preview, after: Preview) {
     });
 }
 
+type Selection = Partial<Record<number, number>>;
+
+function rehearsalStatus(
+  condition: Preview["stepConditions"][number],
+  selected: Selection,
+) {
+  if (condition === null) return "条件符合";
+  const option = selected[condition.input];
+  if (option === undefined) return "待定";
+  return option === condition.option ? "条件符合" : "条件未满足";
+}
+
+function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview }) {
+  const [selected, setSelected] = useState<Selection>({});
+
+  return <details><summary>预演条件分支</summary><section aria-label={`${side}条件预演`}>
+
+    <p>仅判断声明的选项是否匹配，不执行，不判断依赖或产物是否可用。</p>
+    {preview.inputChoiceCounts.map((count, index) => {
+      if (count === 0) return null;
+      const input = index + 1;
+      return <div key={input}>
+        <label>
+          {`输入 ${input}`}
+          <select value={selected[input] ?? ""} onChange={event => {
+            const index = event.currentTarget.selectedIndex;
+            const option = index > 0 && index <= count ? index : undefined;
+            setSelected(current => ({ ...current, [input]: option }));
+          }}>
+            <option value="">未选择</option>
+            {Array.from({ length: count }, (_, index) => {
+              const option = index + 1;
+              return <option key={option} value={option}>{`选项 ${option}`}</option>;
+            })}
+          </select>
+        </label>
+      </div>;
+    })}
+    <ul aria-live="polite">
+      {preview.stepConditions.map((condition, index) =>
+        <li key={index}>{`第 ${index + 1} 步 · ${rehearsalStatus(condition, selected)}`}</li>
+      )}
+    </ul>
+  </section></details>;
+}
+
 export default function WorkflowRecipePreview() {
-  const [panes, setPanes] = useState<Record<Side, Pane>>({ 旧版: null, 新版: null });
+  const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number }>>({
+    旧版: { pane: null, revision: 0 },
+    新版: { pane: null, revision: 0 },
+  });
+
   function setPane(side: Side, pane: Pane) {
-    setPanes(current => ({ ...current, [side]: pane }));
+    setPanes(current => ({
+      ...current,
+      [side]: { pane, revision: current[side].revision + 1 },
+    }));
   }
 
-  const old = panes.旧版;
-  const next = panes.新版;
+  const old = panes.旧版.pane;
+  const next = panes.新版.pane;
   const diff = old && old !== "invalid" && next && next !== "invalid"
     ? compare(old, next)
     : null;
   const dataflowPanes = sides.flatMap(side => {
-    const pane = panes[side];
+    const { pane } = panes[side];
     return pane && pane !== "invalid" ? [{ side, edges: pane.dataflowEdges }] : [];
   });
 
@@ -66,7 +119,7 @@ export default function WorkflowRecipePreview() {
     <section aria-label="工作流离线预览">
       <p>可粘贴一份定义预览，或粘贴旧版和新版比较对应步骤。只比较所列结构，不保存原文，不导入或执行。</p>
       {sides.map(side => {
-        const pane = panes[side];
+        const { pane, revision } = panes[side];
         const result = pane === "invalid" ? null : pane;
         return <fieldset key={side} style={{ minInlineSize: 0 }}>
           <legend>{side}</legend>
@@ -91,6 +144,7 @@ export default function WorkflowRecipePreview() {
             <dt>输入形式</dt><dd>{result.inputChoiceCounts.map(count => count ? `${count} 项选择` : "自由文本").join("、") || "未声明"}</dd>
             <dt>声明产物</dt><dd>{result.outputKinds.map(kind => outputNames[kind]).join("、") || "未声明"}</dd>
           </dl>}
+          {result?.stepConditions.some(Boolean) && <ConditionRehearsal key={revision} side={side} preview={result} />}
         </fieldset>;
       })}
       {diff !== null && <p role="status" aria-label="结构差异">{diff.length

@@ -2655,6 +2655,9 @@ function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullab
     invalid: "序号或时间无效",
   };
   const stageReceipt = allowStageReceipt ? stageDurationReceipt(observedSpans) : null;
+  const intervalJumps = observedSpans.filter(span => allowStageReceipt
+    && visibleRows.filter(row=>row.seq === span.priorSeq).length === 1
+    && visibleRows.filter(row=>row.seq === span.laterSeq).length === 1);
   function focusEvent(seq: number) {
     const row = Array.from(eventList.current?.querySelectorAll<HTMLElement>("[data-timeline-seq]") ?? [])
       .find(element => element.dataset.timelineSeq === String(seq));
@@ -2761,6 +2764,14 @@ function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullab
         <p>只计算原事件时间之间的间隔，不代表实际运行或计费时长。</p>
         <dl>{observedSpans.map(span => <div key={span.name}><dt>{span.name}</dt><dd>{formatObservedSpan(span.millis)}</dd></div>)}</dl>
         {stageReceipt && <TaskStageReceipt text={stageReceipt} />}
+        {!!intervalJumps.length && <div role="group" aria-label="定位阶段端点">
+          {intervalJumps.map(span=><div key={span.name}>
+            <button type="button" className="text-btn" onClick={()=>focusEvent(span.priorSeq)}>定位{span.name}起点</button>
+            <button type="button" className="text-btn" onClick={()=>focusEvent(span.laterSeq)}>定位{span.name}终点</button>
+          </div>)}
+        </div>}
+        {allowStageReceipt && intervalJumps.length < observedSpans.length &&
+          <p>部分端点不在当前筛选或页内，调整后可定位。</p>}
       </details>}
       {!!events.length && !!unresolvedSpans.length && <details className="task-timeline-coverage">
         <summary>查看未计算的阶段间隔</summary>

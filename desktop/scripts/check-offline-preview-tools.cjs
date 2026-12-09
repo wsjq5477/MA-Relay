@@ -83,6 +83,13 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(dataflow).not.toContainText(/SECRET-|release-flow/);
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(input).toHaveValue("");
+  await box.getByText("预演条件分支",{exact:true}).press("Enter");
+  const oldOnly=box.getByRole("region",{name:"旧版条件预演",exact:true});
+  const oldPicker=oldOnly.getByRole("combobox",{name:"输入 1"});
+  await expect(oldOnly).toContainText("第 3 步 · 待定");
+  await oldPicker.selectOption("2");await expect(oldOnly).toContainText("第 3 步 · 条件未满足");
+  await oldPicker.selectOption("1");await expect(oldOnly).toContainText("第 3 步 · 条件符合");
+  await expect(oldOnly).not.toContainText(/alpha|beta|SECRET-/);
   await paste(valid.replace('"schemaVersion":1','"schemaVersion":1,"schemaVersion":1'));
   await expect(box.getByRole("status")).toContainText("无法预览");
   await expect(box).not.toContainText("2 项选择");

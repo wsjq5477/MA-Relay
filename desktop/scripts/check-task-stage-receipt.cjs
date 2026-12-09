@@ -52,6 +52,11 @@ async function checkTaskStageReceipt(browser,url){
   const copy=spans.getByRole("button",{name:"复制阶段间隔",exact:true});
   const field=spans.getByRole("textbox",{name:"阶段间隔摘要",exact:true});
   await expect(copy).toBeVisible();
+  const jump=spans.getByRole("group",{name:"定位阶段端点",exact:true});
+  await jump.getByRole("button",{name:"定位接收到开始起点",exact:true}).press("Enter");
+  await expect(timeline.locator('[data-timeline-seq="1"]')).toBeFocused();
+  await jump.getByRole("button",{name:"定位开始到终态终点",exact:true}).press("Enter");
+  await expect(timeline.locator('[data-timeline-seq="4"]')).toBeFocused();
   await copy.press("Enter");
   const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61000 毫秒","仅根据已记录事件计算，不代表实际运行或计费时长。"].join("\n");
   assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected]);
@@ -62,10 +67,13 @@ async function checkTaskStageReceipt(browser,url){
   outage=true;
   await expect(copy).toHaveCount(0);
   await expect(field).toHaveCount(0);
+  await expect(jump).toHaveCount(0);
   assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected]);
   outage=false;
   await expect(copy).toBeVisible();
-  await timeline.getByRole("combobox",{name:"筛选事件类型",exact:true}).selectOption("activity");
+  await timeline.getByRole("combobox",{name:"筛选事件类型",exact:true}).selectOption("outcomes");
+  await expect(jump).toHaveCount(0);
+  await expect(spans).toContainText("部分端点不在当前筛选或页内");
   await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
   await close();
   await open(1);

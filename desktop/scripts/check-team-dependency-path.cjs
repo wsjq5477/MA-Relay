@@ -40,6 +40,17 @@ async function checkTeamDependencyPath(browser,url){
   await expect(view).toContainText("依赖循环");
   await expect(view).not.toContainText(/must-not-be-visited|重复一|重复二/);
   assert.ok(await view.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  const locate=view.getByRole("button",{name:/定位依赖任务：编译产物/});
+  await expect(view.getByRole("button",{name:/定位依赖任务/})).toHaveCount(1);
+  await locate.press("Enter");
+  const jump=page.getByRole("region",{name:"依赖任务定位",exact:true});
+  const clear=jump.getByRole("button",{name:"清除搜索",exact:true});
+  await expect(clear).toBeFocused();
+  await clear.press("Enter");
+  await jump.getByRole("button",{name:"定位依赖任务",exact:true}).press("Enter");
+  await expect(page.getByRole("heading",{name:"编译产物",exact:true})).toBeFocused();
+  await expect(jump).toHaveCount(0);
+  await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
   outage=true;
   await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
   await expect(view).toContainText("当前工作未重新核对");

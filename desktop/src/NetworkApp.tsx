@@ -1207,7 +1207,7 @@ export default function NetworkApp() {
         />
       )}
       {snapshotReady && page === "relations" && !!data.delegations?.length && data.directory && (
-        <DelegationActivityBoard key={data.directory} data={data} evidence={delegationEvidence}
+        <DelegationActivityBoard key={"delegation-activity:" + data.directory} data={data} evidence={delegationEvidence}
           current={!error && !loading} onOpen={openBookmarkedTask} />
       )}
       {snapshotReady && page === "relations" && !!data.delegations?.length && (

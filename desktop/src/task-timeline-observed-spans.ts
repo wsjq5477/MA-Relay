@@ -12,7 +12,7 @@ type Evidence =
   | { kind: Exclude<EndpointState, "present"> };
 
 type IntervalCoverage =
-  | (Span & { kind: "observed" })
+  | (Span & { kind: "observed"; priorSeq: number; laterSeq: number })
   | { name: string; kind: "endpoints"; prior: EndpointState; later: EndpointState }
   | { name: string; kind: "order" };
 
@@ -43,7 +43,7 @@ export function timelineIntervalCoverage(events: readonly Event[]): IntervalCove
       return { name, kind: "endpoints", prior: prior.kind, later: later.kind };
     }
     if (later.seq <= prior.seq || later.ms < prior.ms) return { name, kind: "order" };
-    return { name, kind: "observed", millis: later.ms - prior.ms };
+    return { name, kind: "observed", millis: later.ms - prior.ms, priorSeq: prior.seq, laterSeq: later.seq };
   }
 
   const accept = evidence("accepted");
