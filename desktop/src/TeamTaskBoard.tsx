@@ -24,6 +24,10 @@ function DependencyEvidence({ references, items }: { references: unknown; items:
 }
 export default function TeamTaskBoard({ context, act, disabled, policyOnly = false, stale = false }: { context: TeamContext; act: Act; disabled: boolean; policyOnly?: boolean; stale?: boolean }) {
   const searchInput = useRef<HTMLInputElement>(null);
+  const ownerInput = useRef<HTMLSelectElement>(null);
+  const [owner, setOwner] = useState({ runId: context.run.runId, id: "" });
+  const ownerId = owner.runId === context.run.runId ? owner.id : "";
+  if (owner.runId !== context.run.runId) setOwner({ runId: context.run.runId, id: "" });
   const taskHeadings = useRef(new Map<TeamWorkItem, HTMLHeadingElement>());
   const reviewHint = useId();
   const [search, setSearch] = useState(() => ({ runId: context.run.runId, query: "" }));
@@ -36,9 +40,14 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const items = context.workItems, runId = context.run.runId, active = context.run.state === 'active' && !context.run.paused;
   const name = (id: string) => context.members.find(a => a.agentId === id)?.name || '已撤权成员';
   const query = activeSearch.trim().toLocaleLowerCase();
-  const exact = query ? items.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
-  const visibleItems = !query ? items : exact.length ? exact : items.filter(item =>
+  const owners = new Map<string, TeamContext["members"][number] | null>();
+  for (const member of context.members) if (member.agentId) owners.set(member.agentId, owners.has(member.agentId) ? null : member);
+  const relevant = (item: TeamWorkItem) => item.state === "review" || item.state === "blocked";
+  const inOwner = !ownerId ? items : stale || !owners.get(ownerId) ? [] : items.filter(item => item.ownerId === ownerId && relevant(item));
+  const scopedExact = query ? inOwner.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
+  const searched = !query ? inOwner : scopedExact.length ? scopedExact : inOwner.filter(item =>
     [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
+  const visibleItems = searched;
   const stateCounts = new Map<string, number>();
   for (const item of items) stateCounts.set(item.state, (stateCounts.get(item.state) ?? 0) + 1);
   const reviewCount = stateCounts.get('review') ?? 0;
@@ -77,9 +86,10 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         {reviewCount > 0 && !context.acceptance && <>
           <button type="button" className="text-btn" aria-describedby={!firstVisibleReview ? reviewHint : undefined} onClick={() => {
             const heading = firstVisibleReview && taskHeadings.current.get(firstVisibleReview);
-            (heading || searchInput.current)?.focus();
+            (heading || (ownerId && !inOwner.some(item => item.state === "review") ? ownerInput.current : searchInput.current))?.focus();
           }}>定位待验收任务</button>
-          {!firstVisibleReview && <p id={reviewHint}>当前搜索隐藏了待验收任务。清除搜索后可定位。</p>}
+          {!firstVisibleReview && <p id={reviewHint}>{ownerId && !inOwner.some(item => item.state === "review")
+            ? "当前负责人范围没有待验收任务，请调整负责人筛选。" : "当前搜索隐藏了待验收任务。清除搜索后可定位。"}</p>}
         </>}
       </>}
     </section>
@@ -89,7 +99,19 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         onKeyDown={event => { if (event.key === "Escape" && activeSearch) {
           event.preventDefault(); event.stopPropagation(); updateSearch("");
         } }} /></label>
-      {query && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + items.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
+      <label>按负责人看待验收或受阻任务
+        <select ref={ownerInput} aria-label="按负责人看待验收或受阻任务" value={ownerId} disabled={stale && !ownerId}
+          onChange={event => setOwner({ runId, id: event.currentTarget.value })}>
+          <option value="">所有任务</option>
+          {ownerId && !owners.get(ownerId) && <option value={ownerId} disabled>所选负责人不可确认</option>}
+          {[...owners].map(([id, member]) => member && <option key={id} value={id}>
+            {member.name || "未命名成员"} · {id}
+          </option>)}
+        </select>
+      </label>
+      {ownerId ? <p role="status">{stale ? "工作记录未刷新，暂不确认负责人范围。" : !owners.get(ownerId)
+        ? "所选负责人不可确认，未展示对应记录。" : "显示 " + visibleItems.length + " / " + inOwner.length + " 项待验收或受阻任务。"}</p>
+      : query && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + items.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
     </div>}
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);

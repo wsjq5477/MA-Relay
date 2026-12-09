@@ -14,6 +14,7 @@ import TeamContextReceipts from './TeamContextReceipts';
 import TeamAutomationSettings from './TeamAutomationSettings';
 import TeamStopStatus, {cancellationLabel} from './TeamStopStatus';
 import NativeTeamNodeSelect, { nativeTeamNodes } from './TeamNativeNodeSelect';
+import TeamRunPicker from './TeamRunPicker';
 
 type Pending = { method: string; params: Record<string, unknown> };
 function readIntent(raw:string):Pending{const value=JSON.parse(raw);if(!value||typeof value.method!=='string'||!value.method.startsWith('team.')||!value.params||typeof value.params!=='object'||Array.isArray(value.params)||typeof value.params.operationId!=='string'||!value.params.operationId.trim()||Object.hasOwn(value.params,'method'))throw Error('Invalid original team intent');return value;}
@@ -273,7 +274,8 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
       {data.teams.length > 0 && <div className="team-stack">{data.teams.map(t => <article className="team-card" key={t.teamId}><h2>{t.name}</h2><p>主智能体：{name(t.leaderId)}</p><p>队员：{t.memberIds.map(name).join('、')}</p><pre>{t.charter || '未填写公共约定'}</pre></article>)}</div>}
     </div>}
     {snapshotReady && tab === 'work' && <>
-      {data.runs.length>0&&<div className="team-run-picker"><label>当前工作<select aria-label="当前工作" value={runId} onChange={e => setRunId(e.target.value)}><option value="">选择工作，或在下方新建</option>{data.runs.map(r => <option key={r.runId} value={r.runId}>{r.name}{r.state === 'completed' ? ' · 已验收' : r.state === 'closed' ? ' · 已归档' : r.state === 'stopping' ? ' · 停止中' : r.paused ? ' · 已暂停' : ''}</option>)}</select></label><button className="btn" disabled={busy} onClick={() => void refresh()}>刷新工作</button></div>}
+      {(data.runs.length > 0 || runId !== "") && <TeamRunPicker runs={data.runs} runId={runId}
+        onSelectRun={setRunId} onRefresh={() => void refresh()} refreshingDisabled={busy} />}
       {!runId && !data.teams.length && (agents.length === 0 ? registryEmpty : <section className="team-card team-onboarding">
         <div>
           <h2>尚未创建小队</h2>

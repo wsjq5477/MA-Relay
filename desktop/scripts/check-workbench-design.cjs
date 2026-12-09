@@ -31,6 +31,8 @@ const { checkTaskTimelineMilestones } = require("./check-task-timeline-milestone
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
 const { checkTeamArtifactProvenance } = require("./check-team-artifact-provenance.cjs");
+const { checkTeamReviewByOwner } = require("./check-team-review-by-owner.cjs");
+const { checkTeamRunPicker } = require("./check-team-run-picker.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -1277,7 +1279,12 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("MCP readiness summary copies allowlisted scoped evidence only, with stale and clipboard fallback checks");
     report.checks.push("Inventory favorites respect exact source pairs, workspace isolation, existing filters and malformed storage");
     await checkTeamAcceptanceReadiness(browser, preview.url);
+    await checkTeamReviewByOwner(browser, preview.url);
+    report.checks.push("Team owner review filters exact membership and never guesses stale or duplicate sources");
+    await checkTeamRunPicker(browser, preview.url);
+    report.checks.push("Team run search and status preserve current selection until an explicit choice");
     await checkTeamArtifactProvenance(browser, preview.url);
+    report.checks.push("Team artifact version comparison limits the input to one task and reports index matches without checking files");
     report.checks.push("Team artifact references disclose the exact historical report without opening paths or using stale context");
     report.checks.push("Team acceptance snapshot separates blockers and review, honors search and reports stale reads without actions");
     report.checks.push("Read-only task details locate the exact Agent; scoped filters and keyboard focus are preserved");

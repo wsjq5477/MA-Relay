@@ -91,3 +91,7 @@
 .team-artifact-sources > li + li { margin-block-start: 8px; }
 .team-artifact-sources summary { min-height: 24px; }
 .team-artifact-report { white-space: pre-wrap; }
+
+ .team-artifact-comparison select { min-width: 0; width: 100%; }
+.team-artifact-comparison-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px),1fr)); gap: 8px; }
+.team-artifact-comparison-values section { border-block-start: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere; }

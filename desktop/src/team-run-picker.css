@@ -1,0 +1,35 @@
+.team-work-chooser,
+.team-work-chooser-fields {
+  display: grid;
+  gap: .75rem;
+  min-inline-size: 0;
+}
+
+.team-work-chooser-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+
+.team-work-chooser label {
+  display: grid;
+  gap: .35rem;
+  min-inline-size: 0;
+}
+
+.team-work-chooser input,
+.team-work-chooser select {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  font: inherit;
+}
+
+.team-work-chooser .team-work-chooser-summary {
+  margin: 0;
+}
+
+.team-work-chooser-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
