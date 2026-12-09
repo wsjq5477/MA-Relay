@@ -1518,3 +1518,13 @@
 .workbench .conversation-locator-controls input { min-width: 0; width: 100%; }
 .workbench .conversation-locator-controls button { justify-self: start; min-height: 24px; }
 .workbench .conversation-locator-controls span { font-size: 13px; color: var(--secondary); }
+
+.audit-metadata-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-block: 4px 7px;
+}
+.audit-metadata-download .workspace-meta { flex: 1 1 16rem; min-width: 0; }
+.audit-metadata-download [role='status'] { flex-basis: 100%; }

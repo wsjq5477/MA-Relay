@@ -19,6 +19,7 @@ const { checkTeamDependencyEvidence } = require("./check-team-dependency-evidenc
 const { checkInventoryAdapterView } = require("./check-inventory-adapter-view.cjs");
 const { checkAuditPresets } = require("./check-audit-presets.cjs");
 const { checkAuditTimeRange } = require("./check-audit-time-range.cjs");
+const { checkAuditMetadataCsv } = require("./check-audit-metadata-csv.cjs");
 const { checkTeamTaskQuickFind } = require("./check-team-task-quick-find.cjs");
 const { checkAgentCapabilityComparison } = require("./check-agent-capability-comparison.cjs");
 const { checkAuditConversationReference } = require("./check-audit-conversation-reference.cjs");
@@ -1294,6 +1295,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Agent capability comparison keeps machine scope, source uncertainty and keyboard independence");
     await checkAuditPresets(browser, preview.url);
     await checkAuditTimeRange(browser, preview.url);
+    await checkAuditMetadataCsv(browser, preview.url);
+    report.checks.push("Audit metadata CSV preserves filtered scope, order and literal IDs beyond one rendered page; no stale downloads");
     report.checks.push("Audit time range keeps exact IDs recoverable and excludes invalid or future records only inside ranges");
     await checkTeamTaskQuickFind(browser, preview.url);
     report.checks.push("Team work item search preserves disclosure state and keeps the underlying work intact");

@@ -36,6 +36,7 @@ import AgentIcon from "./AgentIcon";
 import { AuditComparisonPanel, useAuditComparison } from "./AuditComparison";
 import ConversationLocator from "./ConversationLocator";
 import { formatUtcTimestamp, UtcTimestamp } from "./UtcTimestamp";
+import { downloadExecutionAuditCsv } from "./audit-metadata-csv";
 
 type SourceProps = {
   machineName: (id?: string) => string;
@@ -168,6 +169,7 @@ export interface TasksPageProps extends SourceProps {
   auditControls?: {
     directory?: string;
     compareScope?: string;
+    exportCurrent?: boolean;
     presets?: ReactNode;
     search: string;
     status: ExecutionAuditStatus;
@@ -301,6 +303,9 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
     : matching.filter(row => row.group === filter), [matching, filter]);
   const comparison = useAuditComparison(auditControls?.compareScope ?? directory, tasks, filtered);
   const compareToggle = useRef<HTMLButtonElement>(null);
+  const [downloadNotice, setDownloadNotice] = useState("");
+  const exportScope = JSON.stringify([auditControls?.compareScope, search, filter, range]);
+  const [downloadScope, setDownloadScope] = useState("");
   const shown = filtered.slice(0, limit);
   const remaining = filtered.length - shown.length;
   const hiddenExact = filter === "all" ? 0 : matches.exactCount - matches.exactCounts[filter];
@@ -365,6 +370,17 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
             </button>
           )}
         </div>
+        {auditControls?.exportCurrent !== undefined && <div className="audit-metadata-download">
+          <button className="btn small" type="button" disabled={!auditControls.exportCurrent || filtered.length === 0}
+            onClick={() => {
+              if (!auditControls.exportCurrent || !filtered.length) return;
+              setDownloadScope(exportScope);
+              const saved = downloadExecutionAuditCsv(filtered.map(row => row.task));
+              setDownloadNotice(saved ? `已生成 ${filtered.length} 条任务的 CSV。` : "未生成 CSV，请缩小筛选范围后重试。");
+            }}>导出任务元数据 CSV</button>
+          <span className="workspace-meta">{!auditControls.exportCurrent ? "当前快照未验证，恢复连接后才能导出。" : "仅含任务 ID、状态和更新时间，不含任务内容。"}</span>
+          {auditControls.exportCurrent && downloadScope === exportScope && <span className="workspace-meta" role="status">{downloadNotice}</span>}
+        </div>}
       </div>
       {shown.length ? (
         <div className="audit-records">
