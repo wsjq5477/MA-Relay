@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Modal } from "./App";
 import { sshStageLabel } from "./AddMachineDialog";
 import { formatUtcTimestamp } from "./UtcTimestamp";
@@ -38,6 +38,26 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
   }, [recorded, stale]);
   const display = recorded ?? last;
   const retained = stale || !recorded;
+  const summaryRef = useRef<HTMLTextAreaElement>(null);
+  const copyAttempt = useRef(0);
+  const [copied, setCopied] = useState<{ value: string; success: boolean } | null>(null);
+  const evidence = !display ? "无可显示的记录" : !recorded ? "连接身份无法确认；阶段来自保留记录"
+    : stale ? "上次保留的记录" : "最新读取的记录";
+  const stage = display?.stage && knownStages.has(display.stage) ? display.stage : "unknown";
+  const support = ["SSH 连接诊断", "记录来源：" + evidence, "连接阶段：" + stage].join("\n");
+  const result = copied?.value === support ? copied : null;
+  async function copy(trigger: HTMLButtonElement) {
+    const attempt = ++copyAttempt.current;
+    setCopied(null);
+    let success = true;
+    try { await navigator.clipboard.writeText(support); } catch { success = false; }
+    if (!trigger.isConnected || copyAttempt.current !== attempt || summaryRef.current?.value !== support) return;
+    setCopied({ value: support, success });
+    if (!success && document.activeElement === trigger) {
+      summaryRef.current?.focus();
+      summaryRef.current?.select();
+    }
+  }
   return (
     <Modal title="SSH 连接详情" onClose={onClose}>
       <div className="ssh-connection-inspector">
@@ -51,6 +71,13 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
             <dt>机器上次同步（UTC）</dt><dd>{display.synced ?? "未记录"}</dd>
           </dl>
         ) : <p>没有可显示的原连接详情。</p>}
+        <details className="ssh-diagnostics">
+          <summary>支持诊断摘要</summary>
+          <p>只包含连接阶段和记录来源，不包含地址、凭据或本机路径。</p>
+          <textarea ref={summaryRef} aria-label="可复制的 SSH 诊断摘要" value={support} readOnly rows={4} />
+          <button type="button" className="btn small" onClick={event => void copy(event.currentTarget)}>复制 SSH 诊断摘要</button>
+          <p role="status">{result && (result.success ? "已复制 SSH 诊断摘要。" : "复制失败，请从摘要字段手动复制。")}</p>
+        </details>
       </div>
     </Modal>
   );

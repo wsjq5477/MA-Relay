@@ -444,13 +444,14 @@ export default function NetworkApp() {
     void refreshDetail("conversation");
     void refreshDetail("task");
   }
-  async function refresh(reconnect = false) {
+  async function refresh(reconnect = false, afterManagement = false) {
     if (!reconnect && Date.now() < nextAclRead.current) return;
     if (updating.current) {
-      if (!reconnect) return;
+      if (!reconnect && !afterManagement) return;
       await updating.current;
     }
     if (updating.current || stopping.current || !alive.current) return;
+    if (!reconnect && Date.now() < nextAclRead.current) return;
     updating.current = refreshSnapshot(reconnect);
     try {
       await updating.current;
@@ -588,7 +589,8 @@ export default function NetworkApp() {
   const machineManagement = useMachineManagement(
     data.directory,
     setNotice,
-    refresh,
+    // A periodic read may have started before the management receipt arrived.
+    () => refresh(false, true),
     graphRecovery,
   );
   const [machineDialog, setMachineDialog] = useState<{

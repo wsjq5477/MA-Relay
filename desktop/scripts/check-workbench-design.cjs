@@ -1231,6 +1231,7 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkFirstUseReadiness();
     await checkDelegationPreflight(browser, preview.url);
     await checkSshReadOnlyDetails(browser, preview.url);
+    report.checks.push("SSH support diagnostic copies only safe fixed evidence and preserves retained-state labels");
     report.checks.push("SSH details are read-only, reveal no endpoint secrets, and never adopt a replacement connection");
     report.checks.push("Directed delegation preflight uses saved evidence and fails closed across wire, identity and capability changes");
     await checkAuditNavigation();

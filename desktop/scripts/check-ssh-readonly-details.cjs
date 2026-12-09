@@ -9,6 +9,13 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
  const agent={nodeId:"fixture-good-node",machineId:machine.machineId,name:"合成 Agent",adapter:"codex",online:true,connected:true,status:"connected",executionSupported:true};
  let phase="credentials", snaps=0;
  try{
+  await page.addInitScript(()=>{
+   window.fixtureSshCopies=[]; window.fixtureSshClipboardBlocked=false;
+   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{
+    if(window.fixtureSshClipboardBlocked)throw Error("clipboard denied");
+    window.fixtureSshCopies.push(text);
+   }}});
+  });
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
    const req=route.request(),u=new URL(req.url());
@@ -46,7 +53,7 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
   await expect(close).toBeFocused();
   await expect(dialog.getByText(/等待输入凭据/).first()).toBeVisible();
   await expect(dialog.getByText("0.6.0-alpha.76",{exact:true})).toBeVisible();
-  await expect(dialog.locator("input,textarea")).toHaveCount(0);
+  await expect(dialog.locator("input,textarea:not([readonly])")).toHaveCount(0);
   assert.doesNotMatch(await dialog.innerText(),/fixture-secret/);
   assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   if(process.env.SSH_DETAIL_SCREENSHOT)await dialog.screenshot({path:process.env.SSH_DETAIL_SCREENSHOT});
@@ -55,13 +62,29 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
    await page.getByRole("button",{name:"刷新数据",exact:true}).evaluate(el=>el.click());
    await expect.poll(()=>snaps).toBeGreaterThan(before);
   }
+  await dialog.getByText("支持诊断摘要",{exact:true}).press("Enter");
+  const field=dialog.getByRole("textbox",{name:"可复制的 SSH 诊断摘要",exact:true});
+  const copy=dialog.getByRole("button",{name:"复制 SSH 诊断摘要",exact:true});
+  const expected="SSH 连接诊断\n记录来源：最新读取的记录\n连接阶段：needs_credentials";
+  await expect(field).toHaveValue(expected);
+  await copy.press("Enter");
+  await expect(dialog.getByText("已复制 SSH 诊断摘要。",{exact:true})).toBeVisible();
+  assert.deepEqual(await page.evaluate(()=>window.fixtureSshCopies),[expected]);
+  assert.doesNotMatch(expected,/fixture-secret|fixture-connection|0\.6\.0/);
+  await page.evaluate(()=>{window.fixtureSshClipboardBlocked=true;});
+  await copy.press("Enter");
+  await expect(field).toBeFocused();
+  assert.ok(await field.evaluate(el=>el.selectionStart===0&&el.selectionEnd===el.value.length));
   await update("stale");
+  await expect(field).toHaveValue(/上次保留的记录/);
   await expect(dialog.getByText(/上次|保留|未能刷新/).first()).toBeVisible();
   await update("ready");
   await expect(dialog.getByText("0.6.1",{exact:true})).toBeVisible();
   await update("replaced");
   await expect(dialog.getByText(/身份|来源|记录已改变/).first()).toBeVisible();
   await expect(dialog.getByText("9.9.9",{exact:true})).toHaveCount(0);
+  await expect(field).toHaveValue(/连接身份无法确认；阶段来自保留记录/);
+  await expect(field).toHaveValue(/连接阶段：online/);
   await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
   await expect(summary).toBeFocused();
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
