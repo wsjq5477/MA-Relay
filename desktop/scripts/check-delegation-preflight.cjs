@@ -59,7 +59,9 @@ async function checkDelegationPreflight(browser,origin){
    if(expected!==ready)await expect(status).not.toContainText(ready);
   }
   await update("disabled","已保存授权未启用");
+  await expect(status).toContainText("请授权管理者核对并按需启用");
   await update("reverse","反向授权已启用");
+  await expect(status).toContainText("核对主、子 Agent 是否选反");
   await update("legacy","授权关系待核对");
   await update("duplicated-relation","多条授权关系");
   await update("capability","接收委派能力当前不可用");
@@ -67,7 +69,9 @@ async function checkDelegationPreflight(browser,origin){
   await expect(target.locator("option:checked")).toHaveText("原选择已不可用");
   await update("pending","授权关系待核对");
   await update("offline","快照当前不可确认");
+  await expect(status).toContainText("重新读取当前快照");
   await update("forward",ready);
+  await expect(status).not.toContainText("下一步：");
   assert.deepEqual(other,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

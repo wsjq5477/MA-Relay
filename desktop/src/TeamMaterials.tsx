@@ -53,7 +53,12 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
   </details>;
 }
 
-export default function TeamMaterials({ runId, workContext }: { runId: string; workContext?: TeamContext }) {
+type TeamMaterialsProps = { runId: string; workContext?: TeamContext };
+export default function TeamMaterials(props: TeamMaterialsProps) {
+  return <TeamMaterialsForRun key={props.runId} {...props} />;
+}
+
+function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
   const [open, setOpen] = useState(false), [index, setIndex] = useState<Materials | null>(null);
   const [busy, setBusy] = useState(false), [reading, setReading] = useState(false);
   const [notice, setNotice] = useState(''), [error, setError] = useState(''), [readAt, setReadAt] = useState('');
@@ -67,7 +72,7 @@ export default function TeamMaterials({ runId, workContext }: { runId: string; w
     setBusy(true); setError(''); setNotice(''); setIndex(null); setChosen(null); setDocument(null); setReading(false);
     try {
       const value = await call<Materials>('team.materials', { runId, ...(next ? { documentAfter: next } : {}) });
-      if (value.run?.runId !== runId || value.schema !== 1 || value.readOnly !== true || typeof value.markdown !== 'string')
+      if (value?.run?.runId !== runId || value.schema !== 1 || value.readOnly !== true || typeof value.markdown !== 'string' || !Array.isArray(value.documents?.items) || !Array.isArray(value.artifacts))
         throw new Error('后台未返回本工作的材料索引，请升级后台后重试。');
       if (!alive.current || seq !== generation.current) return;
       setIndex(value); setCursor(next); setBack(previous); setReadAt(new Date().toISOString());
@@ -99,6 +104,11 @@ export default function TeamMaterials({ runId, workContext }: { runId: string; w
   }
   const source = workContext?.run.runId === runId && index?.run.runId === runId &&
     Array.isArray(workContext.workItems) ? workContext.workItems : null;
+  const indexedOrigins = index?.artifacts.map(row => source ? artifactOrigin(source, row) : null) ?? [];
+  const exactSources = new Set(indexedOrigins.flatMap(origin => origin?.report
+    ? [JSON.stringify([origin.item.workItemId, origin.report.reportId])] : []));
+  const countTotal = index?.documents.total;
+  const totalKnown = index && Number.isSafeInteger(countTotal) && countTotal! >= index.documents.items.length;
   return <section className="team-card team-materials" aria-label="公共材料阅读">
     <div className="team-row"><div><h2>公共材料</h2><p className="team-meta">按需读取工作索引和指定文档版本，复制或下载为 Markdown。</p></div>
       <button className="btn small" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !index && !busy) void load(); }}>{open ? '收起材料索引' : '打开材料索引'}</button></div>
@@ -111,7 +121,12 @@ export default function TeamMaterials({ runId, workContext }: { runId: string; w
       {error && <p className="notice-banner" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
       {index && <>
-        <p className="team-meta">读取于 {time(readAt)} · 文档共 {index.documents.total} 份，本页 {index.documents.items.length} 份；刷新从首页重新读取。</p>
+        <p className="team-meta">读取于 {time(readAt)} · 刷新从首页重新读取。</p>
+        <section aria-label="材料交接概览">
+          <p className="team-meta">共享文档：本页 {index.documents.items.length} 份，{totalKnown ? '共 '+countTotal+' 份' : '总数未确认'}</p>
+          <p className="team-meta">索引中的产物引用：{index.artifacts.length} 条（未检查文件可达性）</p>
+          <p className="team-meta">{source ? '可核对的独立产出报告：'+exactSources.size+' 份' : '当前工作记录未确认，暂不统计产出报告。'}</p>
+        </section>
         <div className="team-material-documents">{index.documents.items.map(d => <article key={d.documentId}><h3>{d.title}</h3><span className="team-meta">索引指定第 {d.revision} 版</span><button className="btn small" disabled={busy || reading} onClick={() => void read(d, d.revision)} aria-label={'阅读文档：' + d.title}>阅读此版本</button></article>)}</div>
         {!index.documents.items.length && <p>本页没有共享文档。</p>}
         <nav className="team-actions" aria-label="材料文档分页"><button className="btn small" disabled={busy || !back.length} onClick={() => void load(back.at(-1), back.slice(0, -1))}>上一页文档</button><button className="btn small" disabled={busy || !index.documents.hasMore || !index.documents.next} onClick={() => void load(index.documents.next!, [...back, cursor])}>下一页文档</button></nav>
@@ -119,7 +134,7 @@ export default function TeamMaterials({ runId, workContext }: { runId: string; w
           <summary>当前产物引用（未检查可达性）</summary>
           {!source && <p role="status">当前工作记录未确认，暂无法核对产物来源。</p>}
           <ul className="team-artifact-sources">{index.artifacts.map((row, position) => {
-            const origin = source ? artifactOrigin(source, row) : null;
+            const origin = indexedOrigins[position] ?? null;
             return <li key={JSON.stringify([row.workItemId, row.artifactId, row.version, position])}>
               <p>{row.version} · {row.reference}</p>
               {origin ? <details key={origin.report?.reportId ?? "task-only"}>

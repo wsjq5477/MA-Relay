@@ -45,6 +45,12 @@ async function checkTeamArtifactProvenance(browser,url) {
     const panel=team.getByRole("region",{name:"公共材料阅读",exact:true});
     await panel.getByRole("button",{name:"打开材料索引",exact:true}).press("Enter");
     await panel.getByText("当前产物引用（未检查可达性）",{exact:true}).press("Enter");
+    const handoff=panel.getByRole("region",{name:"材料交接概览",exact:true});
+    await expect(handoff).toContainText("本页 0 份，共 0 份");
+    await expect(handoff).toContainText("索引中的产物引用：3 条");
+    await expect(handoff).toContainText("可核对的独立产出报告：1 份");
+    await expect(handoff).not.toContainText("E:/only-synthetic");
+    assert.ok(await handoff.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     const refs=panel.locator(".team-artifact-sources > li");
     await expect(refs).toHaveCount(3);
     const exact=refs.nth(0);
@@ -74,6 +80,9 @@ async function checkTeamArtifactProvenance(browser,url) {
     stale=true;
     await team.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
     await expect(panel.getByText("当前工作记录未确认，暂无法核对产物来源。",{exact:true})).toBeVisible();
+    await expect(handoff).toContainText("暂不统计产出报告");
+    await expect(handoff).not.toContainText("可核对的独立产出报告：1 份");
+    await expect(handoff).toContainText("索引中的产物引用：3 条");
     await expect(panel.getByText("第一版的交付结果",{exact:true})).toHaveCount(0);
     await expect(comparison).toHaveCount(0);
     assert.equal(materialReads,1);

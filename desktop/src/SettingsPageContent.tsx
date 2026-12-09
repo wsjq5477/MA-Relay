@@ -1,4 +1,5 @@
 import AcpBundlePeek from "./AcpBundlePeek";
+import MemoryManifestPreview from "./MemoryManifestPreview";
 import WorkflowRecipePreview from "./WorkflowRecipePreview";
 import { useEffect, useRef } from "react";
 import { CheckCheck, Circle, History, Monitor, Palette, Power, RefreshCw, ShieldCheck } from "lucide-react";
@@ -353,6 +354,7 @@ export default function SettingsPage({
           <h2>本机离线检查</h2>
           <AcpBundlePeek />
           <WorkflowRecipePreview />
+          <MemoryManifestPreview />
         </section>
       </div>
     </section>

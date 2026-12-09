@@ -39,41 +39,71 @@ function uniqueById<T>(
   return byId;
 }
 
+type PreflightIssue = {
+  message: string;
+  action: string;
+};
+
 function blockers(
   props: Props,
   source: AgentNode | undefined,
   target: AgentNode | undefined,
-): string[] {
+): PreflightIssue[] {
   if (props.readState === "stale") {
-    return ["协调端快照当前不可确认。"];
+    return [{
+      message: "协调端快照当前不可确认。",
+      action: "检查协调端连接，重新读取当前快照后再核对原选择。",
+    }];
   }
   if (!source || !target) {
-    return ["所选 Agent 的节点、所属机器或显示名称无法唯一确认。"];
+    return [{
+      message: "所选 Agent 的节点、所属机器或显示名称无法唯一确认。",
+      action: "核对机器筛选、机器在线状态和重名项，再从列表中重新选择。",
+    }];
   }
   if (source.nodeId === target.nodeId) {
-    return ["请选择两个不同的 Agent。"];
+    return [{
+      message: "请选择两个不同的 Agent。",
+      action: "在子 Agent 列表中选择另一个节点。",
+    }];
   }
 
-  const issues: string[] = [];
+  const issues: PreflightIssue[] = [];
   if (props.readState !== "current" || !props.relations) {
-    issues.push("已保存的授权关系待核对。");
+    issues.push({
+      message: "已保存的授权关系待核对。",
+      action: "重新读取已保存的授权，核对主 Agent 与子 Agent 的对应关系。",
+    });
   } else {
     const forward = props.relations.filter(relation =>
       relation.leaderId === source.nodeId && relation.memberIds.includes(target.nodeId),
     );
     if (forward.length > 1) {
-      issues.push("此方向匹配多条授权关系，待核对。");
+      issues.push({
+        message: "此方向匹配多条授权关系，待核对。",
+        action: "逐条核对这对节点的同向记录，请授权管理者确认并处理重复项。",
+      });
     } else if (forward.length === 1) {
-      if (forward[0]?.enabled !== true) issues.push("此方向的已保存授权未启用。");
+      if (forward[0]?.enabled !== true) {
+        issues.push({
+          message: "此方向的已保存授权未启用。",
+          action: "请授权管理者核对并按需启用这条同向记录，保存后复查。",
+        });
+      }
     } else {
       const reverseEnabled = props.relations.some(relation =>
         relation.enabled === true &&
         relation.leaderId === target.nodeId &&
         relation.memberIds.includes(source.nodeId),
       );
-      issues.push(reverseEnabled
-        ? "此方向无已保存授权，反向授权已启用。"
-        : "此方向无已保存授权。");
+      issues.push({
+        message: reverseEnabled
+          ? "此方向无已保存授权，反向授权已启用。"
+          : "此方向无已保存授权。",
+        action: reverseEnabled
+          ? "核对主、子 Agent 是否选反。若当前方向符合预期，请授权管理者保存该方向的授权。"
+          : "请授权管理者核对所选节点，并按需保存从主 Agent 到子 Agent 的授权。",
+      });
     }
   }
 
@@ -84,14 +114,25 @@ function blockers(
 
   for (const [node, role, gate, capability, capabilityLabel] of roles) {
     if (node.online !== true || node.connected !== true) {
-      issues.push(`${role} 当前离线或未接入。`);
+      issues.push({
+        message: `${role} 当前离线或未接入。`,
+        action: `检查${role}所在机器和节点连接，恢复接入后复查。`,
+      });
     } else if (props.blocked(node)) {
-      issues.push(`${role} 的原操作待核对或仍在运行。`);
+      issues.push({
+        message: `${role} 的原操作待核对或仍在运行。`,
+        action: `使用${role}原请求的 requestId 或 operationId 查询状态，确认结果后复查。`,
+      });
     } else if (!gate(node)) {
       const executable = canExecuteNode(node);
       const value = connectionCapability(node, executable ? capability : "execution");
       const label = executable ? capabilityLabel : "执行能力";
-      issues.push(`${role} 的${label}${value === false ? "当前不可用" : "未确认"}。`);
+      issues.push({
+        message: `${role} 的${label}${value === false ? "当前不可用" : "未确认"}。`,
+        action: value === false
+          ? `如需更换${role}，选用已确认具备${label}的节点，并核对新组合的已保存授权。`
+          : `检查${role}的接入方式和能力上报，待快照确认${label}后复查。`,
+      });
     }
   }
   return issues;
@@ -153,7 +194,7 @@ export function DelegationPreflight(props: Props) {
       <div role="status">
         {issues ? (
           issues.length ? (
-            <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+            <ul>{issues.map(({message,action}) => <li key={message}>{message} <span>下一步：{action}</span></li>)}</ul>
           ) : (
             <p>当前快照中，此方向已有启用的授权，且双方已接入并具备所需能力。</p>
           )
