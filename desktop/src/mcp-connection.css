@@ -404,3 +404,6 @@
     animation: none;
   }
 }
+
+.mcp-readiness-copy textarea { box-sizing: border-box; width: 100%; min-width: 0; margin: 6px 0; resize: vertical; }
+.mcp-readiness-copy p { overflow-wrap: anywhere; }

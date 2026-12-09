@@ -28,6 +28,7 @@ import {
   mcpDisplayMessage,
 } from "./mcp-connection-view";
 import type { AgentNode, McpStatus } from "./types";
+import McpReadinessCopy from "./McpReadinessCopy";
 
 const summaryTitles = {
   unconfigured: "尚未配置 Bridge MCP",
@@ -88,7 +89,8 @@ export default function McpConnectionSettings({
   initialStatus?: McpStatus;
   advancedChildren?: ReactNode;
 }) {
-  const [status, setStatus] = useState<McpStatus | null>(initialStatus ?? null);
+  const [statusRead, setStatusRead] = useState<{ value: McpStatus | null; source: string | null }>(() => ({ value: initialStatus ?? null, source: null }));
+  const status = statusRead.value;
   const [profile, setProfile] = useState(initialStatus?.profile ?? "");
   const [notice, setNotice] = useState(""),
     [error, setError] = useState("");
@@ -110,6 +112,10 @@ export default function McpConnectionSettings({
     node.adapter,
     profile,
   ]);
+  const evidenceRevision = useRef({ source, revision: 0 });
+  if (evidenceRevision.current.source !== source) evidenceRevision.current = { source, revision: evidenceRevision.current.revision + 1 };
+  const evidenceSource = JSON.stringify([source, evidenceRevision.current.revision]);
+  const setStatus = (value: McpStatus | null) => setStatusRead({ value, source: evidenceSource });
   const current = useRef(source);
   current.current = source;
   const boundary = connectionCapability(node, "nativeMcpConfig"),
@@ -166,7 +172,7 @@ export default function McpConnectionSettings({
     }
   }
   useEffect(() => {
-    setStatus(initialStatus ?? null);
+    setStatusRead({ value: initialStatus ?? null, source: null });
     setNotice("");
     setError("");
     // Each source owns its status read; a late old response cannot replace it.
@@ -717,6 +723,8 @@ export default function McpConnectionSettings({
               )}
             </details>
             {advancedChildren}
+            <McpReadinessCopy key={evidenceSource} status={statusRead.source === evidenceSource && status && status.nodeId === node.nodeId
+              && status.adapter === node.adapter ? status : null} now={now} />
           </div>
         </details>
       </div>

@@ -1,4 +1,5 @@
 import { formatExecutionAuditReceipt } from "./audit-receipt";
+import { timelineMilestones } from "./task-timeline-milestones";
 import {
   useState,
   useEffect,
@@ -2621,7 +2622,7 @@ function timelineRows(
     ) {
       return [];
     }
-    return [{ seq, timestamp, label, text }];
+    return [{ seq, timestamp, kind, label, text }];
   });
 }
 
@@ -2638,6 +2639,26 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
   if (currentPage !== page) setPage(currentPage);
   const start = currentPage * TIMELINE_PAGE_SIZE;
   const visibleRows = rows.slice(start, start + TIMELINE_PAGE_SIZE);
+  const pendingJump = useRef<number | null>(null);
+  const eventList = useRef<HTMLDivElement>(null);
+  const milestones = useMemo(() => timelineMilestones(rows), [rows]);
+  function focusEvent(seq: number) {
+    const row = Array.from(eventList.current?.querySelectorAll<HTMLElement>("[data-timeline-seq]") ?? [])
+      .find(element => element.dataset.timelineSeq === String(seq));
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+  useEffect(() => {
+    const seq = pendingJump.current;
+    if (seq === null) return;
+    const matches = rows.filter(row => row.seq === seq);
+    if (matches.length !== 1) { pendingJump.current = null; return; }
+    const index = rows.findIndex(row => row.seq === seq);
+    const toPage = Math.floor(index / TIMELINE_PAGE_SIZE);
+    if (toPage !== currentPage) { setPage(toPage); return; }
+    pendingJump.current = null;
+    focusEvent(seq);
+  }, [currentPage, rows]);
 
   return (
     <section className="task-timeline" aria-label="执行事件">
@@ -2647,6 +2668,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
             aria-label="筛选事件类型"
             value={filter}
             onChange={(e) => {
+              pendingJump.current = null;
               setFilter(e.target.value as TimelineFilter);
               setPage(0);
             }}
@@ -2662,6 +2684,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
             placeholder="搜索工具名、事件类型或说明…"
             value={search}
             onChange={(e) => {
+              pendingJump.current = null;
               setSearch(e.target.value);
               setPage(0);
             }}
@@ -2671,6 +2694,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
               type="button"
               className="btn small"
               onClick={() => {
+                pendingJump.current = null;
                 setFilter("all");
                 setSearch("");
                 setPage(0);
@@ -2719,10 +2743,18 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
           </button>
         </div>
       )}
+      {milestones.length > 0 && <div className="task-timeline-controls" role="group" aria-label="执行里程碑">
+        {milestones.map(({ index, label, seq }) => <button type="button" key={seq} className="btn small"
+          onClick={() => {
+            const toPage = Math.floor(index / TIMELINE_PAGE_SIZE);
+            if (toPage === currentPage) focusEvent(seq);
+            else { pendingJump.current = seq; setPage(toPage); }
+          }}>{label}</button>)}
+      </div>}
       {visibleRows.length > 0 && (
-        <div className="event-list">
+        <div className="event-list" ref={eventList}>
           {visibleRows.map(({ seq, timestamp, label, text }) => (
-            <div className="event" key={seq}>
+            <div className="event" key={seq} tabIndex={-1} data-timeline-seq={seq}>
               <span className="event-dot" />
               <div>
                 <small>{time(timestamp)} · {label}</small>

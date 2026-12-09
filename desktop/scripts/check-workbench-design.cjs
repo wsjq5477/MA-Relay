@@ -26,6 +26,9 @@ const { checkConversationLocator } = require("./check-conversation-locator.cjs")
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
 const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
+const { checkInventoryFavorites } = require("./check-inventory-favorites.cjs");
+const { checkTaskTimelineMilestones } = require("./check-task-timeline-milestones.cjs");
+const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
 const { checkTeamArtifactProvenance } = require("./check-team-artifact-provenance.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
@@ -1267,6 +1270,12 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkAgentAuditScope(browser, preview.url);
     await checkAuditComparison(browser, preview.url);
     await checkOriginalAgentNavigation(browser, preview.url);
+    await checkInventoryFavorites(browser, preview.url);
+    await checkTaskTimelineMilestones(browser, preview.url);
+    report.checks.push("Timeline jumps focus only recorded milestones across pages without changing the current filter");
+    await checkMcpReadinessCopy(browser, preview.url);
+    report.checks.push("MCP readiness summary copies allowlisted scoped evidence only, with stale and clipboard fallback checks");
+    report.checks.push("Inventory favorites respect exact source pairs, workspace isolation, existing filters and malformed storage");
     await checkTeamAcceptanceReadiness(browser, preview.url);
     await checkTeamArtifactProvenance(browser, preview.url);
     report.checks.push("Team artifact references disclose the exact historical report without opening paths or using stale context");

@@ -18,6 +18,7 @@ import { sshStageLabel, sshTransferSize } from "./AddMachineDialog";
 import { time } from "./api";
 import AgentIcon from "./AgentIcon";
 import AgentCapabilityComparison from "./AgentCapabilityComparison";
+import { favoriteKey, useInventoryFavorites } from "./inventory-favorites";
 import {sshNodeState} from './ssh-node-state';
 import { toolLabel } from "./agent-tools";
 import {canExecuteNode,connectionCapabilitySummary,dshServicePendingLabel} from "./connection-capabilities";
@@ -146,6 +147,22 @@ function inventoryAdapter(node: AgentNode): AdapterOption {
 
 export default function MachineInventory(props: Props) {
   const located = props.locatedAgent;
+  const favorites = useInventoryFavorites(props.directory);
+  const favoriteButton = useRef<HTMLButtonElement>(null);
+  const [favoriteView, setFavoriteView] = useState({ directory: props.directory, filtered: false });
+  useEffect(() => {
+    if (favoriteView.directory !== props.directory) setFavoriteView({ directory: props.directory, filtered: false });
+  }, [favoriteView.directory, props.directory]);
+  const onlyFavorites = !located && !favorites.unavailable && favoriteView.directory === props.directory && favoriteView.filtered;
+  const favoriteKeys = new Set(favorites.favorites.map(favoriteKey));
+  const pairCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of props.nodes) {
+      const key = favoriteKey(node);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [props.nodes]);
   const locationRef = useRef<HTMLElement>(null);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const effectiveAttention = !located && attentionOnly;
@@ -164,6 +181,7 @@ export default function MachineInventory(props: Props) {
     props.directory,
     props.filter,
     adapterFilter.value,
+    onlyFavorites,
   ]);
   const [reveal, setReveal] = useState(() => ({key: revealKey, limits: new Map<string, number>()}));
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
@@ -274,6 +292,7 @@ export default function MachineInventory(props: Props) {
       const scoped = owned
         .filter((node) => {
           if (located) return node.machineId === located.machineId && node.nodeId === located.nodeId;
+          if (onlyFavorites && (!favoriteKeys.has(favoriteKey(node)) || node.supersededBy || pairCounts.get(favoriteKey(node)) !== 1)) return false;
           const adapter = inventoryAdapter(node);
           if (adapterActive && adapter.value !== adapterFilter.value) {
             return false;
@@ -302,7 +321,7 @@ export default function MachineInventory(props: Props) {
         owned,
         scoped,
         attention,
-        matches: matchesMachine || scoped.length > 0,
+        matches: onlyFavorites ? scoped.length > 0 : matchesMachine || scoped.length > 0,
       };
     })
     .filter((group) => group.matches);
@@ -401,6 +420,10 @@ export default function MachineInventory(props: Props) {
             待设置或异常
           </button>
         </div>
+        <button type="button" className="btn small" ref={favoriteButton} aria-pressed={onlyFavorites}
+          disabled={favorites.unavailable} onClick={() => setFavoriteView({directory: props.directory, filtered: !onlyFavorites})}>仅显示收藏</button>
+        {favorites.message && <p role="status">{favorites.message}</p>}
+        {props.directory && favorites.unavailable && <p>本机收藏不可读，未修改原记录。</p>}
         <p role="status">
           显示 {mountedCount} / {scopeCount} 个 Agent，
           {mountedCount < matchingCount && <>匹配 {matchingCount} 个，</>}
@@ -415,7 +438,8 @@ export default function MachineInventory(props: Props) {
       {!props.machineScopeUnavailable && adapterEmpty && (
         <p className="inventory-status-source" role="status">当前类型筛选没有匹配的 Agent。选择「全部适配器」可查看其他类型。</p>
       )}
-      {!props.machineScopeUnavailable && !adapterEmpty && !groups.length && (
+      {onlyFavorites && !props.machineScopeUnavailable && !adapterEmpty && !groups.length && <p role="status">当前机器范围和筛选下没有收藏的 Agent。</p>}
+      {!onlyFavorites && !props.machineScopeUnavailable && !adapterEmpty && !groups.length && (
         <div className="ui-empty inventory-empty" role={attentionOnly ? undefined : "status"}>
           {attentionOnly || query ? <Search size={26} /> : <Monitor size={26} />}
           <h2>
@@ -750,6 +774,12 @@ export default function MachineInventory(props: Props) {
                             <MoreHorizontal size={18} />
                           </summary>
                           <div className="inventory-menu-content">
+                            {!favorites.unavailable && !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1 && <button
+                              type="button" disabled={props.stale} aria-pressed={favoriteKeys.has(favoriteKey(node))}
+                              onClick={() => {
+                                const wasFavorite=favoriteKeys.has(favoriteKey(node));
+                                if(favorites.toggle(node) && wasFavorite && onlyFavorites) favoriteButton.current?.focus();
+                              }}>{favoriteKeys.has(favoriteKey(node)) ? "取消收藏 Agent" : "收藏 Agent"}</button>}
                             {props.openAgentAudit && node.machineId && node.nodeId && <button
                               type="button" onClick={() => props.openAgentAudit?.(node, machine.name)}>
                               查看该 Agent 的执行审计
