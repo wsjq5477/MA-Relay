@@ -2,6 +2,7 @@
 const { checkConversationMachineScope } = require("./check-conversation-machine-scope.cjs");
 const { checkTaskSource } = require("./check-task-source.cjs");
 const { checkOriginalDelegation } = require("./check-original-delegation.cjs");
+const { checkDelegationHistory } = require("./check-delegation-history.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -1549,6 +1550,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTaskSource(browser, preview.url);
     report.checks.push("Source-less retained task details stay local; explicit original-machine reads still work");
     await checkOriginalDelegation(browser, preview.url);
+    await checkDelegationHistory(browser, preview.url);
+    report.checks.push("Recent delegation search and status filter preserve exact original-task evidence and make no writes");
     report.checks.push("Recent delegation never picks an ambiguous original task; exact receipts keep the original machine");
     report.checks.push("Original conversation selection and task navigation preserve machine identity across duplicate IDs and missing original");
   }
@@ -1735,7 +1738,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await delegated.getByRole("button", { name: "关闭任务详情" }).click();
     report.checks.push("First delegation advances only on matching original success and opens the original read-only request");
     await navigate("关系与授权");
-    const saved = page.locator(".graph-saved-relations");
+    const saved = page.locator(".graph-saved-relations:visible");
+    await expect(saved).toHaveCount(1);
     const disclosure = saved.locator("summary");
     await disclosure.focus();
     await disclosure.press("Enter");

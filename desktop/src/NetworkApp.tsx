@@ -1,4 +1,5 @@
 import { DelegationPreflight } from "./DelegationPreflight";
+import DelegationHistory from "./DelegationHistory";
 import { AuditPresetControls } from "./AuditPresetControls";
 import { findTeamOriginalTask } from "./team-original-task";
 import { SshConnectionDetails, selectSshDetails, type SshDetailsSelection } from "./SshConnectionDetails";
@@ -13,7 +14,7 @@ import {
   ArrowRight,
   Check,
 } from "lucide-react";
-import { bridge, call, invoke, isVerificationConversation, isVerificationTask, labels } from "./api";
+import { bridge, call, invoke, isVerificationConversation, isVerificationTask } from "./api";
 import { TaskDetail } from "./App";
 import DaemonDialog, {
   type BlockedOperationResult,
@@ -1158,30 +1159,9 @@ export default function NetworkApp() {
         />
       )}
       {snapshotReady && page === "relations" && !!data.delegations?.length && (
-        <section className="network-topology" aria-label="最近委派">
-          <h2>最近委派</h2>
-          {data.delegations.slice().reverse().map(delegation => {
-            const resolved = delegationEvidence.original(delegation);
-            const original = resolved?.state === "matched" ? resolved.task : undefined;
-            return (
-              <button className="network-delegation" key={delegation.delegationId}
-                disabled={!original}
-                onClick={() => {
-                  if (!original) return;
-                  setPage("board");
-                  void openTask(original);
-                }}
-              >
-                <strong>{nodeName(delegation.leaderId)} → {nodeName(delegation.memberId)}</strong>
-                <span>{delegation.message}</span>
-                <small>{original ? labels[original.status]
-                  : resolved?.state === "ambiguous" ? "无法确认原任务归属"
-                  : delegation.state === "pending" ? "待委派"
-                    : delegation.state === "rejected" ? "委派未接收" : "原任务未读取"}</small>
-              </button>
-            );
-          })}
-        </section>
+        <DelegationHistory key={data.directory} delegations={data.delegations} evidence={delegationEvidence}
+          nodeName={nodeName} stale={!!error}
+          open={(original) => { setPage("board"); void openTask(original); }} />
       )}
       {snapshotReady && page === "board" && (
         <TasksPage
