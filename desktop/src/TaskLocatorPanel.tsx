@@ -1,0 +1,60 @@
+import { useEffect, useRef, useState } from "react";
+import { resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
+import { decodeTaskLocator, encodeTaskLocator, maxTaskLocatorLength } from "./task-locator";
+import type { Task } from "./types";
+
+export default function TaskLocatorPanel({ directory, current, tasks, selected, onOpen }: {
+  directory: string; current: boolean; tasks: readonly Task[];
+  selected: AuditBookmark | null; onOpen: (value: AuditBookmark) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [notice, setNotice] = useState("");
+  const [feedback, setFeedback] = useState<{ code: string; good: boolean } | null>(null);
+  const copyField = useRef<HTMLTextAreaElement>(null);
+  const attempt = useRef(0);
+  const code = current && selected && resolveAuditBookmark(selected, directory, tasks) ? encodeTaskLocator(selected) : null;
+  const result = feedback?.code === code ? feedback : null;
+  const previousSelected = useRef<AuditBookmark | null>(null);
+  useEffect(() => {
+    if (selected === previousSelected.current) return;
+    previousSelected.current = selected;
+    if (selected && code) copyField.current?.focus();
+  }, [selected, code]);
+  return <section className="task-locator-panel" aria-label="任务定位码">
+    <p>只含当前任务的机器、节点、任务、请求、执行和会话 ID，不含目录、提示词或结果。在有权读取原记录的工作区中使用，不会重新派发任务。</p>
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (!current) return;
+      const identity = decodeTaskLocator(input, directory);
+      if (!identity) { setNotice("任务定位码格式无效。"); return; }
+      if (!resolveAuditBookmark(identity, directory, tasks)) {
+        setNotice("当前筛选范围内不能唯一核对这条任务。可切换到全部机器后再试。");
+        return;
+      }
+      setNotice("");
+      onOpen(identity);
+    }}>
+      <label>粘贴任务定位码<textarea rows={2} value={input} spellCheck={false} onChange={event => {
+        const value = event.currentTarget.value;
+        const tooLong = value.length > maxTaskLocatorLength;
+        setInput(tooLong ? "" : value);
+        setNotice(tooLong ? "任务定位码过长。" : "");
+      }}/></label>
+      <button className="btn small" type="submit" disabled={!current || !input.trim()}>打开任务审计</button>
+    </form>
+    <p role="status">{!current ? "当前快照未验证，暂不能打开定位码。" : notice}</p>
+    {code ? <div>
+      <label>当前任务定位码<textarea rows={2} ref={copyField} readOnly value={code}/></label>
+      <button type="button" className="btn small" onClick={async event => {
+        const node = event.currentTarget, ticket = ++attempt.current;
+        setFeedback(null);
+        let good = true;
+        try { await navigator.clipboard.writeText(code); } catch { good = false; }
+        if (!node.isConnected || ticket !== attempt.current || copyField.current?.value !== code) return;
+        setFeedback({ code, good });
+        if (!good && document.activeElement === node) { copyField.current.focus(); copyField.current.select(); }
+      }}>复制任务定位码</button>
+      {result && <p role="status">{result.good ? "已复制任务定位码。" : "复制失败，请从定位码字段手动复制。"}</p>}
+    </div> : <p>可从下方已核对的任务生成定位码。</p>}
+  </section>;
+}

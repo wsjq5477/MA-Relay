@@ -7,7 +7,8 @@ export function matchesDelegation(task: Task, delegation: Delegation) {
     && (task.nodeId ? task.nodeId === delegation.memberId : !!delegation.requestId && delegation.requestId === task.requestId);
 }
 
-type OriginalTask = { state: "matched"; task: Task } | { state: "ambiguous" | "missing" };
+export type DelegationOriginal = { state: "matched"; task: Task } | { state: "ambiguous" }
+  | { state: "missing"; reason: "no-task-reference" | "no-same-task" | "different-identity" };
 const taskIdentity = (task: Task) => JSON.stringify([task.machineId ?? "", task.taskId, task.requestId ?? ""]);
 
 // Match against the full snapshot before status, verification, or machine filters.
@@ -18,7 +19,7 @@ export function indexDelegationEvidence(tasks: Task[], delegations: Delegation[]
     if (bucket) bucket.push(task);
     else byTaskId.set(task.taskId, [task]);
   }
-  const receipts = new Map<Delegation, OriginalTask>();
+  const receipts = new Map<Delegation, DelegationOriginal>();
   const taskSources = new Map<string, Delegation | null>();
   const matchedTasks = new Set<Task>();
   for (const delegation of delegations) {
@@ -30,7 +31,9 @@ export function indexDelegationEvidence(tasks: Task[], delegations: Delegation[]
       match = task;
     }
     if (ambiguous || !match) {
-      receipts.set(delegation, { state: ambiguous ? "ambiguous" : "missing" });
+      receipts.set(delegation, ambiguous ? { state: "ambiguous" } : {
+        state: "missing", reason: !delegation.taskId ? "no-task-reference" : byTaskId.has(delegation.taskId) ? "different-identity" : "no-same-task",
+      });
       continue;
     }
     receipts.set(delegation, { state: "matched", task: match });

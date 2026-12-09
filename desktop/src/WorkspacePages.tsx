@@ -1,3 +1,5 @@
+import TaskLocatorPanel from "./TaskLocatorPanel";
+import { encodeTaskLocator } from "./task-locator";
 import { AuditBookmarksPanel, auditBookmarkFor, resolveAuditBookmark, useAuditBookmarks, type AuditBookmark } from "./AuditBookmarks";
 import type {DetailRead} from './types';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -255,9 +257,12 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
     setTimeView({ directory, range: value });
     setLimit(auditPageSize);
   }
+  const titleCache = useRef({ directory, values: new Map<string, string>() });
   const records = useMemo(() => {
     const occurrences = new Map<string, number>();
-    return tasks.map(task => {
+    const previous = titleCache.current.directory === directory ? titleCache.current.values : new Map<string, string>();
+    const values = new Map<string, string>();
+    const list = tasks.map(task => {
       const tuple = JSON.stringify([task.machineId || null, task.taskId]);
       const occurrence = occurrences.get(tuple) ?? 0;
       occurrences.set(tuple, occurrence + 1);
@@ -265,14 +270,19 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       const machine = machineName(task.machineId);
       const ids = [task.taskId, task.requestId, task.executionId, task.conversationId]
         .map(id => id?.toLocaleLowerCase());
-      const fields = [task.message, node?.name || "历史 Agent", machine]
-        .map(value => value?.toLocaleLowerCase());
+      const title = values.get(task.message) ?? previous.get(task.message) ?? task.message?.toLocaleLowerCase();
+      if (typeof task.message === "string" && title !== undefined) values.set(task.message, title);
+      const fields = [title, (node?.name || "历史 Agent").toLocaleLowerCase(), machine?.toLocaleLowerCase()];
       return {
         task, node, machine, ids, fields, renderKey: tuple + ":" + occurrence, group: auditGroup(task),
         updated: (() => { const time = formatUtcTimestamp(task.updatedAt); return time ? Date.parse(time) : null; })(),
       };
     }).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0));
-  }, [tasks, machineName, nodeFor]);
+    // A poll may update task summaries or source metadata without changing any titles.
+    // Keep only titles from this current scope so removed entries never accumulate.
+    titleCache.current = { directory, values };
+    return list;
+  }, [tasks, machineName, nodeFor, directory]);
 
   const matches = useMemo(() => {
     const exact: typeof records = [];
@@ -307,6 +317,9 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const bookmarks = useAuditBookmarks(directory);
   const canUseBookmarks = !!directory && !!auditControls?.onOpenBookmark;
   const currentBookmarks = auditControls?.exportCurrent === true;
+  const [locator, setLocator] = useState<{ directory: string; open: boolean; selected: AuditBookmark | null }>({ directory, open: false, selected: null });
+  if (locator.directory !== directory) setLocator({ directory, open: false, selected: null });
+  const locatorOn = canUseBookmarks && locator.directory === directory && locator.open;
   const compareToggle = useRef<HTMLButtonElement>(null);
   const [downloadNotice, setDownloadNotice] = useState("");
   const exportScope = JSON.stringify([auditControls?.compareScope, search, filter, range]);
@@ -389,6 +402,9 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       </div>
       {canUseBookmarks && <div className="audit-bookmark-control">
         <button type="button" className="btn small" aria-expanded={bookmarks.open} onClick={bookmarks.toggle}>本机收藏</button>
+        <button type="button" className="btn small" aria-expanded={locatorOn} onClick={() => setLocator({ directory, open: !locatorOn, selected: null })}>任务定位码</button>
+        {locatorOn && <TaskLocatorPanel key={directory} directory={directory} current={currentBookmarks} tasks={tasks}
+          selected={locator.selected} onOpen={value => auditControls?.onOpenBookmark?.(value)} />}
         {bookmarks.open && <AuditBookmarksPanel directory={directory} tasks={tasks} items={bookmarks.items}
           current={currentBookmarks} onOpen={value => auditControls?.onOpenBookmark?.(value)}
           onRemove={value => bookmarks.save(value, false)} />}
@@ -425,6 +441,12 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
                     <time dateTime={task.updatedAt}>{time(task.updatedAt)}</time>
                     <ChevronRight className="audit-record-open" size={16} aria-hidden="true" />
                   </button>
+                  {locatorOn && currentBookmarks && (() => {
+                    const value = auditBookmarkFor(directory, task);
+                    return value && encodeTaskLocator(value) && resolveAuditBookmark(value, directory, tasks) === task
+                      ? <button type="button" className="text-btn audit-comparison-row" aria-label={"生成定位码：" + value[1] + " / " + value[3]}
+                          onClick={() => setLocator({ directory, open: true, selected: value })}>生成定位码</button> : null;
+                  })()}
                   {bookmark && <button type="button" className="text-btn audit-comparison-row" disabled={!canSave}
                     aria-pressed={bookmarks.contains(bookmark)} aria-label={"收藏记录：" + bookmark[1] + " / " + bookmark[3]}
                     onClick={() => { if (canSave) bookmarks.save(bookmark, !bookmarks.contains(bookmark)); }}>

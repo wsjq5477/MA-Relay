@@ -1,3 +1,4 @@
+import LocalChecksumVerify from './LocalChecksumVerify';
 import { useEffect, useRef, useState } from 'react';
 import { call, time } from './api';
 import type { PinnedTeamDocument, TeamContext, TeamWorkItem, TeamWorkReport, TeamMaterials as Materials } from './team-types';
@@ -101,6 +102,7 @@ export default function TeamMaterials({ runId, workContext }: { runId: string; w
   return <section className="team-card team-materials" aria-label="公共材料阅读">
     <div className="team-row"><div><h2>公共材料</h2><p className="team-meta">按需读取工作索引和指定文档版本，复制或下载为 Markdown。</p></div>
       <button className="btn small" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !index && !busy) void load(); }}>{open ? '收起材料索引' : '打开材料索引'}</button></div>
+    <LocalChecksumVerify key={runId} />
     {open && <>
       <p className="team-meta">材料是读取时的快照。索引仅含当前页文档目录；文档正文单独读取。下载是本机副本，任务状态和成员权限仍以 Bridge 为准。</p>
       <div className="team-actions"><button className="btn small" disabled={busy} onClick={() => void load()}>刷新材料索引</button>

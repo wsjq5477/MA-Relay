@@ -1529,3 +1529,8 @@
 .machine-pins [role=group] { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 6px; }
 .machine-pins [role=group] span { display: inline-flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
 .machine-pins button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+
+.delegation-history-entry { min-width: 0; }
+.delegation-evidence-explain { margin: 3px 7px 9px; overflow-wrap: anywhere; color: var(--muted); }
+.delegation-evidence-explain summary { cursor: pointer; }
+.delegation-evidence-explain p { margin: 4px 0 0; }

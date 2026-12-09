@@ -3,6 +3,7 @@ const { checkConversationMachineScope } = require("./check-conversation-machine-
 const { checkTaskSource } = require("./check-task-source.cjs");
 const { checkOriginalDelegation } = require("./check-original-delegation.cjs");
 const { checkDelegationHistory } = require("./check-delegation-history.cjs");
+const { checkDelegationEvidenceExplain } = require("./check-delegation-evidence-explain.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,6 +29,7 @@ const { checkConversationLocator } = require("./check-conversation-locator.cjs")
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
 const { checkAuditBookmarks } = require("./check-audit-bookmarks.cjs");
+const { checkExactTaskLocator } = require("./check-exact-task-locator.cjs");
 const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
 const { checkInventoryFavorites } = require("./check-inventory-favorites.cjs");
 const { checkLocalAgentAliases } = require("./check-local-agent-aliases.cjs");
@@ -38,6 +40,7 @@ const { checkMcpRecoveryPlan } = require("./check-mcp-recovery-plan.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
 const { checkTeamAcceptanceReceipt } = require("./check-team-acceptance-receipt.cjs");
 const { checkTeamArtifactProvenance } = require("./check-team-artifact-provenance.cjs");
+const { checkLocalChecksumVerify } = require("./check-local-checksum-verify.cjs");
 const { checkTeamReviewByOwner } = require("./check-team-review-by-owner.cjs");
 const { checkTeamRunPicker } = require("./check-team-run-picker.cjs");
 const { checkTeamRecentWork } = require("./check-team-recent-work.cjs");
@@ -460,8 +463,11 @@ async function checkLargeAudit() {
     await expect(rows).toHaveCount(100);
     await expect(rows.nth(50)).toBeFocused();
     await expect(rows.nth(50)).toContainText(title(50));
+    const beforeMetadataRefresh = await normalizations();
     refreshed = true;
     await expect(rows.nth(50)).toContainText(refreshedSummary);
+    assert.equal(await normalizations(), beforeMetadataRefresh,
+      "updating a task summary does not re-normalize unchanged titles");
     await expect(rows).toHaveCount(100);
     await expect(rows.nth(50)).toBeFocused();
     await auditPage.keyboard.press("Tab");
@@ -1291,6 +1297,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkAgentAuditScope(browser, preview.url);
     await checkAuditComparison(browser, preview.url);
     await checkAuditBookmarks(browser, preview.url);
+    await checkExactTaskLocator(browser, preview.url);
+    report.checks.push("Task locators accept only exact current identities, reject replacement receipts and do not restart work");
     report.checks.push("Audit bookmarks persist exact source proof and never open duplicate, retained or replacement records");
     await checkOriginalAgentNavigation(browser, preview.url);
     await checkInventoryFavorites(browser, preview.url);
@@ -1317,6 +1325,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Team local handoff drafts isolate exact runs and workspaces, require explicit save, and stay read-only on outage");
     report.checks.push("Team run search and status preserve current selection until an explicit choice");
     await checkTeamArtifactProvenance(browser, preview.url);
+    await checkLocalChecksumVerify(browser, preview.url);
+    report.checks.push("Local file SHA-256 verification checks bytes without uploads and ignores superseded digests");
     report.checks.push("Team artifact version comparison limits the input to one task and reports index matches without checking files");
     report.checks.push("Team artifact references disclose the exact historical report without opening paths or using stale context");
     report.checks.push("Team acceptance snapshot separates blockers and review, honors search and reports stale reads without actions");
@@ -1609,6 +1619,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Source-less retained task details stay local; explicit original-machine reads still work");
     await checkOriginalDelegation(browser, preview.url);
     await checkDelegationHistory(browser, preview.url);
+    await checkDelegationEvidenceExplain(browser, preview.url);
+    report.checks.push("Delegation evidence explanations use current provenance only and preserve original task navigation");
     report.checks.push("Recent delegation search and status filter preserve exact original-task evidence and make no writes");
     report.checks.push("Recent delegation never picks an ambiguous original task; exact receipts keep the original machine");
     report.checks.push("Original conversation selection and task navigation preserve machine identity across duplicate IDs and missing original");

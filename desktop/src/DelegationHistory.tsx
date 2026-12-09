@@ -1,3 +1,4 @@
+import DelegationEvidenceExplain from "./DelegationEvidenceExplain";
 import { useId, useMemo, useRef, useState } from "react";
 import { labels } from "./api";
 import type { indexDelegationEvidence } from "./delegation-evidence";
@@ -33,7 +34,7 @@ export default function DelegationHistory({ delegations, evidence, nodeName, ope
     const ids = [delegation.delegationId, delegation.requestId, delegation.parentRequestId,
       delegation.parentTaskId, delegation.taskId, delegation.conversationId, original?.requestId, original?.executionId]
       .flatMap(id => id ? [id.toLocaleLowerCase()] : []);
-    return { delegation, original, category, status, ids };
+    return { delegation, original, resolved, category, status, ids };
   }), [delegations, evidence]);
   const matches = rows.filter(row => (!query || row.ids.some(id => id.includes(query)) ||
     row.delegation.message?.toLocaleLowerCase().includes(query)));
@@ -60,12 +61,14 @@ export default function DelegationHistory({ delegations, evidence, nodeName, ope
     </div>
     <div id={resultsId}>
       {visible.length === 0 && <p>没有匹配的委派记录。</p>}
-      {visible.map(({delegation, original, status}) => <button className="network-delegation" type="button"
-        key={delegation.delegationId} disabled={!original} onClick={() => { if (original) open(original); }}>
+      {visible.map(({delegation, original, resolved, status}) => <div className="delegation-history-entry" key={delegation.delegationId}>
+        <button className="network-delegation" type="button" disabled={!original} onClick={() => { if (original) open(original); }}>
         <strong>{nodeName(delegation.leaderId)} → {nodeName(delegation.memberId)}</strong>
         <span>{delegation.message}</span>
         <small>{status}</small>
-      </button>)}
+        </button>
+        {!original && <DelegationEvidenceExplain receipt={delegation} original={resolved} stale={stale} />}
+      </div>)}
     </div>
   </section>;
 }
