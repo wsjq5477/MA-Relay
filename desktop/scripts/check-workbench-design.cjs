@@ -12,6 +12,7 @@ const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
 const { checkTeamMessageHistory } = require("./check-team-message-history.cjs");
+const { checkColdGraphViewport } = require("./check-cold-graph-viewport.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
@@ -1127,6 +1128,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Saved graph viewport survives scoped navigation; deliberate zoom and original receipts preserve behavior");
     report.checks.push("A held graph pointer drag saves only the final position after release");
     await checkHiddenGraphLayout(browser, preview.url);
+    await checkColdGraphViewport(browser, preview.url);
+    report.checks.push("First graph view fits before its initial save and preserves a following user pan receipt");
     await checkDeferredGraphCanvas(browser, preview.url);
     report.checks.push("Graph canvas mounts on first visit; pending recovery is already live and reopening reuses the canvas");
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");

@@ -1,6 +1,6 @@
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {sshNodeState} from './ssh-node-state';
-import {ReactFlow,Background,BaseEdge,Handle,Position,MarkerType,getSmoothStepPath,getViewportForBounds,useStoreApi,useUpdateNodeInternals,type EdgeProps,type Node,type NodeProps,type ReactFlowInstance,type Connection,type NodeChange,type Viewport} from '@xyflow/react';
+import {ReactFlow,Background,BaseEdge,Handle,Position,MarkerType,getNodesBounds,getSmoothStepPath,getViewportForBounds,useStoreApi,useUpdateNodeInternals,type EdgeProps,type Node,type NodeProps,type ReactFlowInstance,type Connection,type NodeChange,type Viewport} from '@xyflow/react';
 import {Crown,Monitor,Terminal,Plus,Minus,Maximize,LayoutGrid,RefreshCw,Pencil} from 'lucide-react';
 import {routeAroundNodes,type Obstacle} from './graph-routing';
 import {sshStageLabel} from './AddMachineDialog';
@@ -81,33 +81,72 @@ function ConnectionCancellation(){
   useEffect(()=>{const cancel=()=>store.getState().cancelConnection(),key=(e:KeyboardEvent)=>{if(e.key==='Escape')cancel();};window.addEventListener('blur',cancel);window.addEventListener('keydown',key,true);return()=>{window.removeEventListener('blur',cancel);window.removeEventListener('keydown',key,true);};},[store]);
   return null;
 }
-function ScopeViewport({flow,filter,hidden,loaded,layout,dirty,pending,targetReady}:{
+function ScopeViewport({flow,filter,hidden,loaded,layout,dirty,pending,flowNodes,interacting,backfill}:{
   flow:ReactFlowInstance<FlowNode>|null;filter:string;hidden:boolean;loaded:boolean;
-  layout:GraphLayout;dirty:boolean;pending:boolean;targetReady:boolean;
+  layout:GraphLayout;dirty:boolean;pending:boolean;
+  flowNodes:FlowNode[];interacting:()=>boolean;backfill:(viewport?:Viewport)=>void;
 }){
   const store=useStoreApi<FlowNode>(),applied=useRef<string|null>(null);
+  const initialFit=useRef<Viewport|null>(null),restored=useRef<Viewport|null>(null);
+  const [size,setSize]=useState({width:0,height:0});
+  useLayoutEffect(()=>{
+    const domNode=store.getState().domNode;
+    if(!flow||hidden||!domNode)return;
+    const measure=()=>{
+      const {offsetWidth:width,offsetHeight:height}=domNode;
+      setSize(s=>s.width===width&&s.height===height?s:{width,height});
+    };
+    const observer=new ResizeObserver(measure);
+    measure();
+    observer.observe(domNode,{box:'border-box'});
+    return()=>observer.disconnect();
+  },[flow,hidden,store]);
   useEffect(()=>{
-    if(!flow||!loaded||hidden||layout.layoutRevision===0)return;
-    const previous=applied.current,{panZoom,domNode,minZoom,transform}=store.getState();
-    if(!panZoom)return;
+    if(hidden){restored.current=null;return;}
+    if(!flow||!loaded)return;
+    const {panZoom,domNode,minZoom}=store.getState();
+    if(!panZoom||!domNode)return;
+    const {offsetWidth:width,offsetHeight:height}=domNode;
     const sync=(v:Viewport)=>{
-      if(v.x===transform[0]&&v.y===transform[1]&&v.zoom===transform[2])return;
+      const [x,y,zoom]=store.getState().transform;
+      if(v.x===x&&v.y===y&&v.zoom===zoom)return;
       // Mirror React Flow's controlled-viewport synchronization.
       panZoom.syncViewport(v);
       store.setState({transform:[v.x,v.y,v.zoom]});
     };
-    if(filter==='all'){
-      applied.current=filter;
-      if((previous!==null&&previous!=='all')||(!dirty&&!pending))sync(layout.viewport);
+    const fit=(groups:FlowNode[],padding:number)=>getViewportForBounds(
+      getNodesBounds(groups.map(n=>({...n,measured:undefined}))),
+      width,height,minZoom,1,padding
+    );
+    const previous=applied.current;
+    const target=filter==='all'?undefined:flowNodes.find(n=>n.id==='machine:'+filter);
+    const pristine=layout.layoutRevision===0&&!dirty&&!pending&&
+      layout.viewport.x===0&&layout.viewport.y===0&&layout.viewport.zoom===1;
+    if(pristine&&!initialFit.current){
+      const groups=flowNodes.filter(n=>n.type==='machine');
+      if(!width||!height||!groups.some(n=>!n.id.startsWith('machine:draft-'))||interacting())return;
+      const view=fit(groups,.12);
+      initialFit.current=view;
+      applied.current=target?filter:'all';
+      sync(target?fit([target],.16):view);
+      if(!target)restored.current=view;
+      backfill(view);
       return;
     }
-    if(previous===filter||!targetReady||!domNode?.offsetWidth||!domNode.offsetHeight)return;
-    const id='machine:'+filter;
-    const ids=flow.getNodes().filter(n=>n.id===id||n.parentId===id).map(n=>n.id);
-    if(!ids.includes(id))return;
+    backfill(pristine?initialFit.current??undefined:undefined);
+    if(filter==='all'){
+      const view=pristine?initialFit.current??layout.viewport:layout.viewport;
+      applied.current=filter;
+      if((previous!==null&&previous!=='all')||(!dirty&&!pending&&restored.current!==view)){
+        sync(view);
+        restored.current=view;
+      }
+      return;
+    }
+    if(previous===filter||!target||!width||!height)return;
     applied.current=filter;
-    sync(getViewportForBounds(flow.getNodesBounds(ids),domNode.offsetWidth,domNode.offsetHeight,minZoom,1,.16));
-  },[flow,loaded,hidden,filter,layout.viewport,layout.layoutRevision,dirty,pending,targetReady,store]);
+    sync(fit([target],.16));
+  },[flow,loaded,hidden,filter,layout,dirty,pending,flowNodes,interacting,backfill,size,store]);
   return null;
 }
 interface Props{
@@ -140,7 +179,6 @@ export default function AgentGraph(props:Props){
   const pan=useRef<{x:number;y:number;pointerId:number;viewport:Viewport;canvas:HTMLElement;latest:Viewport;frame:number}|null>(null);
   const keyLink=useRef<{source:string|null;target:string|null}>({source:null,target:null});
   function keys(source:string|null,target:string|null){keyLink.current={source,target};setKeySource(source);setKeyTarget(target);}
-  const focusedFilter=useRef<string|null>(null);
   const defaults=useRef<{groups:Record<string,Point>;nodes:Record<string,Point>}>({groups:{},nodes:{}});
   const executionLocked=!!state.relationPending||!props.online||props.busy;
   useEffect(()=>{props.onExecutionLockChange?.(executionLocked);},[executionLocked,props.onExecutionLockChange]);
@@ -161,12 +199,12 @@ export default function AgentGraph(props:Props){
     editor.setLayoutDragging(false);
   },[props.hidden,layoutLocked]);
   const finishPan=useRef(()=>{});
-  finishPan.current=()=>{const current=pan.current;if(!current)return;cancelAnimationFrame(current.frame);pan.current=null;if(current.canvas.hasPointerCapture(current.pointerId))current.canvas.releasePointerCapture(current.pointerId);current.canvas.classList.remove('is-panning');void flow?.setViewport(current.latest);if(!layoutLocked)editor.move(l=>({...l,viewport:current.latest}));};
+  finishPan.current=()=>{const current=pan.current;if(!current)return;cancelAnimationFrame(current.frame);pan.current=null;if(current.canvas.hasPointerCapture(current.pointerId))current.canvas.releasePointerCapture(current.pointerId);current.canvas.classList.remove('is-panning');void flow?.setViewport(current.latest);if(!layoutLocked)editor.move(l=>({...l,viewport:current.latest}));editor.setLayoutDragging(false);};
   useEffect(()=>{
     const move=(e:PointerEvent)=>{const current=pan.current;if(!current)return;e.preventDefault();current.latest={...current.viewport,x:current.viewport.x+e.clientX-current.x,y:current.viewport.y+e.clientY-current.y};cancelAnimationFrame(current.frame);current.frame=requestAnimationFrame(()=>{void flow?.setViewport(current.latest);});};
     const end=()=>finishPan.current();
     window.addEventListener('pointermove',move);window.addEventListener('pointerup',end);window.addEventListener('pointercancel',end);window.addEventListener('blur',end);
-    return()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',end);window.removeEventListener('pointercancel',end);window.removeEventListener('blur',end);const current=pan.current;if(current){cancelAnimationFrame(current.frame);current.canvas.classList.remove('is-panning');pan.current=null;}};
+    return()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',end);window.removeEventListener('pointercancel',end);window.removeEventListener('blur',end);const current=pan.current;if(current){cancelAnimationFrame(current.frame);current.canvas.classList.remove('is-panning');pan.current=null;editor.setLayoutDragging(false);}};
   },[flow]);
   useEffect(()=>{if(props.hidden||layoutLocked)finishPan.current();},[props.hidden,layoutLocked]);
   const machineById=(id:string)=>machines.find(m=>m.machineId===id);
@@ -246,12 +284,11 @@ export default function AgentGraph(props:Props){
   for(const [id,position] of Object.entries(arrangedGroups))defaults.current.groups[id]||=position;
   for(const [id,position] of Object.entries(arrangedNodes))defaults.current.nodes[id]||=position;
   const defaultGroups=defaults.current.groups,defaultNodes=defaults.current.nodes;
-  const identityKey=machines.map(m=>m.machineId).join('|')+':'+nodes.map(n=>n.nodeId).join('|');
-  useEffect(()=>{
+  function backfillLayout(viewport?:Viewport){
     if(props.hidden||!editor.loaded||layoutLocked)return;
     if(machines.some(m=>!m.machineId.startsWith('draft-')&&!state.layout.groups[m.machineId])||nodes.some(n=>!state.layout.nodes[n.nodeId]))
-      editor.move(l=>({...l,groups:{...Object.fromEntries(machines.filter(m=>!m.machineId.startsWith('draft-')).map(m=>[m.machineId,defaultGroups[m.machineId]!])),...l.groups},nodes:{...Object.fromEntries(nodes.map(n=>[n.nodeId,defaultNodes[n.nodeId]!])),...l.nodes}}));
-  },[editor.loaded,identityKey,layoutLocked,props.hidden]);
+      editor.move(l=>({...l,groups:{...Object.fromEntries(machines.filter(m=>!m.machineId.startsWith('draft-')).map(m=>[m.machineId,defaultGroups[m.machineId]!])),...l.groups},nodes:{...Object.fromEntries(nodes.map(n=>[n.nodeId,defaultNodes[n.nodeId]!])),...l.nodes},viewport:viewport&&l===state.layout?viewport:l.viewport}));
+  }
   function move(id:string,group:boolean,delta:Point){
     const key=group?'groups':'nodes',point=state.layout[key][id]||(group?defaultGroups[id]:defaultNodes[id]);
     if(!point)return;
@@ -348,8 +385,6 @@ export default function AgentGraph(props:Props){
     }else commitPositions(positions);
   }
   function viewport(v:Viewport){if(!layoutLocked&&!pan.current)editor.move(l=>({...l,viewport:v}));}
-  useEffect(()=>{if(state.layout.layoutRevision>0)return;if(!flow||!editor.loaded||props.hidden||focusedFilter.current===props.filter)return;const first=focusedFilter.current===null;focusedFilter.current=props.filter;if(first&&(state.layout.layoutRevision>0||state.layoutDirty||state.layoutPending))return;const timer=setTimeout(()=>{if(props.filter==='all')void flow.fitView({padding:.12,maxZoom:1});else void flow.fitView({nodes:flowNodes.filter(n=>n.id==='machine:'+props.filter||n.parentId==='machine:'+props.filter),padding:.16,maxZoom:1});},50);return()=>clearTimeout(timer);},[flow,editor.loaded,props.filter,props.hidden,state.layout.layoutRevision]);
-  useEffect(()=>{if(state.layout.layoutRevision>0)return;if(flow&&editor.loaded&&!state.layoutDirty&&!state.layoutPending&&JSON.stringify(flow.getViewport())!==JSON.stringify(state.layout.viewport))void flow.setViewport(state.layout.viewport);},[flow,editor.loaded,state.layout.layoutRevision,state.layoutPending,props.hidden]);
   const selectedNode=nodes.find(n=>n.nodeId===selection),selectedMachine=selectedNode?machineById(selectedNode.machineId):null,selectedEdge=edges.find(e=>e.id===edge);
   const capabilityError=relationCapabilityError(state.draft,nodes,state.base);
   function removeEdge(){if(!selectedEdge||locked||selectedEdge.data.removed)return;if(editor.edit(r=>({...r,memberIds:r.memberIds.filter(id=>id!==selectedEdge.target)}))){setEdge(null);notify('已移除授权草稿，保存后生效。');}}
@@ -420,7 +455,7 @@ export default function AgentGraph(props:Props){
     <p className="graph-instructions graph-keyboard-hint" role="status">
       {keySource&&(keyTarget?'键盘连线中 · 当前目标 '+(nodes.find(n=>n.nodeId===keyTarget)?.name||'未知')+'。方向键切换，回车连接，Esc 取消。':'键盘连线中 · 无可连接的目标。Esc 取消。')}
     </p>
-    {mountCanvas&&<div className="graph-canvas" onPointerDownCapture={e=>{if(e.button!==1)return;e.preventDefault();e.stopPropagation();if(layoutLocked||!flow)return;keys(null,null);const v=flow.getViewport();pan.current={x:e.clientX,y:e.clientY,pointerId:e.pointerId,viewport:v,latest:v,canvas:e.currentTarget,frame:0};e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.classList.add('is-panning');}} onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();e.stopPropagation();}}} onAuxClick={e=>{if(e.button===1)e.preventDefault();}} onKeyDown={e=>{if((e.key==='Delete'||e.key==='Backspace')&&edge&&!(e.target instanceof HTMLInputElement)){e.preventDefault();removeEdge();}}}>
+    {mountCanvas&&<div className="graph-canvas" onPointerDownCapture={e=>{if(e.button!==1)return;e.preventDefault();e.stopPropagation();if(layoutLocked||!flow||!editor.setLayoutDragging(true))return;keys(null,null);const v=flow.getViewport();pan.current={x:e.clientX,y:e.clientY,pointerId:e.pointerId,viewport:v,latest:v,canvas:e.currentTarget,frame:0};e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.classList.add('is-panning');}} onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();e.stopPropagation();}}} onAuxClick={e=>{if(e.button===1)e.preventDefault();}} onKeyDown={e=>{if((e.key==='Delete'||e.key==='Backspace')&&edge&&!(e.target instanceof HTMLInputElement)){e.preventDefault();removeEdge();}}}>
       <ReactFlow<FlowNode> nodes={flowNodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={setFlow} onNodesChange={positionChanges}
         onNodeDragStart={startNodeDrag} onNodeDragStop={stopNodeDrag}
         onSelectionDragStart={startNodeDrag} onSelectionDragStop={stopNodeDrag}
@@ -434,7 +469,8 @@ export default function AgentGraph(props:Props){
         panOnDrag={!layoutLocked} zoomOnScroll={!layoutLocked} zoomOnPinch={!layoutLocked} zoomOnDoubleClick={false} defaultViewport={state.layout.viewport}
         ariaLabelConfig={{'node.a11yDescription.default':'用方向键移动节点；端点回车开始连线，方向键选择目标，回车连接，Esc 取消。','edge.a11yDescription.default':'按 Delete 删除授权草稿，保存后生效。'}}>
         <Background gap={22} size={1}/>
-        <ScopeViewport flow={flow} filter={props.filter} hidden={props.hidden} loaded={editor.loaded} layout={state.layout} dirty={state.layoutDirty} pending={!!state.layoutPending} targetReady={machines.some(m=>m.machineId===props.filter)}/>
+        <ScopeViewport flow={flow} filter={props.filter} hidden={props.hidden} loaded={editor.loaded} layout={state.layout} dirty={state.layoutDirty} pending={!!state.layoutPending}
+          flowNodes={flowNodes} interacting={()=>!!pan.current||!!nodeDrag.current?.positions} backfill={backfillLayout}/>
         <ConnectionCancellation/>
       </ReactFlow>
     </div>}
