@@ -16,6 +16,7 @@ const { checkTeamMessageHistory } = require("./check-team-message-history.cjs");
 const { checkColdGraphViewport } = require("./check-cold-graph-viewport.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkManagementMachineScope } = require("./check-management-machine-scope.cjs");
+const { checkDeferredSettings } = require("./check-deferred-settings.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkDeferredGraphCanvas } = require("./check-deferred-graph-canvas.cjs");
@@ -1197,6 +1198,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkInventoryStatusFilter();
     await checkMissingMachineScope(browser, preview.url);
     await checkManagementMachineScope(browser, preview.url);
+    await checkDeferredSettings(browser, preview.url);
+    report.checks.push("Settings loads on demand; a delayed original-operation deep link survives load but not route exit");
     report.checks.push("Machine management preserves the selected audit scope after disconnect, remove and original rejection");
     report.inventoryReveal = await checkInventoryReveal(browser, preview.url);
     report.checks.push("Large inventory progressively reveals ordinary cards and retains operational exceptions and complete search");

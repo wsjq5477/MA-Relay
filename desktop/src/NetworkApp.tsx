@@ -25,7 +25,7 @@ import AppShell, { type Page } from "./AppShell";
 import MachineInventory from "./MachineInventory";
 import { matchesDelegation } from "./delegation-evidence";
 import AgentIcon from "./AgentIcon";
-import { TasksPage, ConversationsPage, SettingsPage, type ExecutionAuditStatus } from "./WorkspacePages";
+import { TasksPage, ConversationsPage, type ExecutionAuditStatus } from "./WorkspacePages";
 import {useGraphRecovery,mergeRecoveryRows,executionRecoveryReason,relationRecoveryReason,querySummaryText,type ManagementLane} from './management-recovery';
 import { useNodeManagement, type NodeAction } from "./node-management";
 import type {
@@ -53,6 +53,14 @@ const AgentConfigurationDialog = lazy(() =>
           <button className="text-btn" onClick={onClose}>关闭</button>
         </div>
       );
+    },
+  })),
+);
+
+const SettingsPage = lazy(() =>
+  import("./SettingsPage").catch(() => ({
+    default: function SettingsPageLoadError() {
+      return <p className="notice-banner" role="alert">无法加载设置。请重新打开应用后再试。</p>;
     },
   })),
 );
@@ -184,20 +192,16 @@ export default function NetworkApp() {
   const [recoveryItems, setRecoveryItems] = useState<RecoveryItem[]>([]),
     [querying, setQuerying] = useState(false);
   const [settingsSection, setSettingsSection] = useState<'recovery'|null>(null);
+  const clearSettingsSection = useCallback(() => setSettingsSection(null), []);
   const [configuration, setConfiguration] = useState<{node:AgentNode;machine:Machine}|null>(null);
   function showSettings(section:'recovery') { setSettingsSection(section); setPage('settings'); }
   function configureAgent(node:AgentNode) {
     const machine=(data.machines || []).find(item=>item.machineId===node.machineId);
     if(machine)setConfiguration({node,machine});
   }
-  useEffect(()=>{
-    if(page!=='settings'||!settingsSection)return;
-    const frame=requestAnimationFrame(()=>{
-      document.getElementById('settings-'+settingsSection)?.closest('section')?.scrollIntoView({block:'start'});
-      setSettingsSection(null);
-    });
-    return()=>cancelAnimationFrame(frame);
-  },[page,settingsSection]);
+  useEffect(() => {
+    if (page !== "settings") clearSettingsSection();
+  }, [page, clearSettingsSection]);
   const stopping = useRef(false);
   const [graphExecutionLocked, setGraphExecutionLocked] = useState(true);
   const executionLocked = busy || !!error || loading || graphExecutionLocked;
@@ -1105,40 +1109,44 @@ export default function NetworkApp() {
         />
       )}
       {page === "settings" && (
-        <SettingsPage
-          preferences={prefs}
-          onTheme={changeTheme}
-          preferencesReady={preferences !== null}
-          snapshotReady={snapshotReady}
-          directory={data.directory}
-          machines={allMachines}
-          nodes={nodes}
-          journal={journal}
-          recoveryItems={recoveryItems}
-          managementRows={managementRows}
-          managementOutcomes={graphRecovery.outcomes}
-          managementSummary={managementSummary}
-          managementQuerying={graphRecovery.querying}
-          onQueryManagement={lane=>void queryManagement(lane)}
-          onCleanup={()=>void queryOriginals(true)}
-          machineName={machineName}
-          busy={busy}
-          managementLocked={managementLocked}
-          managementReason={managementReason}
-          machineManagementSupported={!!data.machineManagement}
-          onRestore={(m) =>
-            void machineManagement.run(
-              m.connectionId!,
-              m.machineId,
-              m.revision || 1,
-              "restore",
-            )
-          }
-          onCloseWindow={() => void bridge().window("close")}
-          onStop={() => setStopDialog(true)}
-          querying={querying}
-          onQuery={() => void queryOriginals()}
-        />
+        <Suspense fallback={<p className="notice-banner" role="status">正在加载设置…</p>}>
+          <SettingsPage
+            showRecovery={settingsSection === "recovery"}
+            onRecoveryShown={clearSettingsSection}
+            preferences={prefs}
+            onTheme={changeTheme}
+            preferencesReady={preferences !== null}
+            snapshotReady={snapshotReady}
+            directory={data.directory}
+            machines={allMachines}
+            nodes={nodes}
+            journal={journal}
+            recoveryItems={recoveryItems}
+            managementRows={managementRows}
+            managementOutcomes={graphRecovery.outcomes}
+            managementSummary={managementSummary}
+            managementQuerying={graphRecovery.querying}
+            onQueryManagement={lane=>void queryManagement(lane)}
+            onCleanup={()=>void queryOriginals(true)}
+            machineName={machineName}
+            busy={busy}
+            managementLocked={managementLocked}
+            managementReason={managementReason}
+            machineManagementSupported={!!data.machineManagement}
+            onRestore={(m) =>
+              void machineManagement.run(
+                m.connectionId!,
+                m.machineId,
+                m.revision || 1,
+                "restore",
+              )
+            }
+            onCloseWindow={() => void bridge().window("close")}
+            onStop={() => setStopDialog(true)}
+            querying={querying}
+            onQuery={() => void queryOriginals()}
+          />
+        </Suspense>
       )}
       {configuration && (
         <Suspense fallback={
