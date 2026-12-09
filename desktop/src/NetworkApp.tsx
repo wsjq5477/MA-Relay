@@ -611,9 +611,8 @@ export default function NetworkApp() {
       }
     });
   }
-  const scopedConversations = data.conversations.filter(
-    (c) => machineFilter === "all" || c.machineId === machineFilter,
-  );
+  const scopedConversations = useMemo(() => machineFilter === "all" ? data.conversations
+    : data.conversations.filter(c => c.machineId === machineFilter), [data.conversations, machineFilter]);
   const visibleTasks = useMemo(() => data.tasks.filter(
     (t) =>
       !t.verification &&

@@ -542,6 +542,10 @@ export interface ConversationsPageProps extends SourceProps {
   blocked: (machineId?: string, nodeId?: string) => boolean;
 }
 
+function conversationSourceKey(conversation: Conversation) {
+  return JSON.stringify([conversation.machineId || null, conversation.conversationId]);
+}
+
 export function ConversationsPage({
   auditHeadingRef,
   conversations,
@@ -593,45 +597,64 @@ export function ConversationsPage({
     if (auditOnly && value !== showChecks) setLimit(auditPageSize);
   }
 
-  const normal = conversations.filter(
-    (conversation) => showChecks || !isVerificationConversation(conversation),
+  const searchActive = !!query;
+  const auditRows = useMemo(() => {
+    if (!auditOnly) return null;
+    const rows = conversations.map(conversation => ({
+      conversation, verification: isVerificationConversation(conversation),
+    }));
+    const membership = new Map<string, boolean>();
+    for (const { conversation, verification } of rows) {
+      const key = conversationSourceKey(conversation);
+      membership.set(key, !verification || membership.get(key) === true);
+    }
+    return { rows, membership };
+  }, [auditOnly, conversations]);
+  const auditSearchFields = useMemo(() => searchActive ? auditRows?.rows.map(({ conversation }) => ({
+    id: conversation.conversationId.toLocaleLowerCase(),
+    fields: [conversationTitle(conversation), machineName(conversation.machineId), nodeFor(conversation)?.name || "历史 Agent"]
+      .map(label => label.toLocaleLowerCase()),
+  })) : undefined, [auditRows, machineName, nodeFor, searchActive]);
+  const auditMatches = useMemo(() => {
+    if (!auditRows) return null;
+    const rows: Conversation[] = [];
+    let exact: Conversation | undefined;
+    let hidden = 0, hiddenExact = false;
+    for (const [i, { conversation, verification }] of auditRows.rows.entries()) {
+      const searchable = auditSearchFields?.[i];
+      const exactId = !!query && searchable?.id === query;
+      if (query && !exactId && !searchable?.id.includes(query)
+          && !searchable?.fields.some(field => field.includes(query))) continue;
+      if (!showChecks && verification) {
+        hidden++;
+        hiddenExact ||= exactId;
+      } else if (exactId && !exact) {
+        exact = conversation;
+      } else {
+        rows.push(conversation);
+      }
+    }
+    if (exact) rows.unshift(exact);
+    return { rows, hidden, hiddenExact };
+  }, [auditRows, auditSearchFields, query, showChecks]);
+  const normal = auditRows ? [] : conversations.filter(
+    conversation => showChecks || !isVerificationConversation(conversation),
   );
-  const selected =
-    requested &&
-    (showChecks || !isVerificationConversation(requested)) &&
-    normal.some(
-      (conversation) =>
-        conversation.conversationId === requested.conversationId
-          && (conversation.machineId || undefined) === (requested.machineId || undefined),
-    )
-      ? requested
-      : null;
-  const matching = (auditOnly ? conversations : normal).filter(
-    (conversation) =>
-      !query ||
-      [
-        conversationTitle(conversation),
-        machineName(conversation.machineId),
-        nodeFor(conversation)?.name || "历史 Agent",
-        auditOnly ? conversation.conversationId : undefined,
-      ].some((value) => value?.toLocaleLowerCase().includes(query)),
+  const selected = requested && (showChecks || !isVerificationConversation(requested))
+    && (auditRows ? showChecks ? auditRows.membership.has(conversationSourceKey(requested))
+      : auditRows.membership.get(conversationSourceKey(requested)) === true
+      : normal.some(conversation => conversationSourceKey(conversation) === conversationSourceKey(requested)))
+    ? requested : null;
+  const visible = auditMatches?.rows ?? normal.filter(conversation =>
+    !query || [conversationTitle(conversation), machineName(conversation.machineId), nodeFor(conversation)?.name || "历史 Agent"]
+      .some(value => value.toLocaleLowerCase().includes(query)),
   );
-  const visible = auditOnly && !showChecks
-    ? matching.filter(conversation => !isVerificationConversation(conversation))
-    : matching;
-  const exactIndex = auditOnly && query
-    ? visible.findIndex(conversation => conversation.conversationId.toLocaleLowerCase() === query)
-    : -1;
-  if (exactIndex > 0) visible.unshift(...visible.splice(exactIndex, 1));
   const shown = auditOnly ? visible.slice(0, limit) : visible;
   const remaining = visible.length - shown.length;
-  const hiddenChecks = matching.length - visible.length;
-  const hiddenExactCheck = hiddenChecks > 0 && !!query && matching.some(conversation =>
-    isVerificationConversation(conversation) &&
-    conversation.conversationId.toLocaleLowerCase() === query,
-  );
+  const hiddenChecks = auditMatches?.hidden ?? 0;
+  const hiddenExactCheck = auditMatches?.hiddenExact ?? false;
   const revealChecks = hiddenChecks > 0 && (!visible.length || hiddenExactCheck);
-  const searchMiss = !!query && conversations.length > 0 && matching.length === 0;
+  const searchMiss = !!query && conversations.length > 0 && visible.length + hiddenChecks === 0;
   const node = selected ? nodeFor(selected) : undefined;
   const verification = selected ? isVerificationConversation(selected) : false;
   const isBlocked = !!selected && blocked(selected.machineId, node?.nodeId);
@@ -759,7 +782,7 @@ export function ConversationsPage({
                     ? "true"
                     : undefined
                 }
-                key={JSON.stringify([conversation.machineId || null, conversation.conversationId])}
+                key={conversationSourceKey(conversation)}
                 onClick={() => onOpen(conversation)}
               >
                 <div className="workspace-conversation-choice-icon">
