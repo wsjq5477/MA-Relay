@@ -906,7 +906,7 @@ export default function NetworkApp() {
           <Suspense fallback={
             <p className="notice-banner" role="status">正在加载小队设置…</p>
           }>
-            <TeamWorkspace nodes={nodes} directory={data.directory} settingsOnly />
+            <TeamWorkspace key={data.directory} nodes={nodes} directory={data.directory} settingsOnly />
           </Suspense>
         ) : (
           <div className="notice-banner">
