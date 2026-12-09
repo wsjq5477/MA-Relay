@@ -395,9 +395,10 @@ export default function MachineInventory(props: Props) {
                       <>
                         <button
                           disabled={props.busy}
-                          onClick={() =>
-                            props.machineAction(machine, "details")
-                          }
+                          onClick={(event) => props.machineAction(
+                            machine, "details",
+                            event.currentTarget.closest("details")?.querySelector("summary") ?? undefined,
+                          )}
                         >
                           连接详情
                         </button>

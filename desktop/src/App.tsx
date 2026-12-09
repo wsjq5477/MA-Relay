@@ -215,7 +215,7 @@ function useDialogFocus(
     };
   }, [ref, restoreAuditFocus]);
 }
-function Modal({
+export function Modal({
   title,
   children,
   onClose,

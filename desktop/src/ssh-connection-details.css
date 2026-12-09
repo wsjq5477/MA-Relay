@@ -1,0 +1,5 @@
+.ssh-connection-inspector { min-width: 0; padding: 0 18px 18px; overflow-wrap: anywhere; }
+.ssh-connection-inspector > p { color: var(--secondary); }
+.ssh-connection-inspector dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 12px 0; }
+.ssh-connection-inspector dt { color: var(--secondary); }
+.ssh-connection-inspector dd { min-width: 0; margin: 0; }

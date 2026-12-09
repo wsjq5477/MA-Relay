@@ -1,0 +1,70 @@
+const assert=require("node:assert/strict");
+const {expect}=require("../node_modules/@playwright/test");
+async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
+ const page=await browser.newPage({viewport:{width:390,height:820},serviceWorkers:"block"});
+ const origin=new URL(url).origin,unexpected=[],errors=[];
+ const machine={machineId:"ssh-inspect-original",connectionId:"fixture-connection-one",name:"合成 SSH 机器",kind:"ssh",platform:"linux",online:false,connectionState:"needs_credentials",
+  host:"fixture-secret.invalid",keyPath:"C:/fixture-secret/private.pem",username:"fixture-secret-user",
+  connectionError:{code:"SSH_AUTH_REQUIRED",message:"fixture-secret error"},daemonVersion:"0.6.0-alpha.76",revision:1};
+ const agent={nodeId:"fixture-good-node",machineId:machine.machineId,name:"合成 Agent",adapter:"codex",online:true,connected:true,status:"connected",executionSupported:true};
+ let phase="credentials", snaps=0;
+ try{
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   if(u.pathname!=="/rpc")return route.continue();
+   const {method}=req.postDataJSON();let result;
+   if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
+   if(method==="snapshot"){
+    snaps++;
+    if(phase==="stale")return route.abort();
+    const n=phase==="replaced"?{...machine,connectionId:"fixture-different",daemonVersion:"9.9.9"}:phase==="ready"?{...machine,online:true,connectionState:"online",daemonVersion:"0.6.1"}:machine;
+    result={directory:"",configured:true,machineManagement:true,machines:[n],nodes:[agent],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
+   }
+   if(result!==undefined)return route.fulfill({json:{ok:true,result}});
+   unexpected.push(method);return route.abort();
+  });
+  await page.goto(url);
+  const section=page.getByRole("region",{name:machine.name,exact:true});
+  const summary=section.locator(".inventory-menu > summary").filter({has:page.locator("svg")}).and(section.locator('summary[aria-label="合成 SSH 机器 的更多操作"]'));
+  await summary.press("Enter");
+  const details=section.getByRole("button",{name:"连接详情",exact:true});
+  await details.press("Enter");
+  if(baseline){
+   const dialog=page.getByRole("dialog",{name:"重新连接 Linux 机器",exact:true});
+   await expect(dialog.getByRole("textbox",{name:"服务器地址",exact:true})).toHaveValue(machine.host);
+   await expect(dialog.getByRole("button",{name:"测试连接",exact:true})).toBeVisible();
+   await dialog.getByRole("button",{name:"关闭机器接入",exact:true}).click();
+   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+   console.log("baseline details opens reconnect form");
+   return;
+  }
+  const dialog=page.getByRole("dialog",{name:"SSH 连接详情",exact:true});
+  await expect(dialog).toBeVisible();
+  const close=dialog.getByRole("button",{name:/关闭/}).first();
+  await expect(close).toBeFocused();
+  await expect(dialog.getByText(/等待输入凭据/).first()).toBeVisible();
+  await expect(dialog.getByText("0.6.0-alpha.76",{exact:true})).toBeVisible();
+  await expect(dialog.locator("input,textarea")).toHaveCount(0);
+  assert.doesNotMatch(await dialog.innerText(),/fixture-secret/);
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if(process.env.SSH_DETAIL_SCREENSHOT)await dialog.screenshot({path:process.env.SSH_DETAIL_SCREENSHOT});
+  async function update(next){
+   const before=snaps;phase=next;
+   await page.getByRole("button",{name:"刷新数据",exact:true}).evaluate(el=>el.click());
+   await expect.poll(()=>snaps).toBeGreaterThan(before);
+  }
+  await update("stale");
+  await expect(dialog.getByText(/上次|保留|未能刷新/).first()).toBeVisible();
+  await update("ready");
+  await expect(dialog.getByText("0.6.1",{exact:true})).toBeVisible();
+  await update("replaced");
+  await expect(dialog.getByText(/身份|来源|记录已改变/).first()).toBeVisible();
+  await expect(dialog.getByText("9.9.9",{exact:true})).toHaveCount(0);
+  await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
+  await expect(summary).toBeFocused();
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+}
+module.exports={checkSshReadOnlyDetails};

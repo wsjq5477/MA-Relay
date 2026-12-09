@@ -1,5 +1,6 @@
 import { DelegationPreflight } from "./DelegationPreflight";
 import { findTeamOriginalTask } from "./team-original-task";
+import { SshConnectionDetails, selectSshDetails, type SshDetailsSelection } from "./SshConnectionDetails";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shareUnchanged } from "./poll-state";
 import {
@@ -242,6 +243,7 @@ export default function NetworkApp() {
       action: NodeAction;
     } | null>(null);
   const [daemonDialog, setDaemonDialog] = useState<Machine | null>(null);
+  const [sshDetails, setSshDetails] = useState<(SshDetailsSelection & { returnFocus?: HTMLElement }) | null>(null);
   const [sshDialog, setSshDialog] = useState<{
     machine?: Machine;
     editing?: boolean;
@@ -385,6 +387,7 @@ export default function NetworkApp() {
         setTask(null);
         setConversationRead(null);
         setTaskRead(null);
+        setSshDetails(null);
       }
       latestSnapshot.current = snapshot;
       lastSuccessAt.current = Date.now();
@@ -801,7 +804,9 @@ export default function NetworkApp() {
     returnFocus?: HTMLElement,
   ) {
     if (action === "reconnect") void reconnectMachine(m);
-    else if (action === "details") setSshDialog({ machine: m });
+    else if (action === "details") setSshDetails({ machineId: m.machineId, connectionId: m.connectionId,
+      returnFocus: returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined),
+    });
     else if (action === "daemon") setDaemonDialog(m);
     else if (action === "edit") setSshDialog({ machine: m, editing: true });
     else if (action === "remove" || action === "disconnect")
@@ -1572,6 +1577,22 @@ export default function NetworkApp() {
               config,
             )
           }
+        />
+      )}
+      {sshDetails && (
+        <SshConnectionDetails
+          key={JSON.stringify([data.directory, sshDetails.machineId, sshDetails.connectionId])}
+          recorded={selectSshDetails(snapshot?.machines, sshDetails)}
+          stale={!!error || loading}
+          onClose={() => {
+            const opener = sshDetails.returnFocus;
+            setSshDetails(null);
+            requestAnimationFrame(() => {
+              if (visibleModal()) return;
+              const target = isVisibleControl(opener) ? opener : machineSearch.current;
+              if (isVisibleControl(target)) target?.focus({ preventScroll: true });
+            });
+          }}
         />
       )}
       {sshDialog && (
