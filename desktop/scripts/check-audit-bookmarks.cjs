@@ -9,7 +9,7 @@ async function checkAuditBookmarks(browser,url) {
   createdAt:"2031-01-01T00:00:00Z",updatedAt:"2031-01-01T00:00:00Z"});
  const one=task(a,701),two=task(b,702),replacement={...one,requestId:"req-799",executionId:"execution-799",message:"不要打开替代任务"};
  const dir1="E:\\Synthetic-Audit-Bookmark-1", dir2="E:\\Synthetic-Audit-Bookmark-2";
- let directory=dir1,outage=false,replace=false,ambiguous=false,badReply=false;
+ let directory=dir1,outage=false,replace=false,ambiguous=false,badReply=false,absent=false;
  const calls=[],external=[],errors=[];
  try{
   page.on("pageerror",error=>errors.push(error.message));
@@ -22,7 +22,7 @@ async function checkAuditBookmarks(browser,url) {
    if(method==="snapshot"){
     if(outage)return route.fulfill({json:{ok:false,error:{code:"BACKEND_UNAVAILABLE",message:"bookmark fixture outage"}}});
     result={directory,configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
-      tasks:ambiguous?[one,two,replacement]:[replace?replacement:one,two],conversations:[]};
+      tasks:absent?[two]:ambiguous?[one,two,replacement]:[replace?replacement:one,two],conversations:[]};
    }
    if(method==="graphPending")result=[];
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -46,6 +46,7 @@ async function checkAuditBookmarks(browser,url) {
   await enter();
   await audit.getByRole("button",{name:"收藏记录："+label,exact:true}).press("Enter");
   await expect(saved).toBeEnabled();
+  await expect(library).toContainText("原记录已核对");
   await expect(library).not.toContainText(/本机模拟记录|req-701|execution-701/);
   const storageKey="agentbridge.audit-bookmarks.v1:"+JSON.stringify(dir1);
   assert.deepEqual(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),storageKey)),
@@ -68,7 +69,12 @@ async function checkAuditBookmarks(browser,url) {
   ambiguous=false; replace=true;
   await refresh();
   await expect(saved).toBeDisabled();
-  replace=false; outage=true;
+  await expect(library).toContainText("同一机器和任务编号下有记录，原引用无法核对");
+  replace=false; absent=true;
+  await refresh();
+  await expect(saved).toBeDisabled();
+  await expect(library).toContainText("当前范围内未见该任务");
+  absent=false; outage=true;
   await refresh();
   await expect(library).toContainText("当前快照未验证");
   await expect(saved).toBeDisabled();

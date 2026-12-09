@@ -12,7 +12,7 @@ async function checkConversationTurnFinder(browser,url){
     const turn=index+1, taskId="fixture-task-"+turn;
     return {taskId,requestId:"fixture-request-"+turn,executionId:"fixture-execution-"+turn,
       conversationId:id,machineId:m.machineId,turn,status:"succeeded",
-      message:[1,length].includes(turn)?"同一条关键词":"合成问题 "+turn,
+      message:turn<=25||turn===length?"同一条关键词":"合成问题 "+turn,
       result:{message:"回执："+m.machineId+" / "+turn},updatedAt:"2031-01-01T01:00:00.000Z"};
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
@@ -28,7 +28,7 @@ async function checkConversationTurnFinder(browser,url){
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot")result={directory:"",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:listed};
    if(method==="ipc"&&params.op==="conversation"){
-     reads.push(params.machineId);
+     reads.push([params.machineId,params.conversationId]);
      result=conversations.find(c=>c.machineId===params.machineId&&c.conversationId===params.conversationId);
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
@@ -43,14 +43,22 @@ async function checkConversationTurnFinder(browser,url){
   await expect(turns).toHaveCount(118);
   await finder.locator("summary").press("Enter");
   const input=finder.getByRole("searchbox",{name:"搜索当前会话文字",exact:true});
+  assert.ok(reads.length>0);
+  assert.ok(reads.every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id));
+  const readsBeforeSearch=reads.slice();
   await input.fill(" 同一条关键词 ");
   const result=finder.getByRole("list",{name:"匹配轮次"}).getByRole("button");
-  await expect(result).toHaveCount(2);
-  await result.nth(1).press("Enter");
+  await expect(result).toHaveCount(25);
+  const navigation=finder.getByRole("group",{name:"匹配轮次导航",exact:true});
+  await navigation.getByRole("button",{name:"定位最后一个匹配轮次",exact:true}).press("Enter");
   await expect(turns.nth(117)).toBeFocused();
   await expect(turns.nth(117)).toContainText("回执：turn-finder-a / 118");
+  await navigation.getByRole("button",{name:"定位第一个匹配轮次",exact:true}).press("Enter");
+  await expect(turns.first()).toBeFocused();
+  await expect(turns.first()).toContainText("回执：turn-finder-a / 1");
   await expect(turns).toHaveCount(118);
-  assert.ok(reads.every(x=>x===a.machineId));
+  assert.deepEqual(reads.slice(0,readsBeforeSearch.length),readsBeforeSearch);
+  assert.ok(reads.slice(readsBeforeSearch.length).every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id)); // The mounted conversation may poll its existing source.
   await list.getByRole("button",{name:/乙的原会话/}).press("Enter");
   await expect(turns).toHaveCount(2);
   await finder.locator("summary").press("Enter");
@@ -59,7 +67,7 @@ async function checkConversationTurnFinder(browser,url){
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
   await expect(turns.first()).toContainText("回执：turn-finder-b / 1");
-  assert.ok(reads.includes(b.machineId));
+  assert.ok(reads.some(([machineId,conversationId])=>machineId===b.machineId&&conversationId===id));
   assert.deepEqual(unplanned,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

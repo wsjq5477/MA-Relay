@@ -19,12 +19,31 @@ export function matchesAuditBookmark(value: AuditBookmark, directory: string, ta
   return current !== null && identity(current) === identity(value);
 }
 
-export function resolveAuditBookmark(value: AuditBookmark, directory: string, tasks: readonly Task[]): Task | null {
-  if (directory !== value[0]) return null;
+type AuditBookmarkMatch =
+  | { status: "exact"; task: Task }
+  | { status: "stale" | "absent" | "otherDirectory" };
+
+function inspectAuditBookmark(value: AuditBookmark, directory: string, tasks: readonly Task[]): AuditBookmarkMatch {
+  if (directory !== value[0]) return { status: "otherDirectory" };
   const matches = tasks.filter(task => task.machineId === value[1] && task.taskId === value[3]);
   const first = matches[0];
-  return matches.length === 1 && first && matchesAuditBookmark(value, directory, first) ? first : null;
+  if (!first) return { status: "absent" };
+  return matches.length === 1 && matchesAuditBookmark(value, directory, first)
+    ? { status: "exact", task: first }
+    : { status: "stale" };
 }
+
+export function resolveAuditBookmark(value: AuditBookmark, directory: string, tasks: readonly Task[]): Task | null {
+  const match = inspectAuditBookmark(value, directory, tasks);
+  return match.status === "exact" ? match.task : null;
+}
+
+const auditBookmarkStatusLabel = {
+  exact: "原记录已核对",
+  stale: "同一机器和任务编号下有记录，原引用无法核对",
+  absent: "当前范围内未见该任务",
+  otherDirectory: "收藏不属于当前目录",
+};
 
 function readBookmarks(directory: string): AuditBookmark[] | null {
   if (!directory) return null;
@@ -75,14 +94,14 @@ export function AuditBookmarksPanel({ directory, tasks, current, items, onOpen, 
     {!items ? <p role="status">无法读取本机收藏；未改动已有记录。</p>
       : items.length === 0 ? <p>尚未收藏。可在下方任务列表中收藏已核对的记录。</p>
       : <ul>{items.map(bookmark => {
-        const task = current ? resolveAuditBookmark(bookmark, directory, tasks) : null;
+        const match = current ? inspectAuditBookmark(bookmark, directory, tasks) : null;
         const label = bookmark[1] + " / " + bookmark[3];
         return <li key={identity(bookmark)}>
           <span>{label}</span>
-          <button type="button" className="btn small" disabled={!task} aria-label={"打开收藏：" + label}
+          <button type="button" className="btn small" disabled={match?.status !== "exact"} aria-label={"打开收藏：" + label}
             onClick={() => { if (current && resolveAuditBookmark(bookmark, directory, tasks)) onOpen(bookmark); }}>打开原记录</button>
           <button type="button" className="text-btn" aria-label={"移除收藏：" + label} onClick={() => onRemove(bookmark)}>移除</button>
-          {!task && <small>{current ? "当前范围内无法核对原记录" : "当前快照未验证"}</small>}
+          <small>{match ? auditBookmarkStatusLabel[match.status] : "当前快照未验证"}</small>
         </li>;
       })}</ul>}
   </section>;

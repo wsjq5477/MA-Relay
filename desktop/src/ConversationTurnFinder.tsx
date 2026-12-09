@@ -41,6 +41,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     return { rows, unavailable };
   }, [records, adapter, needle]);
   const shown = results.rows.slice(0, 25);
+  const locateResult = (recordId: string) => setFailed(!locate(recordId));
 
   return <details className="conversation-turn-finder">
     <summary>查找本会话轮次</summary>
@@ -51,10 +52,18 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     <p role="status">{failed ? "原轮次已变化，请重新选择。" : needle
       ? results.rows.length + " 条可定位" + (results.unavailable ? "，" + results.unavailable + " 条缺少唯一标识" : "")
       : "仅搜索当前已显示的会话内容，不隐藏任何轮次。"}
-      {shown.length < results.rows.length && "；仅显示前 25 条，请缩小关键词。"}
+      {shown.length < results.rows.length && "；列表仅显示前 25 条。"}
     </p>
+    {results.rows.length > 1 && <div role="group" aria-label="匹配轮次导航">
+      <button type="button" className="text-btn" onClick={() => locateResult(results.rows[0]!.id)}>
+        定位第一个匹配轮次
+      </button>
+      <button type="button" className="text-btn" onClick={() => locateResult(results.rows[results.rows.length - 1]!.id)}>
+        定位最后一个匹配轮次
+      </button>
+    </div>}
     {!!shown.length && <ul aria-label="匹配轮次">{shown.map(result => <li key={result.id}>
-      <button type="button" className="text-btn" onClick={() => setFailed(!locate(result.id))}>
+      <button type="button" className="text-btn" onClick={() => locateResult(result.id)}>
         第 {result.turn} 轮 · 记录 {result.position} · {result.text}
       </button>
     </li>)}</ul>}
