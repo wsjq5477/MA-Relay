@@ -16,6 +16,12 @@ type ParsedBundle = {
   contents: readonly Uint8Array[];
 };
 type DigestBundle = { overview: Overview; digests: readonly string[] | null };
+const compatibilityStatus = {
+  "bundle-schema": "源码包格式版本不受支持。请向提供方索取 schemaVersion 为 1 的 ACP 源码包。",
+  "manifest-schema": "清单格式版本不受支持。请向提供方索取 manifest.schemaVersion 为 1 的 ACP 源码包。",
+  adapter: "清单声明的适配器类型不受支持。请向提供方索取 ACP 源码包。",
+};
+type CompatibilityIssue = keyof typeof compatibilityStatus;
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 function boundedDepth(text: string): boolean {
@@ -32,7 +38,7 @@ function boundedDepth(text: string): boolean {
   return !quoted && depth === 0;
 }
 
-function parseAcpBundle(source: Uint8Array): ParsedBundle | "incompatible" | null {
+function parseAcpBundle(source: Uint8Array): ParsedBundle | CompatibilityIssue | null {
   if (!source.length || source.length > maxBundle) return null;
   try {
     const raw = new TextDecoder("utf-8", { fatal: true }).decode(source).replace(/\r\n/g, "\n").trim();
@@ -41,12 +47,13 @@ function parseAcpBundle(source: Uint8Array): ParsedBundle | "incompatible" | nul
     // Native ACP export emits pretty JSON. Canonical formatting is an inexpensive
     // way to prevent silently collapsed duplicate keys and ambiguous representations.
     if (!object(root) || root.kind !== "agentbridge.acp-source" || JSON.stringify(root,null,2) !== raw) return null;
-    if (root.schemaVersion !== 1) return "incompatible";
+    if (root.schemaVersion !== 1) return "bundle-schema";
     const meta = root.manifest, files = root.files;
     const keys = Object.keys(root);
     if (keys.length !== 4 || !keys.every(key => ["kind", "schemaVersion", "manifest", "files"].includes(key))
       || !object(meta) || !object(files)) return null;
-    if (meta.schemaVersion !== 1 || meta.adapter !== "acp") return "incompatible";
+    if (meta.schemaVersion !== 1) return "manifest-schema";
+    if (meta.adapter !== "acp") return "adapter";
     if (typeof meta.id !== "string" || !/^[a-z][a-z0-9-]{0,30}(?:\.[a-z][a-z0-9-]{0,30}){1,4}$/.test(meta.id) ||
       typeof meta.version !== "string" || !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\w.-]{1,30})?$/.test(meta.version) || meta.version.length > 44) return null;
     const manifestFields = ["schemaVersion", "id", "version", "adapter", "name", "description"];
@@ -73,10 +80,10 @@ function parseAcpBundle(source: Uint8Array): ParsedBundle | "incompatible" | nul
 
 export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" | null {
   const bundle = parseAcpBundle(source);
-  return bundle === "incompatible" ? bundle : bundle?.overview ?? null;
+  return typeof bundle === "string" ? "incompatible" : bundle?.overview ?? null;
 }
 
-type SlotState = Overview | "invalid" | "oversize" | "incompatible" | null;
+type SlotState = Overview | "invalid" | "oversize" | CompatibilityIssue | null;
 
 function BundlePicker({ label, action, clearLabel, onResult }: {
   label: string;
@@ -117,7 +124,7 @@ function BundlePicker({ label, action, clearLabel, onResult }: {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (!isCurrent()) return;
         const bundle = parseAcpBundle(bytes);
-        if (!bundle || bundle === "incompatible") {
+        if (!bundle || typeof bundle === "string") {
           setState(bundle ?? "invalid");
           return;
         }
@@ -152,8 +159,8 @@ function BundlePicker({ label, action, clearLabel, onResult }: {
     </form>
     {busy ? <p role="status">正在读取源码包。</p>
       : state === "invalid" ? <p role="status">无法预览：格式或文件清单不符合当前支持范围。</p>
-      : state === "incompatible" ? <p role="status">当前仅预览 ACP v1 源码包。</p>
       : state === "oversize" ? <p role="status">文件超过 4 MiB，没有读取内容。</p>
+      : typeof state === "string" ? <p role="status">{compatibilityStatus[state]}</p>
       : state ? <>
         <p role="status">仅显示包内声明，来源未验证。</p>
         <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>

@@ -58,9 +58,21 @@ async function checkAcpBundlePeek(browser,url){
   await expect(checklist).toHaveCount(0);
   await view(JSON.stringify({...value,files:{...value.files,"../unsafe.sh":"x"}},null,2));
   await expect(box).toContainText("格式或文件清单");
-  await view(JSON.stringify({...value,schemaVersion:2},null,2));
-  await expect(box).toContainText("当前仅预览 ACP v1");
+  const status = box.getByRole("group", {
+    name: "选择 ACP 源码包", exact: true,
+  }).getByRole("status");
+  for (const [bundle, message] of [
+    [{...value, schemaVersion: 2}, "源码包格式版本不受支持。请向提供方索取 schemaVersion 为 1 的 ACP 源码包。"],
+    [{...value, manifest: {...value.manifest, schemaVersion: 3}}, "清单格式版本不受支持。请向提供方索取 manifest.schemaVersion 为 1 的 ACP 源码包。"],
+    [{...value, manifest: {...value.manifest, adapter: "SECRET-ADAPTER"}}, "清单声明的适配器类型不受支持。请向提供方索取 ACP 源码包。"],
+  ]) {
+    await view(JSON.stringify(bundle, null, 2));
+    await expect(status).toHaveText(message);
+    await expect(checklist).toHaveCount(0);
+    await expect(box).not.toContainText(/SECRET-|fixture\.acp/);
+  }
   await view(valid);
+  await expect(checklist).toHaveCount(1);
   const partner=box.locator('input[aria-label="选择对比 ACP 源码包"]');
   const compare=box.getByRole("button",{name:"预览对比包",exact:true});
   const difference=box.getByRole("status",{name:"文件内容比较",exact:true});

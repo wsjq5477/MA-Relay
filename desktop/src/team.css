@@ -109,3 +109,4 @@
 .team-dependency-path { min-width: 0; margin: 5px 0; overflow-wrap: anywhere; }
 .team-dependency-path ul { margin: 4px 0 0; padding-inline-start: 1.5rem; }
 .team-dependency-path li + li { margin-block-start: 4px; }
+.team-dependency-path .text-btn { max-inline-size: 100%; min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; }

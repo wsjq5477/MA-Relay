@@ -13,6 +13,7 @@ async function checkDelegationHistory(browser,url) {
     parentRequestId:"history-parent",message,state,conversationId:"fixture-history",createdAt:stamp});
   const delegations=[
     receipt("known-exact","已有原执行","accepted","same-task","known-b"),
+    receipt("success-exact","已有成功原执行","accepted","same-task","known-a"),
     receipt("wait-exact","等待的委派","pending"),
     receipt("reject-exact","拒绝的委派","rejected"),
     receipt("unknown-exact","归属不明的委派","accepted","legacy-duplicate"),
@@ -43,7 +44,7 @@ async function checkDelegationHistory(browser,url) {
     const rows=history.locator(".network-delegation");
     const status=history.getByRole("combobox",{name:"委派记录状态",exact:true});
     const search=history.getByRole("searchbox",{name:"搜索最近委派",exact:true});
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(6);
     await status.selectOption("pending");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("等待的委派");
@@ -64,8 +65,16 @@ async function checkDelegationHistory(browser,url) {
     assert.deepEqual(reads,[]);
     assert.ok(await history.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
     await status.selectOption("execution");
-    await search.fill("known-b");
+    await expect(rows).toHaveCount(2);
+    await status.selectOption({label:"原执行失败"});
     await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("已有原执行");
+    await search.fill("known-a");
+    await expect(rows).toHaveCount(0);
+    await expect(history.getByRole("status")).toContainText("隐藏了 ID 完全匹配");
+    await search.fill("");
+    await expect(rows).toHaveCount(1);
+    assert.deepEqual(reads,[]);
     await rows.first().press("Enter");
     await expect.poll(()=>reads[0]).toBe("history-B");
     assert.ok(reads.length > 0 && reads.every(source => source === "history-B"), "periodic refresh may reread only the explicitly selected source");

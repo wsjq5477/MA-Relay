@@ -29,6 +29,16 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     reports:[verificationReport],
   };
   const evidenceItems={
+    "dependency-path":[
+      delivery,verification,
+      item("dependency-completed","已验收前置任务","completed"),
+      item("dependency-leaf","更上游任务","ready"),
+      item("dependency-later","后列前置任务","ready"),
+      {...item("dependency-first","首个未验收前置任务","waiting"),dependsOn:["dependency-leaf"]},
+      {...item("dependency-root","等待交付","waiting"),
+        dependsOn:["dependency-completed","dependency-missing","dependency-first","dependency-later"]},
+      {...item("dependency-unavailable","前置不可定位","waiting"),dependsOn:["dependency-completed","dependency-missing"]},
+    ],
     "evidence-ready":[delivery,verification],
     "evidence-duplicate-source":[delivery,{...delivery,title:"重复原交付"},verification],
     "evidence-wrong-id":[delivery,{...verification,reports:[{...verificationReport,targetArtifactId:"fixture-unrelated"}]}],
@@ -166,12 +176,30 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(gaps.getByRole("listitem")).toHaveText(["复验报告缺少证据引用。"]);
     await expect(ready).toHaveCount(0);
     await expect(locateArtifact).toHaveCount(0);
-    series="evidence-ready";
+    series="dependency-path";
     await refresh.press("Enter");
     await expect(locateArtifact).toBeVisible();
+    await search.fill(member.name);
+    const dependencyRow=board.getByRole("article",{name:"任务：等待交付",exact:true});
+    const path=dependencyRow.getByRole("region",{name:"依赖路径",exact:true});
+    const locatePredecessor=path.getByRole("button",{name:"定位首个未验收前置任务：首个未验收前置任务 · dependency-first",exact:true});
+    await dependencyRow.getByText("追踪未完成的依赖路径",{exact:true}).press("Enter");
+    await expect(path.getByRole("button",{name:"定位依赖任务：更上游任务 · dependency-leaf",exact:true})).toBeVisible();
+    const readsBeforePredecessor=teamReads.length;
+    await locatePredecessor.press("Enter");
+    await expect(board.getByRole("heading",{name:"首个未验收前置任务",exact:true})).toBeFocused();
+    await expect(search).toHaveValue(member.name);
+    assert.deepEqual(teamReads.slice(readsBeforePredecessor).filter(method=>method!=="team.snapshot"),[]);
+    const unavailable=board.getByRole("article",{name:"任务：前置不可定位",exact:true});
+    await unavailable.getByText("追踪未完成的依赖路径",{exact:true}).press("Enter");
+    await expect(unavailable.getByText("依赖未找到。",{exact:true})).toBeVisible();
+    await expect(unavailable.getByRole("button",{name:/^定位首个未验收前置任务：/})).toHaveCount(0);
+    await search.fill("");
+    await expect(locatePredecessor).toBeVisible();
     series="stale";
     await refresh.press("Enter");
     await expect(status).toContainText("无法确认最新验收进度");
+    await expect(locatePredecessor).toHaveCount(0);
     await expect(candidate).toHaveCount(0);
     await expect(gaps).toHaveCount(0);
     await expect(locateArtifact).toHaveCount(0);

@@ -5,8 +5,9 @@ import type { indexDelegationEvidence } from "./delegation-evidence";
 import type { Delegation, Task } from "./types";
 
 const scopes = [
-  ["all", "全部"], ["execution", "已找到原执行"], ["pending", "待委派"],
-  ["rejected", "委派未接收"], ["ambiguous", "归属有歧义"], ["missing", "无原执行记录"],
+  ["all", "全部"], ["execution", "已找到原执行"], ["execution-failed", "原执行失败"],
+  ["pending", "待委派"], ["rejected", "委派未接收"],
+  ["ambiguous", "归属有歧义"], ["missing", "无原执行记录"],
 ] as const;
 type Scope = typeof scopes[number][0];
 type Props = {
@@ -38,9 +39,11 @@ export default function DelegationHistory({ delegations, evidence, nodeName, ope
   }), [delegations, evidence]);
   const matches = rows.filter(row => (!query || row.ids.some(id => id.includes(query)) ||
     row.delegation.message?.toLocaleLowerCase().includes(query)));
-  const scoped = scope === "all" ? matches : matches.filter(row => row.category === scope);
+  const inScope = (row: (typeof rows)[number]) => scope === "all" ||
+    (scope === "execution-failed" ? row.original?.status === "failed" : row.category === scope);
+  const scoped = matches.filter(inScope);
   const visible = query ? [...scoped.filter(row => row.ids.includes(query)), ...scoped.filter(row => !row.ids.includes(query))] : scoped;
-  const hiddenExact = query && scope !== "all" && matches.some(row => row.category !== scope && row.ids.includes(query));
+  const hiddenExact = query && scope !== "all" && matches.some(row => !inScope(row) && row.ids.includes(query));
   const clear = () => { setSearch(""); setScope("all"); input.current?.focus(); };
 
   return <section className="network-topology delegation-history" aria-label="最近委派">

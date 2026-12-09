@@ -158,6 +158,13 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const owners = new Map<string, TeamContext["members"][number] | null>();
   for (const member of context.members) if (member.agentId) owners.set(member.agentId, owners.has(member.agentId) ? null : member);
   const relevant = (item: TeamWorkItem) => item.state === "review" || item.state === "blocked";
+  const ownerCounts = new Map<string, number>();
+  if (!stale) {
+    for (const item of items) {
+      if (!relevant(item) || !owners.get(item.ownerId)) continue;
+      ownerCounts.set(item.ownerId, (ownerCounts.get(item.ownerId) ?? 0) + 1);
+    }
+  }
   const inOwner = !ownerId ? followUpOnly ? items.filter(relevant) : items : stale || !owners.get(ownerId) ? [] : items.filter(item => item.ownerId === ownerId && relevant(item));
   const scopedExact = query ? inOwner.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
   const searched = !query ? inOwner : scopedExact.length ? scopedExact : inOwner.filter(item =>
@@ -261,7 +268,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           <option value="">所有任务</option>
           {ownerId && !owners.get(ownerId) && <option value={ownerId} disabled>所选负责人不可确认</option>}
           {[...owners].map(([id, member]) => member && <option key={id} value={id}>
-            {member.name || "未命名成员"} · {id}
+            {member.name || "未命名成员"} · {id}{!stale && ` · ${ownerCounts.get(id) ?? 0} 项`}
           </option>)}
         </select>
       </label>

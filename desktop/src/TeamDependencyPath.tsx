@@ -8,13 +8,20 @@ type Evidence = {
   label: string;
   target?: TeamWorkItem;
 };
+type TraceResult = {
+  rows: Evidence[];
+  firstUnresolved?: TeamWorkItem;
+};
 const states: Record<string,string> = { waiting:"等待依赖", ready:"待接手", running:"进行中", blocked:"受阻", review:"待验收" };
 const maxSteps=64,maxDepth=10;
-function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): Evidence[] {
+function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): TraceResult {
   const rows: Evidence[] = [];
+  const result: TraceResult = { rows };
   let budget=maxSteps, limited=false;
   const rootRows=items.get(root.workItemId);
-  if (rootRows?.length!==1 || rootRows[0]!==root) return [{path:[],kind:"duplicate",label:"当前任务的标识不能唯一核对。"}];
+  if (rootRows?.length!==1 || rootRows[0]!==root) {
+    return { rows: [{path:[],kind:"duplicate",label:"当前任务的标识不能唯一核对。"}] };
+  }
 
   function walk(id: unknown, parents: readonly string[], path: readonly string[]): boolean {
     if (budget--<=0 || path.length>=maxDepth) {
@@ -52,12 +59,23 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): E
     return false;
   }
 
-  if (!Array.isArray(root.dependsOn)) return [{path:[],kind:"unknown",label:"当前任务没有可读的依赖路径。"}];
+  if (!Array.isArray(root.dependsOn)) {
+    return { rows: [{path:[],kind:"unknown",label:"当前任务没有可读的依赖路径。"}] };
+  }
+  for (const ref of root.dependsOn.slice(0, maxSteps)) {
+    if (typeof ref !== "string" || !ref.trim() || ref === root.workItemId) continue;
+    const matches = items.get(ref);
+    const predecessor = matches?.[0];
+    if (matches?.length === 1 && predecessor?.workItemId === ref && Object.hasOwn(states, predecessor.state)) {
+      result.firstUnresolved = predecessor;
+      break;
+    }
+  }
   for (const ref of root.dependsOn) {
     walk(ref,[root.workItemId],[]);
     if (limited) break;
   }
-  return rows;
+  return result;
 }
 
 export default function TeamDependencyPath({ root, items, stale, onLocate }: {
@@ -67,13 +85,18 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
   onLocate: (target: TeamWorkItem) => void;
 }) {
   const [open,setOpen]=useState(false);
-  const evidence=useMemo(()=>open&&!stale?trace(root,items):[],[open,stale,root,items]);
+  const result=useMemo(()=>open&&!stale?trace(root,items):null,[open,stale,root,items]);
+  const evidence = result?.rows ?? [];
+  const firstUnresolved = result?.firstUnresolved;
   if (!Array.isArray(root.dependsOn) || !root.dependsOn.length || root.state==="completed") return null;
   return <details className="team-dependency-path" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>追踪未完成的依赖路径</summary>
     <section aria-label="依赖路径">
       {stale ? <p role="status">当前工作未重新核对，暂不显示依赖路径。</p> : <>
         <p>只追踪记录中的依赖，不判断实际根因。已验收的环节不会继续往下查。</p>
+        {firstUnresolved && <p><button type="button" className="text-btn"
+          aria-label={`定位首个未验收前置任务：${firstUnresolved.title} · ${firstUnresolved.workItemId}`}
+          onClick={onLocate.bind(null, firstUnresolved)}>定位首个未验收前置任务</button></p>}
         {evidence.length ? <ul>{evidence.map((row,i)=><li key={JSON.stringify([row.kind,row.path,i])}>
           {row.path.length>0&&<span>{row.path.join(" → ")} · </span>}<strong>{row.label}</strong>
           {row.target && <button type="button" className="text-btn"
