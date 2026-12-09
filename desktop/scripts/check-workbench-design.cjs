@@ -10,6 +10,7 @@ const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
+const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
@@ -1134,6 +1135,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkCopyFallback(browser, preview.url);
     await checkMcpCopyIdentity(browser, preview.url);
     await checkDshRefresh(browser, preview.url);
+    await checkBrowserStatusRecovery(browser, preview.url);
+    report.checks.push("Browser pairing status distinguishes failed current reads from retained history before enabling create or revoke");
     report.checks.push("DSH status distinguishes initial failure, last confirmed read-only status, and recovery");
     report.checks.push("MCP clipboard result belongs to the configuration path that was actually copied");
     report.checks.push("Clipboard fallback selects exact original ID but does not take focus after a delayed rejection");
