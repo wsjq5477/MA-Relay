@@ -1,3 +1,4 @@
+import { matchesAuditBookmark, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import { DelegationPreflight } from "./DelegationPreflight";
 import DelegationHistory from "./DelegationHistory";
 import { AuditPresetControls } from "./AuditPresetControls";
@@ -126,6 +127,7 @@ type DetailSelection = {
   id: string; machineId?: string;
   teamIdentity?: { requestId: string; nodeId: string };
   locatorIdentity?: { nodeId: string; verification: boolean };
+  auditBookmark?: AuditBookmark;
 };
 
 type WorkspaceView = {
@@ -338,6 +340,8 @@ export default function NetworkApp() {
         }
         return;
       }
+      if (selection.auditBookmark && !resolveAuditBookmark(selection.auditBookmark, latestSnapshot.current.directory, latestSnapshot.current.tasks))
+        throw Object.assign(Error("收藏的原任务身份不能核对。"), { code: "BOOKMARK_SOURCE_MISMATCH" });
       const value=await invoke<Conversation|Task>(kind,{[kind==='conversation'?'conversationId':'taskId']:id,machineId:source});
       if((kind==='conversation'?(value as Conversation)?.conversationId:(value as Task)?.taskId)!==id||value.machineId!==source)
         throw Object.assign(Error('原记录身份不匹配。'),{code:'RECEIPT_MISMATCH'});
@@ -355,11 +359,17 @@ export default function NetworkApp() {
         setConversation(previous=>shareUnchanged(previous,{...value as Conversation,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setConversationRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
       }else{
+        const bookmark = selection.auditBookmark;
         const teamIdentity=selection.teamIdentity;
         const reply=value as Task;
-        const meta=teamIdentity
+        const savedTask = bookmark ? resolveAuditBookmark(bookmark, snapshot.directory, snapshot.tasks) : null;
+        if (bookmark && (!savedTask || !matchesAuditBookmark(bookmark, snapshot.directory, reply)
+          || readGeneration !== syncFailureGeneration.current)) {
+          throw Object.assign(Error("收藏的原任务身份不能核对。"), { code: "BOOKMARK_SOURCE_MISMATCH" });
+        }
+        const meta=savedTask ?? (teamIdentity
           ? findTeamOriginalTask({taskId:id,...teamIdentity},snapshot.tasks,snapshot.nodes??[],snapshot.machines??[])
-          : snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source);
+          : snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source));
         if(teamIdentity&&(!meta||meta.machineId!==source||reply.requestId!==teamIdentity.requestId
           ||(reply.nodeId&&reply.nodeId!==teamIdentity.nodeId)))
           throw Object.assign(Error("原任务身份待核对。"),{code:"RECEIPT_MISMATCH"});
@@ -371,7 +381,7 @@ export default function NetworkApp() {
       if(!current())return;
       const missing=['NOT_FOUND','CONVERSATION_NOT_FOUND','TASK_NOT_FOUND'].includes((error as {code?:string}).code||'');
       const label=kind==='conversation'?'会话':'任务';
-      const state:DetailRead={id,machineId:source,status:missing?'missing':'error',message:(error as {code?:string}).code==='LOCATOR_SOURCE_MISMATCH'?'详情来源与定位码不一致，未打开返回的详情。':(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
+      const state:DetailRead={id,machineId:source,status:missing?'missing':'error',message:(error as {code?:string}).code==='BOOKMARK_SOURCE_MISMATCH'?'返回记录与本机收藏不一致，未打开替代记录。':(error as {code?:string}).code==='LOCATOR_SOURCE_MISMATCH'?'详情来源与定位码不一致，未打开返回的详情。':(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
       if(kind==='conversation')setConversationRead(previous=>shareUnchanged(previous,state));else setTaskRead(previous=>shareUnchanged(previous,state));
     } finally {
       detailJobs.current.delete(selection);
@@ -728,14 +738,19 @@ export default function NetworkApp() {
     setPage("conversations");
     await refresh();
   }
-  async function openTask(t: Task, fromTeam = false) {
+  async function openTask(t: Task, fromTeam = false, auditBookmark?: AuditBookmark) {
     if (data.directory !== latestSnapshot.current.directory) return;
     if (fromTeam && (!t.nodeId || !t.machineId || !t.requestId)) return;
-    taskSelection.current = { id: t.taskId, machineId: t.machineId,
+    taskSelection.current = { id: t.taskId, machineId: t.machineId, auditBookmark,
       teamIdentity: fromTeam && t.nodeId ? { requestId: t.requestId, nodeId: t.nodeId } : undefined };
     setTaskRead({id:t.taskId,machineId:t.machineId,status:"loading"});
     setTask(t);
     await refresh();
+  }
+  function openBookmarkedTask(value: AuditBookmark) {
+    if (error || loading || data.directory !== latestSnapshot.current.directory) return;
+    const task = resolveAuditBookmark(value, data.directory, latestSnapshot.current.tasks);
+    if (task) void openTask(task, false, value);
   }
   async function reconnectMachine(machine: Machine) {
     if (
@@ -1207,6 +1222,7 @@ export default function NetworkApp() {
           auditControls={{
             directory: data.directory,
             exportCurrent: !error && !loading && !!data.directory,
+            onOpenBookmark: openBookmarkedTask,
             compareScope: JSON.stringify([data.directory, machineFilter, agentScope?.machineId, agentScope?.nodeId]),
             presets: data.directory && !agentScope ? (
               <AuditPresetControls
@@ -1694,9 +1710,9 @@ export default function NetworkApp() {
       )}
       {task && (
         <TaskDetail
-          key={JSON.stringify([task.machineId,task.taskId,taskSelection.current?.teamIdentity?.requestId])}
+          key={JSON.stringify([task.machineId,task.taskId,taskSelection.current?.teamIdentity?.requestId,taskSelection.current?.auditBookmark])}
           auditOnly
-          allowAuditRecovery={!taskSelection.current?.teamIdentity}
+          allowAuditRecovery={!taskSelection.current?.teamIdentity && !taskSelection.current?.auditBookmark}
           task={task}
           auditRoute={{
             caller: source ? allNodes.find(node => node.nodeId === source.leaderId)?.name : undefined,

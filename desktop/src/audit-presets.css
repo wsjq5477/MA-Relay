@@ -7,3 +7,9 @@
 .audit-preset-actions input { min-width: 0; max-width: 100%; }
 .audit-presets ul { display: grid; gap: 7px; list-style: none; padding: 0; }
 .audit-presets li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+
+.audit-bookmark-control { margin-block: 8px 12px; }
+.audit-bookmarks { min-width: 0; margin-block-start: 8px; overflow-wrap: anywhere; }
+.audit-bookmarks ul { padding: 0; margin: 0; list-style: none; }
+.audit-bookmarks li { display: flex; gap: 5px 8px; flex-wrap: wrap; align-items: center; padding: 5px 0; }
+.audit-bookmarks li span, .audit-bookmarks li small { flex: 0 0 100%; min-width: 0; }

@@ -1,3 +1,4 @@
+import { AuditBookmarksPanel, auditBookmarkFor, resolveAuditBookmark, useAuditBookmarks, type AuditBookmark } from "./AuditBookmarks";
 import type {DetailRead} from './types';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
@@ -170,6 +171,7 @@ export interface TasksPageProps extends SourceProps {
     directory?: string;
     compareScope?: string;
     exportCurrent?: boolean;
+    onOpenBookmark?: (value: AuditBookmark) => void;
     presets?: ReactNode;
     search: string;
     status: ExecutionAuditStatus;
@@ -302,6 +304,9 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const filtered = useMemo(() => filter === "all" ? matching
     : matching.filter(row => row.group === filter), [matching, filter]);
   const comparison = useAuditComparison(auditControls?.compareScope ?? directory, tasks, filtered);
+  const bookmarks = useAuditBookmarks(directory);
+  const canUseBookmarks = !!directory && !!auditControls?.onOpenBookmark;
+  const currentBookmarks = auditControls?.exportCurrent === true;
   const compareToggle = useRef<HTMLButtonElement>(null);
   const [downloadNotice, setDownloadNotice] = useState("");
   const exportScope = JSON.stringify([auditControls?.compareScope, search, filter, range]);
@@ -382,6 +387,12 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
           {auditControls.exportCurrent && downloadScope === exportScope && <span className="workspace-meta" role="status">{downloadNotice}</span>}
         </div>}
       </div>
+      {canUseBookmarks && <div className="audit-bookmark-control">
+        <button type="button" className="btn small" aria-expanded={bookmarks.open} onClick={bookmarks.toggle}>本机收藏</button>
+        {bookmarks.open && <AuditBookmarksPanel directory={directory} tasks={tasks} items={bookmarks.items}
+          current={currentBookmarks} onOpen={value => auditControls?.onOpenBookmark?.(value)}
+          onRemove={value => bookmarks.save(value, false)} />}
+      </div>}
       {shown.length ? (
         <div className="audit-records">
           <div className="audit-record-head" aria-hidden="true">
@@ -391,6 +402,8 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
             {shown.map(({ task, node, machine, renderKey }, index) => {
               const summary = task.error?.message || task.result?.message || task.waiting?.summary || task.lastSummary;
               const compare = comparison.open ? comparison.row(task) : null;
+              const bookmark = canUseBookmarks && bookmarks.open ? auditBookmarkFor(directory, task) : null;
+              const canSave = !!bookmark && !!bookmarks.items && currentBookmarks && resolveAuditBookmark(bookmark, directory, tasks) === task;
               return (
                 <li key={renderKey}>
                   <button type="button" className="workspace-task audit-record"
@@ -412,6 +425,11 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
                     <time dateTime={task.updatedAt}>{time(task.updatedAt)}</time>
                     <ChevronRight className="audit-record-open" size={16} aria-hidden="true" />
                   </button>
+                  {bookmark && <button type="button" className="text-btn audit-comparison-row" disabled={!canSave}
+                    aria-pressed={bookmarks.contains(bookmark)} aria-label={"收藏记录：" + bookmark[1] + " / " + bookmark[3]}
+                    onClick={() => { if (canSave) bookmarks.save(bookmark, !bookmarks.contains(bookmark)); }}>
+                    {bookmarks.contains(bookmark) ? "已收藏" : "收藏记录"}
+                  </button>}
                   {compare && <button type="button" className="text-btn audit-comparison-row"
                     aria-label={"选入对比：" + task.machineId + " / " + task.taskId}
                     aria-pressed={compare.pressed} disabled={compare.disabled}

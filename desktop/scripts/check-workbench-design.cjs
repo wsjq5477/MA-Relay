@@ -27,6 +27,7 @@ const { checkConversationTurnFinder } = require("./check-conversation-turn-finde
 const { checkConversationLocator } = require("./check-conversation-locator.cjs");
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
+const { checkAuditBookmarks } = require("./check-audit-bookmarks.cjs");
 const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
 const { checkInventoryFavorites } = require("./check-inventory-favorites.cjs");
 const { checkLocalAgentAliases } = require("./check-local-agent-aliases.cjs");
@@ -1280,6 +1281,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Conversation locator opens only a unique exact authorized audit record after a user gesture");
     await checkAgentAuditScope(browser, preview.url);
     await checkAuditComparison(browser, preview.url);
+    await checkAuditBookmarks(browser, preview.url);
+    report.checks.push("Audit bookmarks persist exact source proof and never open duplicate, retained or replacement records");
     await checkOriginalAgentNavigation(browser, preview.url);
     await checkInventoryFavorites(browser, preview.url);
     await checkLocalAgentAliases(browser, preview.url);
