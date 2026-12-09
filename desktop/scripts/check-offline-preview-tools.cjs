@@ -55,7 +55,15 @@ async function checkAcpBundlePeek(browser,url){
   const partner=box.locator('input[aria-label="选择对比 ACP 源码包"]');
   const compare=box.getByRole("button",{name:"预览对比包",exact:true});
   const difference=box.getByRole("status",{name:"文件内容比较",exact:true});
-  async function useSecond(bundle){await partner.setInputFiles({name:"synthetic-second.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bundle,null,2))});await compare.press("Enter");}
+  const chooseSecond = bundle => partner.setInputFiles({
+    name: "synthetic-second.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(bundle, null, 2)),
+  });
+  async function useSecond(bundle) {
+    await chooseSecond(bundle);
+    await compare.press("Enter");
+  }
   await useSecond({...value,files:{...value.files,"README.md":"other note"}});
   await expect(difference).toContainText("声明版本相同");
   await expect(difference).toContainText("文件内容有差异：README.md");
@@ -64,6 +72,90 @@ async function checkAcpBundlePeek(browser,url){
   await expect(difference).toContainText("插件标识不同");
   await box.getByRole("button",{name:"清空对比包",exact:true}).press("Enter");
   await expect(difference).toHaveCount(0);
+  const second = box.getByRole("group", {
+    name: "选择对比 ACP 源码包",
+    exact: true,
+  });
+  const pendingVersion = {
+    ...value,
+    manifest: { ...value.manifest, version: "1.2.4" },
+    files: { ...value.files, "README.md": "pending fixture note" },
+  };
+  const replacement = {
+    ...value,
+    manifest: { ...value.manifest, version: "1.2.5" },
+    files: { ...value.files, "smoke.cjs": "replacement fixture text" },
+  };
+  const replacementSummary = "声明版本不同。文件内容有差异：smoke.cjs。";
+
+  async function holdSecond() {
+    await page.evaluate(() => {
+      const subtle = crypto.subtle;
+      const digest = subtle.digest.bind(subtle);
+      const digests = [];
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+
+      subtle.digest = (algorithm, bytes) => {
+        const result = digest(algorithm, bytes);
+        if (algorithm !== "SHA-256") return result;
+
+        const held = Promise.all([result, gate]).then(([hash]) => hash);
+        digests.push(held);
+        if (digests.length === 4) delete subtle.digest;
+        return held;
+      };
+      window.acpComparisonGate = { digests, release };
+    });
+    await useSecond(pendingVersion);
+    await expect.poll(() => page.evaluate(
+      () => window.acpComparisonGate.digests.length,
+    )).toBe(4);
+    await expect(second.getByRole("status")).toHaveText("正在读取源码包。");
+  }
+
+  const releaseSecond = () => page.evaluate(async () => {
+    const { digests, release } = window.acpComparisonGate;
+    release();
+    await Promise.all(digests);
+    await new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    delete window.acpComparisonGate;
+  });
+
+  await holdSecond();
+  await useSecond(replacement);
+  await expect(difference).toHaveText(replacementSummary);
+  await releaseSecond();
+  await expect(difference).toHaveText(replacementSummary);
+  await expect(second.getByText("1.2.5", { exact: true })).toBeVisible();
+
+  await holdSecond();
+  await chooseSecond(replacement);
+  await expect(second.getByRole("status")).toHaveText("已选择源码包。");
+  await releaseSecond();
+  await expect(second.getByRole("status")).toHaveText("已选择源码包。");
+  await expect(difference).toHaveCount(0);
+  await expect(compare).toBeEnabled();
+
+  await holdSecond();
+  const sidebar = page.locator(".sidebar");
+  const settings = sidebar.getByRole("button", { name: "设置", exact: true });
+  const otherView = sidebar.getByRole("button", {name:"接入配置",exact:true});
+
+  await otherView.press("Enter");
+  await expect(page.locator(
+    'input[aria-label="选择对比 ACP 源码包"]',
+  )).toHaveCount(0);
+  await settings.press("Enter");
+  await page.getByText("预览 ACP 源码包", { exact: true }).press("Enter");
+  await view(valid);
+  await useSecond(replacement);
+  await expect(difference).toHaveText(replacementSummary);
+  await releaseSecond();
+  await expect(difference).toHaveText(replacementSummary);
+  await expect(second.getByText("1.2.5", { exact: true })).toBeVisible();
   await page.evaluate(()=>Object.defineProperty(crypto,"subtle",{configurable:true,value:undefined}));
   await useSecond(value);
   await expect(difference).toContainText("当前环境无法计算内容摘要");

@@ -27,6 +27,19 @@ const stageHandoffFocus: Readonly<Partial<Record<SshConnectionState, string>>> =
   maintaining: "连接维护",
 };
 const knownStages = new Set(Object.keys(stageHandoffFocus));
+const nextSetupEvidence: Readonly<Partial<Record<SshConnectionState | "unknown", string>>> = {
+  draft: "主机身份与信任确认记录",
+  validating_host: "主机身份与信任确认记录",
+  awaiting_host_trust: "主机身份与信任确认记录",
+  needs_credentials: "SSH 认证结果",
+  authenticating: "SSH 认证结果",
+  inspecting: "远端环境检查结果",
+  ready: "远端后台就绪记录",
+  installing: "远端后台就绪记录",
+  starting: "远端后台启动结果",
+  handshaking: "远端后台身份确认结果",
+  online: "当前 Agent 身份与可用性记录",
+};
 const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[a-z\d]+(?:[.-][a-z\d]+)*)?$/i;
 
 export function selectSshDetails(rows: readonly Machine[] | undefined, selected: SshDetailsSelection): Projection | null {
@@ -60,6 +73,9 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
     : stale ? "上次保留的记录" : "最新读取的记录";
   const stage = display?.stage && knownStages.has(display.stage) ? display.stage : "unknown";
   const handoffFocus = stage === "unknown" ? undefined : stageHandoffFocus[stage];
+  const nextEvidence = retained
+    ? "原连接的最新阶段记录"
+    : nextSetupEvidence[stage] ?? "可定位接入进度的阶段记录";
   const stageSource = retained ? "上次保留的连接记录" : "最新读取的连接记录";
   const stageEvidence = !display
     ? "没有可用于交接的原连接记录。"
@@ -88,6 +104,7 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
           <h3>端点阶段摘要</h3>
           <p>{stageEvidence}</p>
           {handoffFocus && <p>交接关注{handoffFocus}。</p>}
+          <p>建议下一步核对：{nextEvidence}。</p>
         </section>
         {display ? (
           <dl aria-label={retained ? "上次保留的详情" : "已读取的详情"}>

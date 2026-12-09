@@ -26,7 +26,7 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
    if(method==="snapshot"){
     snaps++;
     if(phase==="stale")return route.abort();
-    const n=phase==="replaced"?{...machine,connectionId:"fixture-different",daemonVersion:"9.9.9"}:phase==="ready"?{...machine,online:true,connectionState:"online",daemonVersion:"0.6.1"}:machine;
+    const n=phase==="replaced"?{...machine,connectionId:"fixture-different",daemonVersion:"9.9.9"}:phase==="ready"?{...machine,online:true,connectionState:"online",daemonVersion:"0.6.1"}:phase==="handshaking"?{...machine,connectionState:"handshaking"}:phase==="trust"?{...machine,connectionState:"awaiting_host_trust"}:machine;
     result={directory:"",configured:true,machineManagement:true,machines:[phase==="missing-stage"?{...n,online:true,connectionState:undefined,stage:undefined}:n],nodes:[agent],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
@@ -55,6 +55,7 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
   const stageSummary=dialog.getByRole("region",{name:"端点阶段摘要",exact:true});
   await expect(stageSummary).toContainText("阶段来自最新读取的连接记录");
   await expect(stageSummary).toContainText("SSH 认证与凭据");
+  await expect(stageSummary).toContainText("建议下一步核对：SSH 认证结果");
   await expect(dialog.getByText("0.6.0-alpha.76",{exact:true})).toBeVisible();
   await expect(dialog.locator("input,textarea:not([readonly])")).toHaveCount(0);
   assert.doesNotMatch(await dialog.innerText(),/fixture-secret/);
@@ -81,7 +82,11 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
   await update("stale");
   await expect(field).toHaveValue(/上次保留的记录/);
   await expect(dialog.getByText(/上次|保留|未能刷新/).first()).toBeVisible();
+  await expect(stageSummary).toContainText("建议下一步核对：原连接的最新阶段记录");
+  await update("handshaking");
+  await expect(stageSummary).toContainText("建议下一步核对：远端后台身份确认结果");
   await update("ready");
+  await expect(stageSummary).toContainText("建议下一步核对：当前 Agent 身份与可用性记录");
   await expect(dialog.getByText("0.6.1",{exact:true})).toBeVisible();
   await update("replaced");
   await expect(dialog.getByText(/身份|来源|记录已改变/).first()).toBeVisible();
@@ -93,6 +98,9 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
   await update("missing-stage");
   await expect(stageSummary).toContainText("最新读取的连接记录没有可识别的阶段");
   await expect(stageSummary).not.toContainText("后台连接状态");
+  await expect(stageSummary).toContainText("建议下一步核对：可定位接入进度的阶段记录");
+  await update("trust");
+  await expect(stageSummary).toContainText("建议下一步核对：主机身份与信任确认记录");
   await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
   await expect(summary).toBeFocused();
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);

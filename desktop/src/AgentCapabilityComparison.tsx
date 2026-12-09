@@ -6,22 +6,37 @@ import type { AgentNode, Machine } from "./types";
 const fields = ["调用 Bridge MCP", "接收 Bridge 委派", "支持会话恢复"] as const;
 type Fact = boolean | null;
 type Facts = [Fact, Fact, Fact];
-type ComparisonRow = { nodeId: string; adapter: string; name: string; facts: Facts };
+type CapabilityProjection = { facts: Facts; missingDeclarations: boolean[] };
+type ComparisonRow = CapabilityProjection & { nodeId: string; adapter: string; name: string };
 type ComparisonGroup = { machine: Machine; rows: ComparisonRow[] };
 const label = (value: Fact) => value === true ? "已记录支持" : value === false ? "已记录不支持" : "未确认";
 const pageSize = 30;
 
-function factsFor(node: AgentNode): Facts {
+function projectCapabilities(node: AgentNode): CapabilityProjection {
   const source = node.capabilitySource;
-  if (!node.connectionCapabilities || source?.kind === "unknown" ||
-      (source?.adapterId && source.adapterId !== node.adapter)) return [null, null, null];
+  if (source?.kind === "unknown" ||
+      (source?.adapterId && source.adapterId !== node.adapter)) {
+    return { facts: [null, null, null], missingDeclarations: [false, false, false] };
+  }
+  const declarations = node.connectionCapabilities;
+  if (!declarations) {
+    return { facts: [null, null, null], missingDeclarations: [true, true, true] };
+  }
   const execution = connectionCapability(node, "execution");
   const mcp = connectionCapability(node, "bridgeMcp");
-  return [
-    execution === false || mcp === false ? false : execution === true && mcp === true ? true : null,
-    connectionCapability(node, "delegation"),
-    connectionCapability(node, "resume"),
-  ];
+  const executionMissing = declarations.execution === undefined;
+  return {
+    facts: [
+      execution === false || mcp === false ? false : execution === true && mcp === true ? true : null,
+      connectionCapability(node, "delegation"),
+      connectionCapability(node, "resume"),
+    ],
+    missingDeclarations: [
+      executionMissing || (declarations.bridgeMcp === undefined && declarations.mcpClient === undefined),
+      executionMissing || declarations.delegation === undefined,
+      declarations.resume === undefined,
+    ],
+  };
 }
 
 function compare(machines: Machine[], nodes: AgentNode[], filter: string) {
@@ -51,11 +66,16 @@ function compare(machines: Machine[], nodes: AgentNode[], filter: string) {
         conflicts = true;
         continue;
       }
-      const projections = copies.map(factsFor);
-      const values = projections[0]!;
-      const facts = values.map((value, i) => projections.every(row => row[i] === value) ? value : null) as Facts;
-      conflicts ||= values.some((_, i) => projections.some(row => row[i] !== values[i]));
-      rows.push({ nodeId: first.nodeId, adapter: first.adapter, name: first.name, facts });
+      const projections = copies.map(projectCapabilities);
+      const values = projections[0]!.facts;
+      const facts = values.map((value, i) =>
+        projections.every(row => row.facts[i] === value) ? value : null
+      ) as Facts;
+      conflicts ||= values.some((value, i) => projections.some(row => row.facts[i] !== value));
+      const missingDeclarations = facts.map((value, i) =>
+        value === null && projections.every(row => row.facts[i] === null && row.missingDeclarations[i])
+      );
+      rows.push({ nodeId: first.nodeId, adapter: first.adapter, name: first.name, facts, missingDeclarations });
     }
     if (rows.length) result.push({ machine: group.machine, rows });
   }
@@ -116,7 +136,12 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
                 <h3>{machine.name}</h3>
                 <ul>{shown.map(row => <li key={row.nodeId}>
                   <strong>{row.name} · {toolLabel(row.adapter) || "适配器未知"}</strong>
-                  <dl>{fields.map((field, i) => <div key={field}><dt>{field}</dt><dd>{label(row.facts[i]!)}</dd></div>)}</dl>
+                  <dl>{fields.map((field, i) => <div key={field}>
+                    <dt>{field}</dt>
+                    <dd>{goal === i && !stale && row.missingDeclarations[i]
+                      ? "未确认（缺少能力声明）"
+                      : label(row.facts[i]!)}</dd>
+                  </div>)}</dl>
                 </li>)}</ul>
               </section>
             );
