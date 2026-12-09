@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Bot,
@@ -112,9 +112,44 @@ function nodeState(node: AgentNode): {
 
 const routineCardsPerBatch = 12;
 
+type AdapterOption = {
+  value: string;
+  label: string;
+  id?: string;
+};
+
+const allAdapters: AdapterOption = {
+  value: "all",
+  label: "全部适配器",
+};
+
+const unknownAdapter: AdapterOption = {
+  value: "unknown",
+  label: "适配器未知",
+};
+
+function inventoryAdapter(node: AgentNode): AdapterOption {
+  const id = node.adapter;
+  if (typeof id !== "string" || !id.trim()) return unknownAdapter;
+
+  const label = toolLabel(id);
+  return {
+    value: `adapter:${id}`,
+    label: typeof label === "string" && label.trim() ? label : id,
+    id,
+  };
+}
+
 export default function MachineInventory(props: Props) {
   const [attentionOnly, setAttentionOnly] = useState(false);
-  const revealKey = JSON.stringify([props.directory, props.filter]);
+  const [adapterFilter, setAdapterFilter] = useState<AdapterOption>(allAdapters);
+  const adapterSelect = useRef<HTMLSelectElement>(null);
+  const adapterActive = adapterFilter.value !== allAdapters.value;
+  const revealKey = JSON.stringify([
+    props.directory,
+    props.filter,
+    adapterFilter.value,
+  ]);
   const [reveal, setReveal] = useState(() => ({key: revealKey, limits: new Map<string, number>()}));
   const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
   useEffect(() => {
@@ -153,7 +188,10 @@ export default function MachineInventory(props: Props) {
     };
   }, []);
   const query = props.query.trim().toLocaleLowerCase();
-  const machines = props.machines.filter((machine) => !machine.removed);
+  const machines = useMemo(
+    () => props.machines.filter((machine) => !machine.removed),
+    [props.machines],
+  );
   const ownedByMachine = useMemo(() => {
     const index = new Map<string, AgentNode[]>();
     for (const node of props.nodes) {
@@ -164,6 +202,45 @@ export default function MachineInventory(props: Props) {
     }
     return index;
   }, [props.nodes]);
+  const adapterOptions = useMemo(() => {
+    const options = new Map<string, AdapterOption>();
+    for (const machine of machines) {
+      for (const node of ownedByMachine.get(machine.machineId) ?? []) {
+        const option = inventoryAdapter(node);
+        options.set(option.value, option);
+      }
+    }
+
+    const labelCounts = new Map<string, number>();
+    const named = [...options.values()].filter(
+      (option) => option.id !== undefined,
+    );
+    for (const { label } of named) {
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    }
+    const namedOptions = named
+      .map((option) =>
+        (labelCounts.get(option.label) ?? 0) > 1
+          ? { ...option, label: `${option.label} (${option.id})` }
+          : option,
+      )
+      .sort(
+        (left, right) =>
+          left.label.localeCompare(right.label) ||
+          left.value.localeCompare(right.value),
+      );
+
+    return [
+      allAdapters,
+      ...namedOptions,
+      ...(options.has(unknownAdapter.value) ? [unknownAdapter] : []),
+    ];
+  }, [machines, ownedByMachine]);
+
+  const selectedAdapterMissing = !adapterOptions.some(
+    (option) => option.value === adapterFilter.value,
+  );
+
   const scopedGroups = machines
     .filter(
       (machine) => props.filter === "all" || machine.machineId === props.filter,
@@ -179,13 +256,20 @@ export default function MachineInventory(props: Props) {
           machine.host,
           machine.distribution,
         ].some((value) => value?.toLocaleLowerCase().includes(query));
-      const scoped = (matchesMachine
-        ? owned
-        : owned.filter((node) =>
-            [node.name, node.adapter, toolLabel(node.adapter), node.version, node.executable].some(
-              (value) => value?.toLocaleLowerCase().includes(query),
-            ),
-          )).map((node) => ({ node, state: nodeState(node) }));
+      const scoped = owned
+        .filter((node) => {
+          const adapter = inventoryAdapter(node);
+          if (adapterActive && adapter.value !== adapterFilter.value) {
+            return false;
+          }
+
+          return (
+            matchesMachine ||
+            [node.name, adapter.id, adapter.label, node.version, node.executable]
+              .some((value) => value?.toLocaleLowerCase().includes(query))
+          );
+        })
+        .map((node) => ({ node, state: nodeState(node) }));
       const sshState = machine.connectionState || machine.stage;
       const recordedOnline = machine.online &&
         (machine.kind !== "ssh" || !sshState || sshState === "online");
@@ -229,6 +313,20 @@ export default function MachineInventory(props: Props) {
   const mountedCount = groups.reduce((count, group) => count + group.visible.length, 0);
   const matchingCount = attentionOnly ? attentionCount : scopeCount;
   const noSearchMatches = query.length > 0 && scopedGroups.length === 0;
+  const adapterEmpty = adapterActive && scopeCount === 0;
+
+  useLayoutEffect(() => {
+    const select = adapterSelect.current;
+    if (!adapterActive || !focusedCardId || !select) return;
+
+    const document = select.ownerDocument;
+    if (!document.hasFocus() || document.activeElement !== document.body) return;
+
+    const focusedCardStillVisible = groups.some((group) =>
+      group.visible.some(({ node }) => node.nodeId === focusedCardId),
+    );
+    if (!focusedCardStillVisible) select.focus({ preventScroll: true });
+  }, [adapterActive, focusedCardId, groups]);
 
   return (
     <div
@@ -253,6 +351,29 @@ export default function MachineInventory(props: Props) {
       }}
     >
       <div className="inventory-status-filter">
+        <label className="inventory-adapter-filter">
+          Agent 类型{" "}
+          <select aria-label="Agent 类型"
+            ref={adapterSelect}
+            value={adapterFilter.value}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              const option = adapterOptions.find((item) => item.value === value);
+              if (option) setAdapterFilter(option);
+            }}
+          >
+            {adapterOptions.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+            {selectedAdapterMissing && (
+              <option key={adapterFilter.value} value={adapterFilter.value}>
+                {adapterFilter.label}（清单中暂无记录）
+              </option>
+            )}
+          </select>
+        </label>
         <div className="ui-segmented inventory-status-options" role="group" aria-label="Agent 状态筛选">
           <button type="button" aria-pressed={!attentionOnly} onClick={() => setAttentionOnly(false)}>
             全部状态
@@ -271,7 +392,10 @@ export default function MachineInventory(props: Props) {
           {props.stale && "依据上次读取的清单，当前状态可能已变化。"}
         </p>
       </div>
-      {!props.machineScopeUnavailable && !groups.length && (
+      {!props.machineScopeUnavailable && adapterEmpty && (
+        <p className="inventory-status-source" role="status">当前类型筛选没有匹配的 Agent。选择「全部适配器」可查看其他类型。</p>
+      )}
+      {!props.machineScopeUnavailable && !adapterEmpty && !groups.length && (
         <div className="ui-empty inventory-empty" role={attentionOnly ? undefined : "status"}>
           {attentionOnly || query ? <Search size={26} /> : <Monitor size={26} />}
           <h2>

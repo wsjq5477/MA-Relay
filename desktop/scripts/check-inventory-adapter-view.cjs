@@ -1,0 +1,48 @@
+const assert=require("node:assert/strict");
+const {expect}=require("../node_modules/@playwright/test");
+async function checkInventoryAdapterView(browser,url){
+ const origin=new URL(url).origin,page=await browser.newPage({viewport:{width:390,height:840},serviceWorkers:"block"});
+ const machine=(id,name)=>({machineId:id,name,kind:"windows",platform:"win32",online:true});
+ const a=machine("adapter-a","Adapter machine A"),b=machine("adapter-b","Adapter machine B");
+ const n=(m,id,name,adapter,status="connected")=>({machineId:m.machineId,nodeId:id,name,adapter,status,
+  online:true,connected:status==="connected",executionSupported:true,healthy:true,available:true,busy:false});
+ const rows=[n(a,"a-c","Codex on A","codex"),n(a,"a-d","DSH on A","dsh","needs_check"),n(b,"b-c","Codex on B","codex"),n(b,"b-u","Unknown on B",undefined)];
+ const unexpected=[],errors=[];
+ try{
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   if(u.pathname!=="/rpc")return route.continue();
+   const {method}=req.postDataJSON();
+   if(method==="preview.preferences")return route.fulfill({json:{ok:true,result:{directory:"",platform:"win32",theme:"dark",distribution:""}}});
+   if(method==="snapshot")return route.fulfill({json:{ok:true,result:{directory:"",configured:true,machines:[a,b],nodes:rows,agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]}}});
+   unexpected.push(method);return route.abort();
+  });
+  await page.goto(url);
+  const inv=page.locator(".inventory-list"),filter=inv.getByRole("combobox",{name:"Agent 类型",exact:true});
+  await expect(filter).toBeVisible();
+  let cards=inv.locator(".inventory-node");
+  await expect(cards).toHaveCount(4);
+  await filter.press("Home");
+  await filter.selectOption("adapter:codex");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.filter({hasText:"Codex on A"})).toBeVisible();
+  await expect(cards.filter({hasText:"Codex on B"})).toBeVisible();
+  await expect(cards.filter({hasText:"DSH on A"})).toHaveCount(0);
+  const search=page.getByRole("searchbox",{name:"搜索机器与 Agent"});
+  await search.fill("DSH on A");
+  await expect(cards).toHaveCount(0);
+  await expect(inv.getByText(/类型.*没有|没有.*类型/).first()).toBeVisible();
+  await filter.selectOption("adapter:dsh");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("DSH on A");
+  await search.fill("");
+  await filter.selectOption("unknown");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Unknown on B");
+  assert.ok(await filter.evaluate(el=>el.getBoundingClientRect().right <= innerWidth));
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+}
+module.exports={checkInventoryAdapterView};

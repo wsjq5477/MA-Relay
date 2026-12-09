@@ -14,6 +14,8 @@ const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkAuditReceipt } = require("./check-audit-receipt.cjs");
 const { checkDelegationPreflight } = require("./check-delegation-preflight.cjs");
 const { checkSshReadOnlyDetails } = require("./check-ssh-readonly-details.cjs");
+const { checkTeamDependencyEvidence } = require("./check-team-dependency-evidence.cjs");
+const { checkInventoryAdapterView } = require("./check-inventory-adapter-view.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -674,6 +676,7 @@ async function checkLargeConversationAudit() {
     ), []);
     report.checks.push("1,200-conversation audit: DOM row counts, keyboard paging, deep ID priority, hidden verification, stable detail and machine scope");
   } finally {
+    await auditPage.unrouteAll({ behavior: "wait" });
     await auditPage.close();
   }
 }
@@ -1241,6 +1244,10 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTeamMessageHistory(browser, preview.url);
     await checkTeamAttemptMessages(browser, preview.url);
     await checkTeamExactTask(browser, preview.url);
+    await checkTeamDependencyEvidence(browser, preview.url);
+    report.checks.push("Team direct prerequisites show their recorded status, absence and uncertainty in order");
+    await checkInventoryAdapterView(browser, preview.url);
+    report.checks.push("Machine inventory adapter selection composes with search and preserves source controls");
     report.checks.push("Team original task entry requires a unique source, rejects a wrong refresh receipt and returns focus to the original run");
     report.checks.push("Team attempt disclosures show only linked messages from the current run and keep original controls unchanged");
     report.checks.push("Team message history is isolated by selected run and merges with the latest read-only poll");

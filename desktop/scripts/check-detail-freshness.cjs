@@ -87,6 +87,7 @@ async function checkDetailFreshness(browser, url) {
     } finally {
       reply.resolve();
       cleanup.resolve();
+      await page.unrouteAll({ behavior: "wait" });
       await page.close();
     }
   }

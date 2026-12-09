@@ -1474,3 +1474,6 @@
   opacity: 0.48;
   cursor: default;
 }
+
+.inventory-adapter-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; width: fit-content; max-width: 100%; }
+.inventory-adapter-filter select { max-width: 100%; min-width: 0; }

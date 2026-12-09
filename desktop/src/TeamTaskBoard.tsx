@@ -1,10 +1,27 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { TeamContext } from './team-types';
+import type { TeamContext, TeamWorkItem } from './team-types';
 
 type Act = (method: string, params: Record<string, unknown>, done?: () => void) => Promise<void>;
 const states: Record<string, string> = { waiting: '等待依赖', ready: '待接手', running: '进行中', blocked: '受阻', review: '待验收', completed: '已验收' };
 const outcomes: Record<string, string> = { submitted: '已交付', passed: '复验通过', failed: '失败', blocked: '受阻' };
+
+function DependencyEvidence({ references, items }: { references: unknown; items: ReadonlyMap<string, TeamWorkItem[]> }) {
+  if (Array.isArray(references) && references.length === 0) return null;
+  return <details className="team-dependency-evidence">
+    <summary>依赖依据{Array.isArray(references) && ' · '+references.length+' 项'}</summary>
+    {!Array.isArray(references) ? <p>依赖记录不可用</p> :
+      <ul>{references.map((id: unknown, index) => {
+        if (typeof id !== 'string' || !id.trim()) return <li key={index}>第 {index + 1} 项：依赖引用无效</li>;
+        const exact = items.get(id) ?? [];
+        const matched = exact[0];
+        if (!matched) return <li key={index}>第 {index + 1} 项：未找到依赖记录</li>;
+        if (exact.length !== 1) return <li key={index}>第 {index + 1} 项：同一标识有 {exact.length} 条记录，无法确认</li>;
+        const status = Object.hasOwn(states, matched.state) ? states[matched.state] : '状态未确认';
+        return <li key={index}><span>{matched.title}</span><strong>{status}</strong></li>;
+      })}</ul>}
+  </details>;
+}
 export default function TeamTaskBoard({ context, act, disabled, policyOnly = false }: { context: TeamContext; act: Act; disabled: boolean; policyOnly?: boolean }) {
   const [kind, setKind] = useState<'delivery' | 'verification'>('delivery');
   const [dependencies, setDependencies] = useState<string[]>([]), [fromId, setFromId] = useState(''), [toId, setToId] = useState('');
@@ -12,6 +29,14 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const items = context.workItems, runId = context.run.runId, active = context.run.state === 'active' && !context.run.paused;
   const name = (id: string) => context.members.find(a => a.agentId === id)?.name || '已撤权成员';
   const title = (id: string) => items.find(x => x.workItemId === id)?.title || '历史任务';
+  const dependencyItems = new Map<string, TeamWorkItem[]>();
+  const duplicateKeys = new Map<TeamWorkItem, string>();
+  for (const item of items) {
+    const rows = dependencyItems.get(item.workItemId) ?? [];
+    duplicateKeys.set(item, JSON.stringify([item.workItemId, rows.length]));
+    rows.push(item);
+    dependencyItems.set(item.workItemId, rows);
+  }
   const grant = context.handoffGrants.find(g => g.fromTaskId === fromId && g.toTaskId === toId);
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
   const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
@@ -24,10 +49,10 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);
       const canHandoff = target && (item.kind === 'delivery' ? item.state === 'review' && target.state === 'ready' : item.state === 'blocked');
       const native = context.members.find(a => a.agentId === item.ownerId)?.kind === 'native';
-      return <article className="team-task" key={item.workItemId} aria-label={'任务：' + item.title}>
+      return <article className="team-task" key={duplicateKeys.get(item)} aria-label={'任务：' + item.title}>
         <div className="team-row"><h3>{item.title}</h3><strong>{states[item.state] || item.state}</strong></div>
         <small>{name(item.ownerId)} · {item.kind === 'delivery' ? '交付' : '独立复验'} · 第 {item.round} 轮 · 修订 {item.revision}</small>
-        <pre>{item.description}</pre>{item.dependsOn.length > 0 && <p>依赖：{item.dependsOn.map(title).join('、')}</p>}
+        <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>
         {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
         {current && <p>{outcomes[current.outcome]}{current.targetVersion ? ' · 版本 ' + current.targetVersion : ''}：{current.summary}</p>}
         {current?.evidenceReference && <p>证据引用：{current.evidenceReference} · {current.accessConfirmed ? '成员确认已取得产物' : '未确认取得产物'}</p>}
