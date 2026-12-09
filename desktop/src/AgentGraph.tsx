@@ -1,3 +1,4 @@
+import { RelationNeighborLens } from './RelationNeighborLens';
 import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {sshNodeState} from './ssh-node-state';
 import {ReactFlow,Background,BaseEdge,Handle,Position,MarkerType,getNodesBounds,getSmoothStepPath,getViewportForBounds,useStoreApi,useUpdateNodeInternals,type EdgeProps,type Node,type NodeProps,type ReactFlowInstance,type Connection,type NodeChange,type Viewport} from '@xyflow/react';
@@ -444,6 +445,9 @@ export default function AgentGraph(props:Props){
       <details className="graph-saved-relations">
         <summary>已保存授权列表</summary>
         <p className="graph-saved-relations-scope">全部机器 · 后台关系快照</p>
+        <details className="graph-neighbor-lens"><summary>按节点查看授权方向</summary>
+          <RelationNeighborLens key={props.directory} nodes={nodes} machines={machines} saved={relation} online={props.online} />
+        </details>
         {relation.leaderId ? <>
           <p><strong>主 Agent</strong> · {savedEndpointLabel(relation.leaderId)}</p>
           {relation.memberIds.length ? <ul aria-label="已授权的目标">

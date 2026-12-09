@@ -36,6 +36,7 @@ const { checkTaskTimelineObservedSpans } = require("./check-task-timeline-observ
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
 const { checkMcpRecoveryPlan } = require("./check-mcp-recovery-plan.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
+const { checkTeamAcceptanceReceipt } = require("./check-team-acceptance-receipt.cjs");
 const { checkTeamArtifactProvenance } = require("./check-team-artifact-provenance.cjs");
 const { checkTeamReviewByOwner } = require("./check-team-review-by-owner.cjs");
 const { checkTeamRunPicker } = require("./check-team-run-picker.cjs");
@@ -49,11 +50,13 @@ const { checkTeamAttemptMessages } = require("./check-team-attempt-messages.cjs"
 const { checkTeamExactTask } = require("./check-team-exact-task.cjs");
 const { checkColdGraphViewport } = require("./check-cold-graph-viewport.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
+const { checkMachinePins } = require("./check-machine-pins.cjs");
 const { checkManagementMachineScope } = require("./check-management-machine-scope.cjs");
 const { checkDeferredSettings } = require("./check-deferred-settings.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
 const { checkDeferredGraphCanvas } = require("./check-deferred-graph-canvas.cjs");
+const { checkGraphNeighborLens } = require("./check-graph-neighbor-lens.cjs");
 const { checkGraphDrag } = require("./check-graph-drag.cjs");
 const { checkGraphFilterViewport } = require("./check-graph-filter-viewport.cjs");
 const { checkVerificationAudit } = require("./check-verification-audit.cjs");
@@ -1138,6 +1141,8 @@ async function checkInventoryStatusFilter() {
     assert.deepEqual(unexpectedCalls, []);
     report.checks.push("Inventory status filter: recorded setup and error states, offline exclusion, scoped counts, keyboard reset, and no writes at 980 × 660");
   } finally {
+    // Allow already-intercepted snapshot reads to finish before disposing their response.
+    await inventoryPage.unrouteAll({ behavior: "wait" });
     await inventoryPage.close();
   }
 }
@@ -1234,6 +1239,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkSnapshotFreshness();
     await checkInventoryStatusFilter();
     await checkMissingMachineScope(browser, preview.url);
+    await checkMachinePins(browser, preview.url);
+    report.checks.push("Local machine shortcuts retain unique live identities and never rewrite malformed storage or switch automatically");
     await checkManagementMachineScope(browser, preview.url);
     await checkDeferredSettings(browser, preview.url);
     report.checks.push("Settings loads on demand; a delayed original-operation deep link survives load but not route exit");
@@ -1256,6 +1263,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkColdGraphViewport(browser, preview.url);
     report.checks.push("First graph view fits before its initial save and preserves a following user pan receipt");
     await checkDeferredGraphCanvas(browser, preview.url);
+    await checkGraphNeighborLens(browser, preview.url);
+    report.checks.push("Saved relation lens shows exact directional neighbors without mutating layout or relationship");
     report.checks.push("Graph canvas mounts on first visit; pending recovery is already live and reopening reuses the canvas");
     report.checks.push("Hidden graph does not save layout; existing receipts still settle and visible graph still saves");
     await checkDetailFreshness(browser, preview.url);
@@ -1297,6 +1306,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("MCP readiness summary copies allowlisted scoped evidence only, with stale and clipboard fallback checks");
     report.checks.push("Inventory favorites respect exact source pairs, workspace isolation, existing filters and malformed storage");
     await checkTeamAcceptanceReadiness(browser, preview.url);
+    await checkTeamAcceptanceReceipt(browser, preview.url);
+    report.checks.push("Team acceptance clipboard exports current aggregate counts without names, text, or remote writes");
     await checkTeamReviewByOwner(browser, preview.url);
     report.checks.push("Team owner review filters exact membership and never guesses stale or duplicate sources");
     await checkTeamRunPicker(browser, preview.url);
@@ -1787,13 +1798,13 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await navigate("关系与授权");
     const saved = page.locator(".graph-saved-relations:visible");
     await expect(saved).toHaveCount(1);
-    const disclosure = saved.locator("summary");
+    const disclosure = saved.locator(":scope > summary");
     await disclosure.focus();
     await disclosure.press("Enter");
     await expect(saved).toContainText("全部机器 · 后台关系快照");
     await expect(saved.getByRole("list", { name: "已授权的目标" }).getByRole("listitem")).toHaveCount(1);
-    await expect(saved.getByRole("listitem")).toContainText("允许委派给");
-    await expect(saved.getByRole("listitem")).toContainText("机器");
+    await expect(saved.getByRole("list", { name: "已授权的目标" }).getByRole("listitem")).toContainText("允许委派给");
+    await expect(saved.getByRole("list", { name: "已授权的目标" }).getByRole("listitem")).toContainText("机器");
     await disclosure.press("Enter");
     report.checks.push("Saved delegation relationships are shown in a read-only keyboard disclosure");
     await navigate("接入配置");

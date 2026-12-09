@@ -1523,3 +1523,9 @@
 .inventory-alias-editor label { display: block; margin-block: 5px 3px; }
 .inventory-alias-editor input { display: block; width: 100%; min-width: 0; margin-bottom: 4px; }
 .inventory-alias-editor p { overflow-wrap: anywhere; }
+
+.machine-pins { margin-block: 4px 8px; min-width: 0; }
+.machine-pins summary { cursor: pointer; color: var(--muted); }
+.machine-pins [role=group] { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 6px; }
+.machine-pins [role=group] span { display: inline-flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.machine-pins button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }

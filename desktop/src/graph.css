@@ -92,3 +92,7 @@
   overflow-wrap:anywhere;
 }
 .graph-keyboard-hint:empty{padding:0;border:0}
+
+.graph-neighbor-lens { min-width: 0; margin-block: 6px; overflow-wrap: anywhere; }
+.graph-neighbor-lens section { display: grid; gap: 6px; padding: 7px 0; }
+.graph-neighbor-lens select { max-width: 100%; min-width: 0; }

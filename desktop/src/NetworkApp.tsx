@@ -1,3 +1,4 @@
+import MachinePins from "./MachinePins";
 import { matchesAuditBookmark, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import { DelegationPreflight } from "./DelegationPreflight";
 import DelegationHistory from "./DelegationHistory";
@@ -893,7 +894,7 @@ export default function NetworkApp() {
       );
   }
   const filters = (
-    <div className="machine-tabs" aria-label="机器筛选">
+    <><div className="machine-tabs" aria-label="机器筛选">
       <button
         aria-pressed={machineFilter === "all"}
         className={machineFilter === "all" ? "active" : ""}
@@ -917,6 +918,9 @@ export default function NetworkApp() {
         </p>
       )}
     </div>
+    {data.directory && <MachinePins key={data.directory} directory={data.directory} machines={machines}
+      ready={snapshotReady && !error && !loading} machineFilter={machineFilter} onSelect={setMachineFilter} />}
+    </>
   );
   return (
     <AppShell

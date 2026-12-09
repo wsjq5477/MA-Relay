@@ -1,3 +1,4 @@
+import TeamAcceptanceReceipt, { teamAcceptanceReceipt } from "./TeamAcceptanceReceipt";
 import { useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { TeamContext, TeamWorkItem } from './team-types';
@@ -63,6 +64,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     rows.push(item);
     dependencyItems.set(item.workItemId, rows);
   }
+  const acceptanceReceipt = !stale ? teamAcceptanceReceipt(context) : null;
   const grant = context.handoffGrants.find(g => g.fromTaskId === fromId && g.toTaskId === toId);
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
   const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
@@ -79,6 +81,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           : context.run.state === "stopping" ? <p>工作正在停止。</p>
           : context.run.state === "active" && context.run.paused ? <p>工作已暂停。</p> : null}
         {policyOnly && <p>此处只查看任务验收记录。</p>}
+        {acceptanceReceipt ? <TeamAcceptanceReceipt key={JSON.stringify([runId, acceptanceReceipt])} text={acceptanceReceipt} />
+          : <p className="team-meta">任务标识、状态或验收记录未核对，暂不能复制验收摘要。</p>}
         {items.length > 0 && accepted !== items.length && <ul>{Object.entries(states).map(([id, label]) => {
           const count = stateCounts.get(id);
           return id !== "completed" && count ? <li key={id}>{label} {count} 项</li> : null;
