@@ -16,10 +16,11 @@ const MachineInventory = requireTsx(
   "../src/MachineInventory.tsx",
   __filename,
 ).default;
-const { ConversationsPage, SettingsPage, TasksPage } = requireTsx(
+const { ConversationsPage, TasksPage } = requireTsx(
   "../src/WorkspacePages.tsx",
   __filename,
 );
+const SettingsPage = requireTsx("../src/SettingsPageContent.tsx", __filename).default;
 
 const noop = () => {};
 test('an unresolved management intent permits scanning and browsing tools while actual attach and execution stay blocked',()=>{
