@@ -7,6 +7,17 @@ type Protocol = "basic-memory-v1" | "agentbridge-memory-v1";
 type Preview = { id: string; version: string; protocol: Protocol };
 type State = Preview | "reading" | "oversize" | "invalid" | null;
 
+const preparation = {
+  "basic-memory-v1": {
+    fields: "本地程序、专用配置目录和项目名称",
+    tools: ["bm_read", "bm_write", "bm_search", "bm_delete"],
+  },
+  "agentbridge-memory-v1": {
+    fields: "本地程序和参数列表（最多 16 项）",
+    tools: ["note_read", "note_write", "note_search", "note_delete"],
+  },
+} satisfies Record<Protocol, { fields: string; tools: string[] }>;
+
 function parseManifest(bytes: ArrayBuffer): Preview | "oversize" | "invalid" {
   if (bytes.byteLength > maxBytes) return "oversize";
 
@@ -106,6 +117,14 @@ export default function MemoryManifestPreview() {
           选择清单并预览
         </button>
         <div role="status">{status && <p>{status}</p>}</div>
+        {preview && <details>
+          <summary>查看提供方接入前准备</summary>
+          <section aria-label="提供方接入前准备">
+            <p>所声明的契约要求本地 MCP stdio；此处不检测程序、安装或运行状态。</p>
+            <p>未来登记时需准备：{preparation[preview.protocol].fields}。</p>
+            <p>需核对的工具：{preparation[preview.protocol].tools.join("、")}。</p>
+          </section>
+        </details>}
         {preview && (
           <dl>
             <dt>提供方标识</dt><dd>{preview.id}</dd>

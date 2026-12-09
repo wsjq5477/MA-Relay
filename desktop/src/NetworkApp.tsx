@@ -359,7 +359,9 @@ export default function NetworkApp() {
           throw Object.assign(Error("原会话定位码来源未核对。"), { code: "LOCATOR_SOURCE_MISMATCH" });
         }
         setConversation(previous=>shareUnchanged(previous,{...value as Conversation,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
-        setConversationRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
+        const verifiedConversationNodeId = candidates.length === 1 && meta?.nodeId && reply.nodeId === meta.nodeId
+          && isVerificationConversation(meta) === isVerificationConversation(reply) ? meta.nodeId : undefined;
+        setConversationRead(previous=>shareUnchanged(previous,{id,machineId:source,status:'ready',verifiedConversationNodeId}));
       }else{
         const bookmark = selection.auditBookmark;
         const teamIdentity=selection.teamIdentity;

@@ -24,11 +24,31 @@ export default function TeamContextReceipts({ runId }: { runId: string }) {
     } catch (e) { if (mounted.current && generation.current === original) { setNotice((e as Error).message); if (append) setMore(false); } }
     finally { if (mounted.current && generation.current === original) { lock.current = false; setBusy(false); } }
   }
+  const byReceiver = new Map<string, { name: string; total: number; acknowledged: number }>();
+  let acknowledged = 0;
+  for (const receipt of items ?? []) {
+    const current = byReceiver.get(receipt.targetAgentId) ?? { name: receipt.targetName, total: 0, acknowledged: 0 };
+    current.total++;
+    if (receipt.stage === 'acknowledged') { current.acknowledged++; acknowledged++; }
+    byReceiver.set(receipt.targetAgentId, current);
+  }
+  const receivers = [...byReceiver.entries()];
+  const repeatedNames = new Map<string, number>();
+  for (const [, row] of receivers) repeatedNames.set(row.name, (repeatedNames.get(row.name) ?? 0) + 1);
   return <details className="team-card team-context-receipts"><summary>选材传递与接收审计</summary>
     <p className="team-meta">查看成员通过工作 MCP 保存的原包及接收收据。待确认仅表示尚无接收收据；接收确认不代表业务验收、模型理解或产物可达，也不会启动执行。</p>
     <button className="btn small" disabled={busy} onClick={() => void read()}>{items === null ? '读取传递审计' : '刷新传递审计'}</button>
     {busy && <p role="status">正在读取传递记录…</p>}{notice && <p role="status">{notice}</p>}
     {items?.length === 0 && <p>当前工作没有已保存的选材传递记录。</p>}
+    {!!items?.length && <section aria-label="接收方确认覆盖">
+      <h3>接收方确认覆盖</h3>
+      <p>已读取 {items.length} 条传递，{acknowledged} 条有接收确认。仅统计已核对的页，不代表业务验收。</p>
+      {notice && <p>此次读取未完成，以下仅为先前保留的记录。</p>}
+      <ul>{receivers.map(([id,row], i) => <li key={id}>
+        <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
+        {"："}{row.acknowledged} / {row.total}
+      </li>)}</ul>
+    </section>}
     {items?.map(x => <article className="team-document" key={x.transferId}><h3>{x.senderName} → {x.targetName}</h3>
       <p>{x.stage === 'acknowledged' ? '目标接入已确认原包' : '已保存原包，待接收确认'} · {time(x.createdAt)}</p>
       {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}

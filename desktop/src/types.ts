@@ -24,6 +24,7 @@ export interface Event {
   };
 }
 export interface DetailRead {
+  verifiedConversationNodeId?: string;
   id: string;
   machineId?: string;
   status: "loading" | "ready" | "missing" | "error";

@@ -28,6 +28,7 @@ const { checkAgentCapabilityComparison } = require("./check-agent-capability-com
 const { checkAuditConversationReference } = require("./check-audit-conversation-reference.cjs");
 const { checkConversationTurnFinder } = require("./check-conversation-turn-finder.cjs");
 const { checkConversationLocator } = require("./check-conversation-locator.cjs");
+const { checkTeamContextCoverage } = require("./check-team-context-coverage.cjs");
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
 const { checkAuditBookmarks } = require("./check-audit-bookmarks.cjs");
@@ -1302,6 +1303,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkConversationTurnFinder(browser, preview.url);
     report.checks.push("Conversation turn finder locates the exact displayed record across duplicate text and resets on source changes");
     await checkConversationLocator(browser, preview.url);
+    await checkTeamContextCoverage(browser, preview.url);
+    report.checks.push("Loaded context receipts group by exact recipient and reset across runs without writes");
     report.checks.push("Conversation locator opens only a unique exact authorized audit record after a user gesture");
     await checkAgentAuditScope(browser, preview.url);
     await checkAuditComparison(browser, preview.url);

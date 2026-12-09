@@ -23,17 +23,27 @@ async function checkMemoryManifestPreview(browser,url){
   await load(raw.padEnd(4096));
   await expect(status).toContainText("实际安装状态未知");
   await expect(box).toContainText("basic-memory-v1");
+  await box.getByText("查看提供方接入前准备",{exact:true}).press("Enter");
+  const readiness=box.getByRole("region",{name:"提供方接入前准备",exact:true});
+  await expect(readiness).toContainText("专用配置目录和项目名称");
+  await expect(readiness).toContainText("bm_search");
+  await expect(readiness).not.toContainText("note_search");
   await expect(box).not.toContainText(/PRIVATE|private-name/);
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await load(raw.replace('"protocol"','"protocol":"basic-memory-v1","\\u0070rotocol"'));
   await expect(status).toContainText("无法预览");
   await expect(box).not.toContainText("fixture-memory");
+  await expect(readiness).toHaveCount(0);
   await load(JSON.stringify({...value,command:"PRIVATE-COMMAND"}));
   await expect(status).toContainText("无法预览");
   await expect(box).not.toContainText("PRIVATE-COMMAND");
   await load(raw.padEnd(4097));await expect(status).toContainText("超过 4 KiB");
   await load(JSON.stringify({...value,protocol:"agentbridge-memory-v1"},null,2));
   await expect(box).toContainText("agentbridge-memory-v1");
+  await box.getByText("查看提供方接入前准备",{exact:true}).press("Enter");
+  await expect(readiness).toContainText("参数列表（最多 16 项）");
+  await expect(readiness).toContainText("note_search");
+  await expect(readiness).not.toContainText("bm_search");
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

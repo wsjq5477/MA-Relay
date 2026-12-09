@@ -36,7 +36,7 @@ import type {
 } from "./types";
 import AgentIcon from "./AgentIcon";
 import { AuditComparisonPanel, useAuditComparison } from "./AuditComparison";
-import ConversationLocator from "./ConversationLocator";
+import ConversationLocator, { ConversationReferenceCopy } from "./ConversationLocator";
 import ConversationTurnFinder, { turnRecordId, renderedTurnAnswer } from "./ConversationTurnFinder";
 import { formatUtcTimestamp, UtcTimestamp } from "./UtcTimestamp";
 import { downloadExecutionAuditCsv } from "./audit-metadata-csv";
@@ -1005,6 +1005,9 @@ export function ConversationsPage({
                     </p>
                     <p>最近更新（UTC） <UtcTimestamp value={selected.updatedAt} /></p>
                     {auditOnly && <AuditConversationReference key={conversationSourceKey(selected)} id={selected.conversationId} />}
+                    {auditOnly && !verification && onLocateAudit && read?.status === "ready" && read.machineId === selected.machineId && !!read.verifiedConversationNodeId && read.verifiedConversationNodeId === selected.nodeId
+                      && <ConversationReferenceCopy compact records={conversations} selected={selected} showChecks={false}
+                        blocked={auditSnapshotStale} />}
                   </div>
                   {verification ? (
                     <span className="ui-status ui-status-neutral">

@@ -27,7 +27,7 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
     snaps++;
     if(phase==="stale")return route.abort();
     const n=phase==="replaced"?{...machine,connectionId:"fixture-different",daemonVersion:"9.9.9"}:phase==="ready"?{...machine,online:true,connectionState:"online",daemonVersion:"0.6.1"}:machine;
-    result={directory:"",configured:true,machineManagement:true,machines:[n],nodes:[agent],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
+    result={directory:"",configured:true,machineManagement:true,machines:[phase==="missing-stage"?{...n,online:true,connectionState:undefined,stage:undefined}:n],nodes:[agent],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unexpected.push(method);return route.abort();
@@ -52,6 +52,9 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
   const close=dialog.getByRole("button",{name:/关闭/}).first();
   await expect(close).toBeFocused();
   await expect(dialog.getByText(/等待输入凭据/).first()).toBeVisible();
+  const stageSummary=dialog.getByRole("region",{name:"端点阶段摘要",exact:true});
+  await expect(stageSummary).toContainText("阶段来自最新读取的连接记录");
+  await expect(stageSummary).toContainText("SSH 认证与凭据");
   await expect(dialog.getByText("0.6.0-alpha.76",{exact:true})).toBeVisible();
   await expect(dialog.locator("input,textarea:not([readonly])")).toHaveCount(0);
   assert.doesNotMatch(await dialog.innerText(),/fixture-secret/);
@@ -85,6 +88,11 @@ async function checkSshReadOnlyDetails(browser,url,{baseline=false}={}){
   await expect(dialog.getByText("9.9.9",{exact:true})).toHaveCount(0);
   await expect(field).toHaveValue(/连接身份无法确认；阶段来自保留记录/);
   await expect(field).toHaveValue(/连接阶段：online/);
+  await expect(stageSummary).toContainText("阶段来自上次保留的连接记录");
+  await expect(stageSummary).toContainText("后台连接状态");
+  await update("missing-stage");
+  await expect(stageSummary).toContainText("最新读取的连接记录没有可识别的阶段");
+  await expect(stageSummary).not.toContainText("后台连接状态");
   await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
   await expect(summary).toBeFocused();
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);

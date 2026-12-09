@@ -7,11 +7,26 @@ import "./ssh-connection-details.css";
 
 export type SshDetailsSelection = { machineId: string; connectionId?: string };
 type Projection = { stage: SshConnectionState | undefined; version: string | undefined; synced: string | null };
-const knownStages = new Set<SshConnectionState>([
-  "draft", "validating_host", "awaiting_host_trust", "authenticating", "inspecting", "ready",
-  "installing", "starting", "handshaking", "online", "disconnected", "reconnecting",
-  "needs_credentials", "blocked", "disconnected_manual", "removed", "maintaining",
-]);
+const stageHandoffFocus: Readonly<Partial<Record<SshConnectionState, string>>> = {
+  draft: "接入准备",
+  validating_host: "主机身份与信任确认",
+  awaiting_host_trust: "主机身份与信任确认",
+  authenticating: "SSH 认证与凭据",
+  inspecting: "远端环境检查",
+  ready: "远端环境检查",
+  installing: "后台部署",
+  starting: "后台启动与身份确认",
+  handshaking: "后台启动与身份确认",
+  online: "后台连接状态",
+  disconnected: "后台连接中断",
+  reconnecting: "后台连接恢复",
+  needs_credentials: "SSH 认证与凭据",
+  blocked: "连接受阻",
+  disconnected_manual: "手动断开记录",
+  removed: "连接移除记录",
+  maintaining: "连接维护",
+};
+const knownStages = new Set(Object.keys(stageHandoffFocus));
 const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[a-z\d]+(?:[.-][a-z\d]+)*)?$/i;
 
 export function selectSshDetails(rows: readonly Machine[] | undefined, selected: SshDetailsSelection): Projection | null {
@@ -44,6 +59,11 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
   const evidence = !display ? "无可显示的记录" : !recorded ? "连接身份无法确认；阶段来自保留记录"
     : stale ? "上次保留的记录" : "最新读取的记录";
   const stage = display?.stage && knownStages.has(display.stage) ? display.stage : "unknown";
+  const handoffFocus = stage === "unknown" ? undefined : stageHandoffFocus[stage];
+  const stageSource = retained ? "上次保留的连接记录" : "最新读取的连接记录";
+  const stageEvidence = !display
+    ? "没有可用于交接的原连接记录。"
+    : handoffFocus ? `阶段来自${stageSource}。` : `${stageSource}没有可识别的阶段。`;
   const support = ["SSH 连接诊断", "记录来源：" + evidence, "连接阶段：" + stage].join("\n");
   const result = copied?.value === support ? copied : null;
   async function copy(trigger: HTMLButtonElement) {
@@ -64,6 +84,11 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
         <p>只读查看已接入机器的连接记录。打开或关闭此窗口不会测试、重连或修改连接。</p>
         <p role="status">{!recorded ? "当前快照无法确认所选连接身份。"
           : stale ? "只显示上次保留的连接记录。" : "显示最新读取的连接记录。"}</p>
+        <section aria-label="端点阶段摘要">
+          <h3>端点阶段摘要</h3>
+          <p>{stageEvidence}</p>
+          {handoffFocus && <p>交接关注{handoffFocus}。</p>}
+        </section>
         {display ? (
           <dl aria-label={retained ? "上次保留的详情" : "已读取的详情"}>
             <dt>连接阶段</dt><dd>{display.stage ? sshStageLabel(display.stage) : "未记录"}</dd>

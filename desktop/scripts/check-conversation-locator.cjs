@@ -77,6 +77,10 @@ async function checkConversationLocator(browser,url){
     await copy.press("Enter");
     assert.deepEqual(await page.evaluate(()=>window.fixtureLocatorClipboard),[code]);
     assert.ok(await locator.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    const direct=app.getByRole("button",{name:"复制原会话定位码",exact:true});
+    await expect(direct).toBeVisible();
+    await direct.press("Enter");
+    assert.deepEqual(await page.evaluate(()=>window.fixtureLocatorClipboard),[code,code]);
     await page.evaluate(()=>{window.fixtureLocatorClipboardBlocked=true;});
     await copy.press("Enter");
     await expect(locator.getByRole("textbox",{name:"当前所选会话定位码",exact:true})).toBeFocused();
@@ -85,6 +89,7 @@ async function checkConversationLocator(browser,url){
     wrongDetail=true;
     await button.press("Enter");
     await expect(app).toContainText("详情来源与定位码不一致");
+    await expect(direct).toHaveCount(0);
     await expect(app.getByRole("heading",{name:"不应展示的错误来源",exact:true})).toHaveCount(0);
     wrongDetail=false;
     stale=true;

@@ -40,33 +40,61 @@ type Props = {
   open: (conversation: Conversation) => void;
 };
 
-export default function ConversationLocator({ records, selected, showChecks, blocked, open }: Props) {
-  const [input, setInput] = useState("");
-  const [feedback, setFeedback] = useState<{ code: string; copied: boolean } | null>(null);
-  const codeRef = useRef<HTMLInputElement>(null);
-  const attempt = useRef(0);
+type CopyProps = Pick<Props, "records" | "selected" | "showChecks" | "blocked"> & { compact?: boolean };
+
+export function ConversationReferenceCopy({
+  records, selected, showChecks, blocked, compact = false,
+}: CopyProps) {
   const draft = !blocked && selected ? encode(selected) : null;
   const code = draft && "row" in locate(draft, records, showChecks) ? draft : null;
-  const value = input.trim();
-  const result = value ? (blocked ? { message: "当前会话快照不可确认，请先恢复读取。" } : locate(value, records, showChecks)) : null;
-  const openable = result && "row" in result ? result.row : null;
-  const status = feedback?.code === code ? feedback : null;
+
+  return code ? <CopyReference key={code} code={code} compact={compact} /> : null;
+}
+
+function CopyReference({ code, compact }: { code: string; compact: boolean }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const attempt = useRef(0);
 
   async function copy(trigger: HTMLButtonElement) {
-    if (!code) return;
     const current = ++attempt.current;
-    setFeedback(null);
-    let copied = true;
-    try { await navigator.clipboard.writeText(code); } catch { copied = false; }
-    if (current !== attempt.current || !trigger.isConnected) return;
-    const visibleCode = codeRef.current;
-    if (visibleCode?.value !== code) return;
-    setFeedback({ code, copied });
-    if (!copied && document.activeElement === trigger) {
-      visibleCode?.focus();
-      visibleCode?.select();
+    setCopied(null);
+
+    let success = true;
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      success = false;
+    }
+
+    const field = codeRef.current;
+    if (current !== attempt.current || !trigger.isConnected || field?.value !== code) return;
+
+    setCopied(success);
+    if (!success && document.activeElement === trigger) {
+      field.focus();
+      field.select();
     }
   }
+
+  return <div className={compact ? "conversation-inline-locator" : undefined}>
+    <label>当前所选定位码 <input ref={codeRef} aria-label={compact ? "原会话定位码" : "当前所选会话定位码"}
+      readOnly value={code} /></label>
+    <button type="button" className="text-btn"
+      onClick={event => void copy(event.currentTarget)}>{compact ? "复制原会话定位码" : "复制会话定位码"}</button>
+    <span role="status">{copied === null ? "" : copied
+      ? "已复制定位码。"
+      : "复制失败，请从定位码字段手动复制。"}</span>
+  </div>;
+}
+
+export default function ConversationLocator({ records, selected, showChecks, blocked, open }: Props) {
+  const [input, setInput] = useState("");
+  const value = input.trim();
+  const result = value ? (blocked
+    ? { message: "当前会话快照不可确认，请先恢复读取。" }
+    : locate(value, records, showChecks)) : null;
+  const openable = result && "row" in result ? result.row : null;
 
   return <details className="conversation-locator">
     <summary>会话定位码</summary>
@@ -77,11 +105,8 @@ export default function ConversationLocator({ records, selected, showChecks, blo
       <button type="button" className="btn small" disabled={!openable}
         onClick={() => { if (openable) open(openable); }}>打开对应会话审计</button>
       <p role="status">{result && ("message" in result ? result.message : "已确认此来源，可打开审计。")}</p>
-      {code && <div>
-        <label>当前所选定位码 <input ref={codeRef} aria-label="当前所选会话定位码" readOnly value={code} /></label>
-        <button type="button" className="text-btn" onClick={event => void copy(event.currentTarget)}>复制会话定位码</button>
-        <span role="status">{status && (status.copied ? "已复制定位码。" : "复制失败，请从定位码字段手动复制。")}</span>
-      </div>}
+      <ConversationReferenceCopy records={records} selected={selected}
+        showChecks={showChecks} blocked={blocked} />
     </div>
   </details>;
 }
