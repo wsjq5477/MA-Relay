@@ -8,6 +8,34 @@ async function checkTeamAcceptanceReadiness(browser,url) {
   const item=(workItemId,title,state)=>({workItemId,title,state,description:"合成描述",ownerId:member.agentId,kind:"delivery",dependsOn:[],revision:1,round:1,reports:[]});
   const items=[item("accepted","已通过复验","completed"),item("review","复核测试报告","review"),
     item("blocked","暂未拿到产物","blocked"),item("wait","等待前置的任务","waiting"),item("unknown","状态未识别","undefined-stage")];
+  const deliveryReport={
+    reportId:"delivery-r1",round:1,outcome:"submitted",summary:"合成交付",
+    artifact:{artifactId:"fixture-artifact-a",version:"fixture-v1",reference:"fixture:artifact"},
+  };
+  const verificationReport={
+    reportId:"verification-r1",round:1,outcome:"passed",summary:"合成复验",
+    targetArtifactId:"fixture-artifact-a",targetVersion:"fixture-v1",evidenceReference:"fixture:evidence",accessConfirmed:true,
+  };
+  const nextReport={
+    ...verificationReport,reportId:"verification-r2",round:2,evidenceReference:undefined,
+  };
+  const delivery={
+    ...item("evidence-delivery","原交付","completed"),
+    currentReportId:deliveryReport.reportId,reports:[deliveryReport],
+  };
+  const verification={
+    ...item("evidence-verification","独立复验当前版本","review"),kind:"verification",
+    sourceTaskId:delivery.workItemId,currentReportId:verificationReport.reportId,
+    reports:[verificationReport],
+  };
+  const evidenceItems={
+    "evidence-ready":[delivery,verification],
+    "evidence-wrong-id":[delivery,{...verification,reports:[{...verificationReport,targetArtifactId:"fixture-unrelated"}]}],
+    "evidence-pending":[delivery,{
+      ...verification,round:2,revision:2,currentReportId:nextReport.reportId,
+      reports:[verificationReport,nextReport],
+    }],
+  };
   const unexpected=[],errors=[];let series="normal";
   try {
     page.on("pageerror",e=>errors.push(e.message));
@@ -22,7 +50,8 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       if(method==="team.refresh"&&params.runId===run.runId){
         if(series==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
         result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],
-          workItems:series==="all" ? items.map(x=>({...x,state:"completed"})) : items,handoffGrants:[],handoffs:[],acceptance:null};
+          workItems:series==="all" ? items.map(x=>({...x,state:"completed"})) : (evidenceItems[series] ?? items),
+          handoffGrants:[],handoffs:[],acceptance:null};
       }
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
@@ -55,10 +84,34 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(search).toHaveValue("暂未拿到产物");
     await expect(status).toContainText("当前搜索隐藏了待验收任务。");
     assert.ok(await status.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
-    series="stale";
     const refresh=team.getByRole("button",{name:"刷新工作",exact:true});
+    await search.fill("");
+    const verificationRow=board.getByRole("article",{name:"任务：独立复验当前版本",exact:true});
+    const ready=verificationRow.getByText("当前版本的证据引用齐备，可供人工验收核对。",{exact:true});
+    const candidate=verificationRow.getByText("候选结果，当前版本的原始证据待补齐或核对。",{exact:true});
+
+    series="evidence-ready";
+    await refresh.press("Enter");
+    await expect(ready).toBeVisible();
+    await expect(candidate).toHaveCount(0);
+
+    series="evidence-wrong-id";
+    await refresh.press("Enter");
+    await expect(candidate).toBeVisible();
+    await expect(ready).toHaveCount(0);
+
+    series="evidence-pending";
+    await refresh.press("Enter");
+    await expect(candidate).toBeVisible();
+    await expect(ready).toHaveCount(0);
+    await expect(verificationRow.getByText("待验收",{exact:true})).toBeVisible();
+    await verificationRow.getByText("完整报告历史（2）",{exact:true}).press("Enter");
+    await expect(verificationRow.getByText("证据：fixture:evidence",{exact:true})).toBeVisible();
+    await expect(ready).toHaveCount(0);
+    series="stale";
     await refresh.press("Enter");
     await expect(status).toContainText("无法确认最新验收进度");
+    await expect(candidate).toHaveCount(0);
     await expect(status.getByRole("list")).toHaveCount(0);
     await expect(locate).toHaveCount(0);
     await expect(followUp).toHaveCount(0);

@@ -14,6 +14,42 @@ type DependencyJump = {
 const states: Record<string, string> = { waiting: '等待依赖', ready: '待接手', running: '进行中', blocked: '受阻', review: '待验收', completed: '已验收' };
 const outcomes: Record<string, string> = { submitted: '已交付', passed: '复验通过', failed: '失败', blocked: '受阻' };
 
+function hasEvidenceText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function currentRoundReport(item: TeamWorkItem) {
+  const id = item.currentReportId;
+  if (!hasEvidenceText(id)) return undefined;
+
+  const [report, duplicate] = item.reports.filter(entry => entry.reportId === id);
+  return !duplicate && report?.round === item.round ? report : undefined;
+}
+
+function hasCurrentVerificationEvidence(
+  item: TeamWorkItem,
+  items: ReadonlyMap<string, TeamWorkItem[]>,
+) {
+  if (!hasEvidenceText(item.sourceTaskId)) return false;
+
+  const [source, duplicate] = items.get(item.sourceTaskId) ?? [];
+  if (duplicate || source?.kind !== "delivery") return false;
+
+  const verification = currentRoundReport(item);
+  const delivery = currentRoundReport(source);
+  const artifact = delivery?.artifact;
+  return verification?.outcome === "passed" &&
+    delivery?.outcome === "submitted" &&
+    !!artifact &&
+    hasEvidenceText(artifact.reference) &&
+    hasEvidenceText(artifact.version) &&
+    hasEvidenceText(artifact.artifactId) &&
+    verification.targetArtifactId === artifact.artifactId &&
+    verification.targetVersion === artifact.version &&
+    hasEvidenceText(verification.evidenceReference) &&
+    verification.accessConfirmed === true;
+}
+
 function DependencyEvidence({ references, items }: { references: unknown; items: ReadonlyMap<string, TeamWorkItem[]> }) {
   if (Array.isArray(references) && references.length === 0) return null;
   return <details className="team-dependency-evidence">
@@ -188,6 +224,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     <TeamDependencyOverview items={items} byId={dependencyItems} stale={stale} onLocate={locateDependency} />
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);
+      const showVerificationReadiness = !stale && active && !context.acceptance &&
+        item.kind === "verification" && item.state === "review" && current?.outcome === "passed";
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);
       const canHandoff = target && (item.kind === 'delivery' ? item.state === 'review' && target.state === 'ready' : item.state === 'blocked');
       const native = context.members.find(a => a.agentId === item.ownerId)?.kind === 'native';
@@ -203,6 +241,11 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
         {current && <p>{outcomes[current.outcome]}{current.targetVersion ? ' · 版本 ' + current.targetVersion : ''}：{current.summary}</p>}
         {current?.evidenceReference && <p>证据引用：{current.evidenceReference} · {current.accessConfirmed ? '成员确认已取得产物' : '未确认取得产物'}</p>}
+        {showVerificationReadiness && <p className="team-meta">
+          {isUniqueTarget(item) && hasCurrentVerificationEvidence(item, dependencyItems)
+            ? "当前版本的证据引用齐备，可供人工验收核对。"
+            : "候选结果，当前版本的原始证据待补齐或核对。"}
+        </p>}
         {!policyOnly&&<div className="team-actions">
           <button className="btn small" disabled={disabled || !active || item.state !== 'review'} onClick={() => { const summary = prompt('核对当前版本、复验报告和原执行后，填写验收说明：'); if (summary?.trim()) void act('team.acceptTask', {runId,workItemId:item.workItemId,expectedRevision:item.revision,summary}); }}>验收此项</button>
           {item.state === 'blocked' && <button className="btn small" disabled={disabled || !active} onClick={() => void act('team.retryTask',{runId,workItemId:item.workItemId,expectedRevision:item.revision})}>安排重试本项</button>}

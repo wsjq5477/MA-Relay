@@ -231,10 +231,19 @@ function AuditComparisonFields({ a, b }: { a: Fact; b: Fact }) {
 function ComparisonReceiptCopy({ text }: { text: string }) {
   const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
   const attempt = useRef(0);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const manualCopy = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const button = copyButton.current;
+    if (feedback === "failed" && button?.ownerDocument.activeElement === button) {
+      manualCopy.current?.focus();
+    }
+  }, [feedback]);
 
   return (
     <div>
-      <button type="button" className="btn small" onClick={async event => {
+      <button ref={copyButton} type="button" className="btn small" onClick={async event => {
         const button = event.currentTarget;
         const ticket = ++attempt.current;
         setFeedback(null);
@@ -255,7 +264,13 @@ function ComparisonReceiptCopy({ text }: { text: string }) {
         <p role="status">复制失败，请从下方字段手动复制。</p>
         <label>
           对比收据
-          <textarea rows={3} readOnly value={text} onFocus={event => event.currentTarget.select()}/>
+          <textarea
+            ref={manualCopy}
+            rows={3}
+            readOnly
+            value={text}
+            onFocus={event => event.currentTarget.select()}
+          />
         </label>
       </>}
     </div>
@@ -278,7 +293,7 @@ export function AuditComparisonPanel({ selected, clear, receipt }: {
         <AuditComparisonFields key={JSON.stringify([a.key, b.key])} a={a} b={b} />
       )}
       {receipt ? (
-        <ComparisonReceiptCopy key={receipt.key} text={receipt.text}/>
+        <ComparisonReceiptCopy key={JSON.stringify([receipt.key, receipt.text])} text={receipt.text}/>
       ) : (
         <div>
           <button type="button" className="btn small" disabled>复制对比收据</button>

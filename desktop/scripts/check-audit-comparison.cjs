@@ -38,7 +38,21 @@ async function checkAuditComparison(browser, url) {
     });
     await page.addInitScript(()=>{
       window.auditComparisonCopies=[];
-      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>window.auditComparisonCopies.push(text)}});
+      window.auditComparisonSettlements=[];
+      Object.defineProperty(navigator,"clipboard",{
+        configurable:true,
+        value:{
+          writeText:text=>{
+            window.auditComparisonCopies.push(text);
+            return new Promise((resolve,reject)=>{
+              window.auditComparisonSettlements.push(succeeded=>{
+                if(succeeded) resolve();
+                else reject(new Error("Synthetic clipboard failure"));
+              });
+            });
+          },
+        },
+      });
     });
     await page.goto(url);
     await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).press("Enter");
@@ -76,13 +90,59 @@ async function checkAuditComparison(browser, url) {
     await expect(copy).toBeDisabled();
     await choose(b.machineId,"equal-task").press("Enter");
     await choose(a.machineId,"another-task").press("Enter");
-    await expect(copy).toBeEnabled();await copy.press("Enter");
-    assert.deepEqual(await page.evaluate(()=>window.auditComparisonCopies),
-      ["执行记录对比收据\n新鲜度：已核对两条当前记录\n差异字段：更新（UTC）"]);
+    const receiptText="执行记录对比收据\n新鲜度：已核对两条当前记录\n差异字段：更新（UTC）";
+    const copied=panel.getByText("已复制对比收据。",{exact:true});
+    const failed=panel.getByText("复制失败，请从下方字段手动复制。",{exact:true});
+    const fallback=panel.getByRole("textbox",{name:"对比收据",exact:true});
+    const search=audit.getByRole("searchbox",{name:"搜索任务",exact:true});
+    const settleCopy=(index,succeeded)=>page.evaluate(async ({index,succeeded})=>{
+      window.auditComparisonSettlements[index](succeeded);
+      // Let the clipboard continuation and React update run before checking absence.
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    },{index,succeeded});
+
+    await expect(copy).toBeEnabled();
+    await copy.press("Enter");
+    await copy.press("Enter");
+    assert.deepEqual(await page.evaluate(()=>window.auditComparisonCopies),[receiptText,receiptText]);
+
+    await settleCopy(1,false);
+    await expect(failed).toBeVisible();
+    await expect(fallback).toHaveValue(receiptText);
+    await expect(fallback).toBeFocused();
+    assert.deepEqual(await fallback.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,receiptText.length]);
+    await settleCopy(0,true);
+    await expect(copied).toHaveCount(0);
+    await expect(fallback).toBeFocused();
+
+    await copy.press("Enter");
+    await expect(fallback).toHaveCount(0);
+    await search.focus();
+    await settleCopy(2,false);
+    await expect(fallback).toHaveValue(receiptText);
+    await expect(search).toBeFocused();
+
+    await copy.press("Enter");
+    await search.fill("compare-audit-east-equal-task");
+    await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
+    await expect(copy).toBeDisabled();
+    await search.clear();
+    await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
+    await choose(a.machineId,"another-task").press("Enter");
+    await expect(copy).toBeEnabled();
+    await settleCopy(3,true);
+    await expect(copied).toHaveCount(0);
+    await expect(failed).toHaveCount(0);
+    await expect(fallback).toHaveCount(0);
+
+    await copy.press("Enter");
+    await settleCopy(4,true);
+    await expect(copied).toBeVisible();
     await choose(a.machineId,"another-task").press("Enter");
     await choose(b.machineId,"equal-task").press("Enter");
     await expect(copy).toBeDisabled();
     assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+
     const count=snapshotReads;
     change=true;
     await page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
@@ -90,16 +150,24 @@ async function checkAuditComparison(browser, url) {
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
     await choose(b.machineId,"equal-task").press("Enter");
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("2/2");
-    const search=audit.getByRole("searchbox",{name:"搜索任务",exact:true});
     await search.fill("compare-audit-east-equal-task");
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
     await search.clear();
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
-    await choose(b.machineId,"equal-task").press("Enter");
+
+    await choose(a.machineId,"another-task").press("Enter");
+    await expect(copy).toBeEnabled();
+    await copy.press("Enter");
     await page.locator(".machine-tabs").getByRole("button",{name:a.name,exact:true}).press("Enter");
     await expect(panel).toHaveCount(0);
     await control.press("Enter");
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("0/2");
+    await expect(copy).toBeDisabled();
+    await settleCopy(5,false);
+    await expect(copied).toHaveCount(0);
+    await expect(failed).toHaveCount(0);
+    await expect(fallback).toHaveCount(0);
+    await expect(control).toBeFocused();
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {
