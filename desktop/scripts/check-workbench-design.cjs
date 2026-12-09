@@ -29,6 +29,7 @@ const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
 const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
 const { checkInventoryFavorites } = require("./check-inventory-favorites.cjs");
+const { checkLocalAgentAliases } = require("./check-local-agent-aliases.cjs");
 const { checkTaskTimelineMilestones } = require("./check-task-timeline-milestones.cjs");
 const { checkTaskTimelineObservedSpans } = require("./check-task-timeline-observed-spans.cjs");
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
@@ -1279,6 +1280,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkAuditComparison(browser, preview.url);
     await checkOriginalAgentNavigation(browser, preview.url);
     await checkInventoryFavorites(browser, preview.url);
+    await checkLocalAgentAliases(browser, preview.url);
+    report.checks.push("Local Agent aliases preserve native names, exact machine and workspace scope, and corrupt storage");
     await checkTaskTimelineMilestones(browser, preview.url);
     await checkTaskTimelineObservedSpans(browser, preview.url);
     report.checks.push("Recorded timeline spans require unique compatible endpoints and do not change under event filters");

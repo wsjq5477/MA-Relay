@@ -19,6 +19,7 @@ import { time } from "./api";
 import AgentIcon from "./AgentIcon";
 import AgentCapabilityComparison from "./AgentCapabilityComparison";
 import { favoriteKey, useInventoryFavorites } from "./inventory-favorites";
+import { LocalAgentAliasEditor, localAgentAliasKey, useLocalAgentAliases } from "./local-agent-alias";
 import {sshNodeState} from './ssh-node-state';
 import { toolLabel } from "./agent-tools";
 import {canExecuteNode,connectionCapabilitySummary,dshServicePendingLabel} from "./connection-capabilities";
@@ -148,6 +149,7 @@ function inventoryAdapter(node: AgentNode): AdapterOption {
 export default function MachineInventory(props: Props) {
   const located = props.locatedAgent;
   const favorites = useInventoryFavorites(props.directory);
+  const aliases = useLocalAgentAliases(props.directory);
   const favoriteButton = useRef<HTMLButtonElement>(null);
   const [favoriteView, setFavoriteView] = useState({ directory: props.directory, filtered: false });
   useEffect(() => {
@@ -163,6 +165,10 @@ export default function MachineInventory(props: Props) {
     }
     return counts;
   }, [props.nodes]);
+  function aliasFor(node: AgentNode) {
+    return !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1
+      ? aliases.labels.get(localAgentAliasKey(node)) || "" : "";
+  }
   const locationRef = useRef<HTMLElement>(null);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const effectiveAttention = !located && attentionOnly;
@@ -300,7 +306,7 @@ export default function MachineInventory(props: Props) {
 
           return (
             matchesMachine ||
-            [node.name, adapter.id, adapter.label, node.version, node.executable]
+            [node.name, aliasFor(node), adapter.id, adapter.label, node.version, node.executable]
               .some((value) => value?.toLocaleLowerCase().includes(query))
           );
         })
@@ -697,6 +703,7 @@ export default function MachineInventory(props: Props) {
                       <div className="inventory-node-body">
                         <div className="inventory-node-name">
                           <h3>{node.name}</h3>
+                          {aliasFor(node) && <span className="inventory-agent-alias" title="本机别名">别名：{aliasFor(node)}</span>}
                           {role && (
                             <span className="inventory-role">
                               {role === "主 Agent" ? (
@@ -774,6 +781,9 @@ export default function MachineInventory(props: Props) {
                             <MoreHorizontal size={18} />
                           </summary>
                           <div className="inventory-menu-content">
+                            {!located && aliases.readable && !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1
+                              && <LocalAgentAliasEditor key={JSON.stringify([props.directory, node.machineId, node.nodeId])}
+                                label={aliasFor(node)} disabled={props.stale === true} save={text => aliases.save(node, text)} />}
                             {!favorites.unavailable && !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1 && <button
                               type="button" disabled={props.stale} aria-pressed={favoriteKeys.has(favoriteKey(node))}
                               onClick={() => {
