@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { isTerminal, isVerificationTask, labels } from "./api";
 import { auditBookmarkFor, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import type { indexDelegationEvidence } from "./delegation-evidence";
@@ -6,6 +6,7 @@ import type { AgentNode, Machine, Snapshot, Task } from "./types";
 
 type Evidence = ReturnType<typeof indexDelegationEvidence>;
 type Filter = "all" | "active" | "terminal";
+type RouteFocus = { directory: Snapshot["directory"]; route: string };
 type Run = { key: AuditBookmark; task: Task; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine };
 function unique<T>(rows: readonly T[], key: (row: T) => string) {
   const result = new Map<string, T | null>();
@@ -50,18 +51,49 @@ function groupCalls(data: Snapshot, evidence: Evidence) {
 export default function DelegationActivityBoard({ data, evidence, current, onOpen }: {
   data: Snapshot; evidence: Evidence; current: boolean; onOpen: (value: AuditBookmark) => void;
 }) {
-  const id=useId();
+  const id = useId();
+  const routeId = `${id}-route`;
   const [filter, setFilter] = useState<Filter>("all");
   const [opened, setOpened] = useState(false);
-  const calls=useMemo(()=>opened ? groupCalls(data,evidence) : [],[opened,data,evidence]);
-  const groups=new Map<string,Run[]>();
-  for(const run of calls){
-    const terminal=isTerminal(run.task);
-    if ((filter==="terminal"&&!terminal)||(filter==="active"&&terminal)) continue;
-    const route=JSON.stringify([run.from.machineId,run.from.nodeId,run.to.machineId,run.to.nodeId]);
-    const group=groups.get(route)??[];
-    group.push(run); groups.set(route,group);
+  const [focus, setFocus] = useState<RouteFocus | null>(null);
+  const calls = useMemo(
+    () => opened ? groupCalls(data, evidence) : [],
+    [opened, data, evidence],
+  );
+
+  const lanes = new Map<string, { label: string; live: boolean; rows: Run[] }>();
+  for (const run of calls) {
+    const { from, to, fromMachine, toMachine } = run;
+    const route = JSON.stringify([from.machineId, from.nodeId, to.machineId, to.nodeId]);
+    const lane = lanes.get(route);
+    if (lane) {
+      lane.rows.push(run);
+      continue;
+    }
+    lanes.set(route, {
+      label: `${fromMachine.name} / ${from.name} → ${toMachine.name} / ${to.name}`,
+      live: from.connected && from.online && to.connected && to.online &&
+        fromMachine.online && toMachine.online,
+      rows: [run],
+    });
   }
+
+  const options = [...lanes.keys()].sort().map((route, index) => ({
+    route,
+    value: String(index + 1),
+  }));
+  const values = new Map(options.map(option => [option.route, option.value] as const));
+
+  const focusedRoute = focus && current && focus.directory === data.directory &&
+    lanes.get(focus.route)?.live ? focus.route : null;
+  useEffect(() => { if (focus && focusedRoute === null) setFocus(null); }, [focus, focusedRoute]);
+
+  const visibleLanes = [...lanes].flatMap(([route, lane]) => {
+    if (focusedRoute !== null && route !== focusedRoute) return [];
+    const rows = lane.rows.filter(run =>
+      filter === "all" || isTerminal(run.task) === (filter === "terminal"));
+    return rows.length ? [{ route, lane, rows }] : [];
+  });
   return <details className="delegation-activity-board" onToggle={event=>setOpened(event.currentTarget.open)}>
     <summary>委派活动看板</summary>
     <section aria-label="委派活动看板">
@@ -71,12 +103,37 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
       <select id={id} value={filter} onChange={e=>setFilter(e.currentTarget.value as Filter)}>
         <option value="all">全部可核对</option><option value="active">未终态</option><option value="terminal">已终态</option>
       </select>
-      {[...groups.entries()].map(([route, rows])=>{
-        const first=rows[0];
-        if (!first) return null;
-        const live=first.from.connected&&first.from.online&&first.to.connected&&first.to.online&&first.fromMachine.online&&first.toMachine.online;
+      {current && (options.length > 1 || focusedRoute !== null) && (
+        <>
+          <label htmlFor={routeId}>委派方向</label>
+          <select
+            id={routeId}
+            value={focusedRoute === null ? "" : values.get(focusedRoute) ?? ""}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              const option = options.find(entry => entry.value === value);
+              setFocus(option && lanes.get(option.route)?.live
+                ? { directory: data.directory, route: option.route }
+                : null);
+            }}
+          >
+            <option value="">全部方向</option>
+            {options.map(({ route, value }) => {
+              const lane = lanes.get(route);
+              if (!lane) return null;
+              return (
+                <option key={route} value={value} disabled={!lane.live}>
+                  {value}. {lane.label}
+                </option>
+              );
+            })}
+          </select>
+        </>
+      )}
+      {visibleLanes.map(({ route, lane, rows }) => {
+        const { label, live } = lane;
         return <article className="delegation-activity-lane" key={route}>
-          <h3>{first.fromMachine.name} / {first.from.name} → {first.toMachine.name} / {first.to.name}</h3>
+          <h3>{options.length > 1 ? `${values.get(route)}. ${label}` : label}</h3>
           <ul>{rows.map(run=>{
             const active=current && live && run.task.status==="running";
             const stage=!current||(!live&&!isTerminal(run.task))?"实时状态未确认"
@@ -89,7 +146,7 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
           })}</ul>
         </article>;
       })}
-      {!groups.size && <p>当前没有可在此范围内显示的执行。</p>}
+      {!visibleLanes.length && <p>当前没有可在此范围内显示的执行。</p>}
     </section>
   </details>;
 }

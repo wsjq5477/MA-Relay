@@ -1,6 +1,6 @@
 const assert=require("node:assert/strict");
 const {expect}=require("../node_modules/@playwright/test");
-async function checkDelegationActivityBoard(browser,url){
+async function checkDelegationActivityBoard(browser,url,routeFocus=false){
  const origin=new URL(url).origin,page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const dir="E:/Synthetic-Activity-Board",errors=[],unexpected=[],reads=[];
  const m=(id,name)=>({machineId:id,name,kind:"windows",platform:"win32",online:true});
@@ -10,10 +10,12 @@ async function checkDelegationActivityBoard(browser,url){
  const make=(i,state,machine=b)=>({machineId:machine.machineId,nodeId:to.nodeId,taskId:"board-task-"+i,requestId:"req-"+i,executionId:"execution-"+i,
   conversationId:"conv-"+i,status:state,message:"模拟执行 "+i,lastSummary:"",lastSeq:1,targetAgent:"board",
   createdAt:"2031-04-10T08:00:00Z",updatedAt:"2031-04-10T08:00:00Z"});
+ const second={...to,nodeId:"board-to-node-second"};
+ const additional={...make(15,"succeeded"),nodeId:second.nodeId};
  const task1=make(11,"running"),task2=make(12,"running"),task3=make(13,"succeeded"),wrong=make(14,"running",a);
- const receipt=t=>({delegationId:"delegation-"+t.taskId,requestId:t.requestId,taskId:t.taskId,leaderId:from.nodeId,memberId:to.nodeId,
+ const receipt=t=>({delegationId:"delegation-"+t.taskId,requestId:t.requestId,taskId:t.taskId,leaderId:from.nodeId,memberId:t.nodeId,
   parentRequestId:"fixture-origin",message:"fixture private prompt",state:"accepted",conversationId:t.conversationId,createdAt:t.createdAt});
- const tasks=[task1,task2,task3,wrong],delegations=tasks.map(receipt);
+ const tasks=[task1,task2,task3,wrong,...(routeFocus?[additional]:[])],delegations=tasks.map(receipt);
  let mode="normal";
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -23,12 +25,12 @@ async function checkDelegationActivityBoard(browser,url){
    const {method,params={}}=req.postDataJSON();let result;
    if(method==="snapshot"){
     if(mode==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture"}}});
-    result={directory:dir,configured:true,machines:[a,b],nodes:[from,to],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:tasks,conversations:[],delegations,
-     collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId]}};
+    result={directory:dir,configured:true,machines:[a,b],nodes:[from,to,...(routeFocus?[second]:[])],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:tasks,conversations:[],delegations,
+     collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId,...(routeFocus&&mode!=="route-removed"?[second.nodeId]:[])]}};
    }
    if(method==="preview.preferences")result={directory:dir,platform:"win32",theme:"dark",distribution:""};
    if(method==="graphPending")result=[];
-   if(method==="graphLayout")result={version:1,layoutRevision:7,groups:{[a.machineId]:{x:60,y:65},[b.machineId]:{x:300,y:80}},nodes:{[from.nodeId]:{x:30,y:60},[to.nodeId]:{x:35,y:70}},viewport:{x:45,y:45,zoom:0.85}};
+   if(method==="graphLayout")result={version:1,layoutRevision:7,groups:{[a.machineId]:{x:60,y:65},[b.machineId]:{x:300,y:80}},nodes:{[from.nodeId]:{x:30,y:60},[to.nodeId]:{x:35,y:130},[second.nodeId]:{x:35,y:280}},viewport:{x:45,y:45,zoom:0.85}};
    if(method==="ipc"&&params.op==="task"){
     reads.push([params.machineId,params.taskId]);result=tasks.find(t=>t.machineId===params.machineId&&t.taskId===params.taskId);
    }
@@ -39,6 +41,35 @@ async function checkDelegationActivityBoard(browser,url){
   await page.locator(".sidebar").getByRole("button",{name:"关系与授权",exact:true}).press("Enter");
   await page.getByText("委派活动看板",{exact:true}).press("Enter");
   const board=page.getByRole("region",{name:"委派活动看板",exact:true});
+  if(routeFocus){
+    const direction=board.getByRole("combobox",{name:"委派方向",exact:true});
+    const stage=board.getByRole("combobox",{name:"执行阶段",exact:true});
+    const label="发送端 / 调用者 → 执行端 / 执行者";
+    await expect(direction.getByRole("option")).toHaveText(["全部方向","1. "+label,"2. "+label]);
+    await direction.selectOption({label:"2. "+label});
+    await expect(board.getByRole("listitem")).toHaveCount(1);
+    await expect(board).toContainText("board-task-15");
+    await expect(board).not.toContainText("board-task-13");
+    await stage.selectOption("active");
+    await expect(board.getByRole("listitem")).toHaveCount(0);
+    await expect(direction).toHaveValue("2");
+    await stage.selectOption("all");
+    const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
+    mode="route-removed";await refresh();
+    await expect(direction).toHaveCount(0);
+    await expect(board.getByRole("listitem")).toHaveCount(3);
+    mode="normal";await refresh();
+    await expect(direction).toHaveValue("");
+    await expect(board.getByRole("listitem")).toHaveCount(4);
+    await direction.selectOption("2");
+    mode="stale";await refresh();
+    await expect(direction).toHaveCount(0);
+    await expect(board.getByRole("listitem")).toHaveCount(4);
+    mode="normal";await refresh();
+    await expect(direction).toHaveValue("");
+    assert.deepEqual(reads,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+    return;
+  }
   await expect(board.getByRole("heading")).toHaveText("发送端 / 调用者 → 执行端 / 执行者");
   await expect(board.getByRole("listitem")).toHaveCount(3);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(2);
@@ -70,4 +101,4 @@ async function checkDelegationActivityBoard(browser,url){
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }
-module.exports={checkDelegationActivityBoard};
+module.exports={checkDelegationActivityBoard,checkDelegationRouteFocus:(browser,url)=>checkDelegationActivityBoard(browser,url,true)};

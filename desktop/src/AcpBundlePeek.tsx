@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 const expectedFiles = ["adapter.cjs", "launch.example.json", "README.md", "smoke.cjs"] as const;
 const maxBundle = 4 * 1024 * 1024;
 const maxSource = 128 * 1024;
-type Overview = { id: string; version: string; files: readonly string[] };
+type ArtifactOverview = { name: (typeof expectedFiles)[number]; bytes: number; missingContent: boolean };
+type Overview = { id: string; version: string; files: readonly ArtifactOverview[] };
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 function boundedDepth(text: string): boolean {
@@ -43,11 +44,15 @@ export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" 
     const names = Object.keys(files);
     if (names.length !== expectedFiles.length || !names.every(name => (expectedFiles as readonly string[]).includes(name))) return null;
     const utf8 = new TextEncoder();
+    const artifacts: ArtifactOverview[] = [];
     for (const name of expectedFiles) {
       const entry = files[name];
-      if (typeof entry !== "string" || entry.length > maxSource || utf8.encode(entry).length > maxSource) return null;
+      if (typeof entry !== "string" || entry.length > maxSource) return null;
+      const bytes = utf8.encode(entry).byteLength;
+      if (bytes > maxSource) return null;
+      artifacts.push({ name, bytes, missingContent: entry.trim().length === 0 });
     }
-    return { id: meta.id, version: meta.version, files: expectedFiles };
+    return { id: meta.id, version: meta.version, files: artifacts };
   } catch {
     return null;
   }
@@ -91,7 +96,7 @@ export default function AcpBundlePeek() {
         : state && <>
           <p role="status">仅显示包内声明，来源未验证。</p>
           <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
-          <ul aria-label="包内声明的文件">{state.files.map(name => <li key={name}>{name}</li>)}</ul>
+          <ul aria-label="包内声明的文件">{state.files.map(({ name, bytes, missingContent }) => <li key={name}>{name} · {bytes} 字节{missingContent ? "（缺少内容）" : ""}</li>)}</ul>
         </>}
     </section>
   </details>;

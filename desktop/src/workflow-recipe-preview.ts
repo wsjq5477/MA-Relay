@@ -98,9 +98,11 @@ export function previewWorkflowRecipe(paste: string) {
 
   const earlier = new Map<string, { role: string; output: Output | undefined }>();
   const outputs = new Set<Output>();
+  const stepShapes: { binding: "invoker" | "team"; output: Output | undefined; review: boolean; condition: boolean; exclusive: boolean }[] = [];
   for (const { key, row } of steps) {
     const role = id(row.role);
-    requireValid(roles.has(role));
+    const binding = roles.get(role);
+    requireValid(binding !== undefined);
     string(row.prompt, 8192);
     if (row.exclusiveInput !== undefined) requireValid(inputs.has(id(row.exclusiveInput)));
     if (row.artifactRoot !== undefined) string(row.artifactRoot, 1024);
@@ -122,6 +124,7 @@ export function previewWorkflowRecipe(paste: string) {
       requireValid(inputs.get(id(when.input))?.includes(equals));
     }
 
+    stepShapes.push({ binding, output, review: row.reviewBefore === true, condition: row.when !== undefined, exclusive: row.exclusiveInput !== undefined });
     earlier.set(key, { role, output });
     if (output !== undefined) outputs.add(output);
   }
@@ -131,5 +134,6 @@ export function previewWorkflowRecipe(paste: string) {
     inputChoiceCounts: [...inputs.values()].map(choices => choices.length),
     outputKinds: [...outputs],
     stepCount: steps.length,
+    stepShapes,
   };
 }
