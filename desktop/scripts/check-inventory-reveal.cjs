@@ -30,7 +30,7 @@ async function checkInventoryReveal(browser,origin,baseline=false){
   const rows=page.locator(".inventory-node");
   const first=page.getByRole("region",{name:"Scale machine 0",exact:true});
   const firstRows=first.locator(".inventory-node");
-  await expect.poll(()=>rows.count()).toBeGreaterThan(0);
+  await expect.poll(()=>rows.count(),{timeout:14000}).toBeGreaterThan(0);
   try { await expect(rows).toHaveCount(baseline ? 720 : 144,{timeout:14000}); }
   catch(e) {
     console.log(JSON.stringify({unexpected,first:await rows.first().ariaSnapshot(),buttons:await rows.first().getByRole("button").evaluateAll(els=>els.map(el=>[el.textContent,el.title]))}));

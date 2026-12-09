@@ -24,7 +24,7 @@ try{
    if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot")result={directory,configured:true,machines,agents:{revision:1,connected:true,items:[]},nodes:[],tasks,conversations:[],delegations:records};
    if(method==="graphPending")result=[];
-   if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
+   if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{"machine-A":{x:24,y:40},"machine-B":{x:345,y:40}},nodes:{},viewport:{x:0,y:0,zoom:1}};
    if(method==="ipc"&&params.op==="task"){reads.push(params);result=tasks.find(t=>t.taskId===params.taskId&&t.machineId===params.machineId);}
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    writes.push(method);return route.abort();
@@ -42,7 +42,11 @@ try{
    assert.deepEqual(reads,[]);
    await recordsUi.getByRole("button",{name:/Exact result/}).click();
    await expect.poll(()=>reads[0]?.machineId).toBe("machine-B");
- assert.equal(reads.length,1);assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+     // An open detail refreshes on the 1.5 s snapshot cadence. Every read must
+    // still address the exact original task on the original machine.
+    assert.ok(reads.length >= 1);
+    for (const read of reads) assert.deepEqual([read.taskId,read.machineId],["modern","machine-B"]);
+    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
  console.log("delegation","candidate",reverse?"reversed":"normal",reads[0].machineId);
 }finally{await page.close();}
 }

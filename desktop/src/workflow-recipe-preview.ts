@@ -1,0 +1,135 @@
+const identifier = /^[a-z][a-z0-9-]{0,46}$/;
+const outputKinds = ["text", "commit", "artifact", "artifact-check"] as const;
+type Output = (typeof outputKinds)[number];
+
+function requireValid(test: unknown): asserts test {
+  if (!test) throw new Error("Invalid workflow recipe");
+}
+
+function record(value: unknown, keys: readonly string[]) {
+  requireValid(value !== null && typeof value === "object" && !Array.isArray(value));
+  const row = value as Record<string, unknown>;
+  requireValid(Object.keys(row).every(key => keys.includes(key)));
+  return row;
+}
+
+function list(value: unknown, max: number): unknown[] {
+  requireValid(Array.isArray(value) && value.length <= max);
+  return value;
+}
+
+function string(value: unknown, max: number): string {
+  requireValid(typeof value === "string" && value.length <= max);
+  return value;
+}
+
+function id(value: unknown): string {
+  const text = string(value, 47);
+  requireValid(identifier.test(text));
+  return text;
+}
+
+function namedRows(value: unknown, max: number, fields: string[]) {
+  const seen = new Set<string>();
+  return list(value, max).map(item => {
+    const row = record(item, ["id", "name", ...fields]);
+    const key = id(row.id);
+    requireValid(!seen.has(key));
+    seen.add(key);
+    string(row.name, 160);
+    return { key, row };
+  });
+}
+
+function strictPortableJson(paste: string): unknown {
+  let compact = "", quoted = false, escape = false, depth = 0;
+  for (const char of paste) {
+    if (quoted) {
+      compact += char;
+      if (escape) escape = false;
+      else if (char === "\\") escape = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') {
+      compact += char; quoted = true;
+    } else if (!/\s/.test(char)) {
+      compact += char;
+      if (char === "[" || char === "{") requireValid(++depth <= 16);
+      else if (char === "]" || char === "}") requireValid(--depth >= 0);
+    }
+  }
+  requireValid(!quoted && depth === 0);
+  const value: unknown = JSON.parse(paste);
+  // The projected recipe accepts exported JSON, without duplicate or ambiguous keys.
+  requireValid(JSON.stringify(value) === compact);
+  return value;
+}
+
+export function previewWorkflowRecipe(paste: string) {
+  requireValid(paste.length <= 64 * 1024);
+  const recipe = record(strictPortableJson(paste), [
+    "schemaVersion", "id", "name", "version", "inputs", "roles", "steps",
+  ]);
+  requireValid(recipe.schemaVersion === 1);
+  id(recipe.id);
+  string(recipe.name, 160);
+  requireValid(string(recipe.version, 64).trim().length > 0);
+
+  const inputs = new Map(
+    namedRows(recipe.inputs, 32, ["choices"]).map(({ key, row }) => {
+      const choices = row.choices === undefined
+        ? []
+        : list(row.choices, 32).map(choice => string(choice, 160).trim());
+      requireValid(choices.every(Boolean) && new Set(choices).size === choices.length);
+      return [key, choices] as const;
+    }),
+  );
+  const roles = new Map(
+    namedRows(recipe.roles, 16, ["binding"]).map(({ key, row }) => {
+      const binding = row.binding;
+      requireValid(binding === "invoker" || binding === "team");
+      return [key, binding] as const;
+    }),
+  );
+  const steps = namedRows(recipe.steps, 64, [
+    "role", "prompt", "exclusiveInput", "output", "artifactSource",
+    "reviewBefore", "checkedArtifact", "reportFailure", "artifactRoot", "when",
+  ]);
+  requireValid(steps.length > 0);
+
+  const earlier = new Map<string, { role: string; output: Output | undefined }>();
+  const outputs = new Set<Output>();
+  for (const { key, row } of steps) {
+    const role = id(row.role);
+    requireValid(roles.has(role));
+    string(row.prompt, 8192);
+    if (row.exclusiveInput !== undefined) requireValid(inputs.has(id(row.exclusiveInput)));
+    if (row.artifactRoot !== undefined) string(row.artifactRoot, 1024);
+    requireValid(row.reviewBefore === undefined || row.reviewBefore === true);
+    requireValid(row.reportFailure === undefined || row.reportFailure === true);
+
+    const output = outputKinds.find(kind => kind === row.output);
+    requireValid(row.output === undefined || output !== undefined);
+    if (row.artifactSource !== undefined) {
+      requireValid(earlier.get(id(row.artifactSource))?.output === "artifact");
+    }
+    if (row.checkedArtifact !== undefined) {
+      const check = earlier.get(id(row.checkedArtifact));
+      requireValid(check?.output === "artifact-check" && check.role === role);
+    }
+    if (row.when !== undefined) {
+      const when = record(row.when, ["input", "equals"]);
+      const equals = string(when.equals, 160);
+      requireValid(inputs.get(id(when.input))?.includes(equals));
+    }
+
+    earlier.set(key, { role, output });
+    if (output !== undefined) outputs.add(output);
+  }
+
+  return {
+    roleBindings: [...roles.values()],
+    inputChoiceCounts: [...inputs.values()].map(choices => choices.length),
+    outputKinds: [...outputs],
+    stepCount: steps.length,
+  };
+}

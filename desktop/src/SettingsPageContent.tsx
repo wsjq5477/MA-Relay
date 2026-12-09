@@ -1,3 +1,5 @@
+import AcpBundlePeek from "./AcpBundlePeek";
+import WorkflowRecipePreview from "./WorkflowRecipePreview";
 import { useEffect, useRef } from "react";
 import { CheckCheck, Circle, History, Monitor, Palette, Power, RefreshCw, ShieldCheck } from "lucide-react";
 import { time } from "./api";
@@ -347,6 +349,11 @@ export default function SettingsPage({
             ))}
           </section>
         )}
+        <section className="settings-card" aria-label="本机离线检查">
+          <h2>本机离线检查</h2>
+          <AcpBundlePeek />
+          <WorkflowRecipePreview />
+        </section>
       </div>
     </section>
   );

@@ -1,0 +1,73 @@
+const assert=require("node:assert/strict");
+const {expect}=require("../node_modules/@playwright/test");
+async function checkDelegationActivityBoard(browser,url){
+ const origin=new URL(url).origin,page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
+ const dir="E:/Synthetic-Activity-Board",errors=[],unexpected=[],reads=[];
+ const m=(id,name)=>({machineId:id,name,kind:"windows",platform:"win32",online:true});
+ const a=m("board-from","发送端"),b=m("board-to","执行端");
+ const n=(id,machine,name)=>({nodeId:id,machineId:machine.machineId,name,adapter:"codex",online:true,connected:true,available:true,healthy:true,status:"connected",activeTasks:0,workspace:"",executionSupported:true});
+ const from=n("board-from-node",a,"调用者"),to=n("board-to-node",b,"执行者");
+ const make=(i,state,machine=b)=>({machineId:machine.machineId,nodeId:to.nodeId,taskId:"board-task-"+i,requestId:"req-"+i,executionId:"execution-"+i,
+  conversationId:"conv-"+i,status:state,message:"模拟执行 "+i,lastSummary:"",lastSeq:1,targetAgent:"board",
+  createdAt:"2031-04-10T08:00:00Z",updatedAt:"2031-04-10T08:00:00Z"});
+ const task1=make(11,"running"),task2=make(12,"running"),task3=make(13,"succeeded"),wrong=make(14,"running",a);
+ const receipt=t=>({delegationId:"delegation-"+t.taskId,requestId:t.requestId,taskId:t.taskId,leaderId:from.nodeId,memberId:to.nodeId,
+  parentRequestId:"fixture-origin",message:"fixture private prompt",state:"accepted",conversationId:t.conversationId,createdAt:t.createdAt});
+ const tasks=[task1,task2,task3,wrong],delegations=tasks.map(receipt);
+ let mode="normal";
+ try{
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   if(u.pathname!=="/rpc")return route.continue();
+   const {method,params={}}=req.postDataJSON();let result;
+   if(method==="snapshot"){
+    if(mode==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture"}}});
+    result={directory:dir,configured:true,machines:[a,b],nodes:[from,to],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:tasks,conversations:[],delegations,
+     collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId]}};
+   }
+   if(method==="preview.preferences")result={directory:dir,platform:"win32",theme:"dark",distribution:""};
+   if(method==="graphPending")result=[];
+   if(method==="graphLayout")result={version:1,layoutRevision:7,groups:{[a.machineId]:{x:60,y:65},[b.machineId]:{x:300,y:80}},nodes:{[from.nodeId]:{x:30,y:60},[to.nodeId]:{x:35,y:70}},viewport:{x:45,y:45,zoom:0.85}};
+   if(method==="ipc"&&params.op==="task"){
+    reads.push([params.machineId,params.taskId]);result=tasks.find(t=>t.machineId===params.machineId&&t.taskId===params.taskId);
+   }
+   if(result!==undefined)return route.fulfill({json:{ok:true,result}});
+   unexpected.push(method+":"+params.op);return route.abort();
+  });
+  await page.goto(url);
+  await page.locator(".sidebar").getByRole("button",{name:"关系与授权",exact:true}).press("Enter");
+  await page.getByText("委派活动看板",{exact:true}).press("Enter");
+  const board=page.getByRole("region",{name:"委派活动看板",exact:true});
+  await expect(board.getByRole("heading")).toHaveText("发送端 / 调用者 → 执行端 / 执行者");
+  await expect(board.getByRole("listitem")).toHaveCount(3);
+  await expect(board.locator('[data-observed-running="true"]')).toHaveCount(2);
+  await expect(board).not.toContainText("board-task-14");
+  await expect(board).not.toContainText("fixture private prompt");
+  const filter=board.getByRole("combobox",{name:"执行阶段"});
+  await filter.selectOption("terminal");
+  await expect(board.getByRole("listitem")).toHaveCount(1);
+  await expect(board).toContainText("board-task-13");
+  await filter.selectOption("active");
+  await expect(board.getByRole("listitem")).toHaveCount(2);
+  const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
+  mode="duplicate";await refresh();
+  await expect(board.getByRole("listitem")).toHaveCount(1);
+  await expect(board).not.toContainText("board-task-11");
+  mode="normal";await refresh();await expect(board.getByRole("listitem")).toHaveCount(2);
+  mode="stale";await refresh();
+  await expect(board).toContainText("当前快照未验证");
+  await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
+  await expect(board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true})).toBeDisabled();
+  assert.deepEqual(reads,[]);
+  mode="normal";await refresh();
+  const openOriginal=board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true});
+  await expect(openOriginal).toBeEnabled();
+  await openOriginal.press("Enter");
+  await expect(page.getByRole("dialog",{name:"任务详情"})).toContainText(task2.message);
+  await expect.poll(()=>reads.length).toBeGreaterThan(0);
+  assert.ok(reads.every(read=>read[0]===b.machineId&&read[1]===task2.taskId));
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+}
+module.exports={checkDelegationActivityBoard};

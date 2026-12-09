@@ -1,3 +1,4 @@
+import DelegationActivityBoard from "./DelegationActivityBoard";
 import MachinePins from "./MachinePins";
 import { matchesAuditBookmark, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import { DelegationPreflight } from "./DelegationPreflight";
@@ -1202,6 +1203,10 @@ export default function NetworkApp() {
           machineAction={machineAction}
           configure={configureAgent}
         />
+      )}
+      {snapshotReady && page === "relations" && !!data.delegations?.length && data.directory && (
+        <DelegationActivityBoard key={data.directory} data={data} evidence={delegationEvidence}
+          current={!error && !loading} onOpen={openBookmarkedTask} />
       )}
       {snapshotReady && page === "relations" && !!data.delegations?.length && (
         <DelegationHistory key={"delegation-history:" + data.directory} delegations={data.delegations} evidence={delegationEvidence}
