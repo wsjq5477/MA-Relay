@@ -22,12 +22,53 @@ async function setup(t, options = {}) {
   const report = async (who,id,p) => tool(who,'report_task',{workItemId:id,expectedRevision:(await item(id)).revision,...p});
   const grant = (from,to,maxUses=2,enabled=true,expectedRevision=0) => call('configureHandoff',{runId:run.runId,workItemId:from,toTaskId:to,maxUses,enabled,expectedRevision});
   const accept = async id => tool(leader,'accept_task',{workItemId:id,expectedRevision:(await item(id)).revision,summary:'checked evidence and version'});
-  return {directory,call,tool,leader,a,b,run,d,v,view,item,claim,report,grant,accept,get space(){return space;},restart(){space.close();space=new TeamSpace(config);}};
+  return {directory,call,tool,leader,a,b,team,run,d,v,view,item,claim,report,grant,accept,get space(){return space;},restart(){space.close();space=new TeamSpace(config);}};
 }
 async function deliver(f,version='X',handoff=false) {
   await f.claim(f.a,f.d.workItemId);
   return f.report(f.a,f.d.workItemId,{outcome:'submitted',summary:'implemented '+version,version,reference:'artifact://test/'+version,...(handoff?{handoffTaskId:f.v.workItemId,targetRevision:(await f.item(f.v.workItemId)).revision}:{})});
 }
+
+test('native work-item claim stays exclusive in its original run after reopening', async t => {
+  let executions = 0;
+  const f = await setup(t, {
+    native: true,
+    execute: async () => {
+      executions++;
+      throw new Error('Unexpected native execution');
+    }
+  });
+  const otherRun = await f.call('createRun', {
+    teamId: f.team.teamId,
+    name: 'work',
+    goal: 'separate work',
+    acceptance: 'separate evidence'
+  });
+  assert.notEqual(otherRun.runId, f.run.runId);
+
+  const workItemId = f.d.workItemId;
+  const expectedRevision = (await f.item(workItemId)).revision;
+  const claim = agent => f.tool(agent, 'claim_task', { workItemId, expectedRevision });
+  const [ownerClaim, competingClaim] = await Promise.allSettled([claim(f.a), claim(f.b)]);
+  assert.equal(ownerClaim.status, 'fulfilled', ownerClaim.reason?.message);
+  assert.equal(competingClaim.status, 'rejected');
+
+  const claimed = await f.item(workItemId);
+  assert.equal(claimed.ownerId, f.a.agentId);
+  assert.equal(claimed.state, 'running');
+
+  f.restart();
+  assert.deepEqual(await f.item(workItemId), claimed);
+  assert.equal((await f.tool(f.b, 'context')).run.runId, f.run.runId);
+  await assert.rejects(
+    f.tool(f.b, 'claim_task', { workItemId, expectedRevision: claimed.revision })
+  );
+  const board = await f.view();
+  assert.deepEqual(board.workItems.filter(item => item.workItemId === workItemId), [claimed]);
+  assert.deepEqual((await f.call('tasks', { runId: otherRun.runId })).workItems, []);
+  assert.equal(executions, 0);
+});
+
 test('authorized A-B-A repair preserves failed X, verifies Y, notifies leader and requires independent business acceptance', async t=>{
  const f=await setup(t);await f.grant(f.d.workItemId,f.v.workItemId);await f.grant(f.v.workItemId,f.d.workItemId,1);
  const submitted=await deliver(f,'X',true);assert.equal(submitted.executionStarted,false);

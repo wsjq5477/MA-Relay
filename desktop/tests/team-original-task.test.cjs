@@ -29,3 +29,27 @@ test("copies native Team request ID shape but not arbitrary suffixes",()=>{
  assert.match(text,new RegExp(a.requestId));
  assert.doesNotMatch(formatExecutionAuditReceipt({...original,requestId:"team-not-a-request"},undefined,undefined),/team-not-a-request/);
 });
+
+test("keeps a completed original receipt scoped to its run when readback is replayed",()=>{
+ const otherRunAnchor={...a,requestId:"team-8cb84e8f-0142-4a12-87c1-d1c215d7d760"};
+ const pending=Object.freeze({...original,status:"pending"});
+ const submissions=Object.freeze([pending]);
+ const read=(anchor,tasks)=>{
+  const task=findTeamOriginalTask(anchor,tasks,[node],[machine]);
+  return {
+   task,
+   receipt:task && formatExecutionAuditReceipt(task,undefined,undefined),
+  };
+ };
+
+ assert.equal(findTeamOriginalTask(a,submissions,[node],[machine]),pending);
+ const completed=Object.freeze({...pending,status:"succeeded"});
+ const readback=Object.freeze([completed]);
+ const originalRead=read(a,readback);
+ assert.equal(originalRead.task,completed);
+ assert.match(originalRead.receipt,new RegExp(a.requestId));
+ assert.deepEqual(read(otherRunAnchor,readback),{task:undefined,receipt:undefined});
+ assert.deepEqual(read(a,readback),originalRead);
+ assert.deepEqual(submissions,[pending]);
+ assert.deepEqual(readback,[completed]);
+});
