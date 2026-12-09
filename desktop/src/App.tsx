@@ -2810,6 +2810,7 @@ function ExecutionAuditReceipt({ text }: { text: string }) {
 export function TaskDetail({
   task,
   auditOnly = false,
+  allowAuditRecovery = true,
   auditRoute,
   readState,
   workbenchSync,
@@ -2825,6 +2826,7 @@ export function TaskDetail({
 }: {
   task: Task;
   auditOnly?: boolean;
+  allowAuditRecovery?: boolean;
   auditRoute?: { caller?: string; target: string };
   readState?: DetailRead | null;
   workbenchSync?: "interrupted" | "restoring";
@@ -2843,7 +2845,7 @@ export function TaskDetail({
   conversationUnavailable?: string;
 }) {
   const [recovering,setRecovering]=useState(false);
-  const canControl = (!auditOnly || recovering) && task.status !== "unknown";
+  const canControl = (!auditOnly || (allowAuditRecovery && recovering)) && task.status !== "unknown";
   const sourceRead = readState?.id === task.taskId && readState.status !== "ready" ? readState : null;
   const retained = Boolean(sourceRead || workbenchSync);
   const drawerRef = useRef<HTMLElement>(null);
@@ -3032,9 +3034,9 @@ export function TaskDetail({
             <section className="task-audit-origin" aria-label="原执行">
               <div className="task-audit-mode">
                 <strong role="status">{recovering ? "原执行恢复" : "只读执行审计"}</strong>
-                <button className="text-btn" onClick={() => { setRecovering(!recovering); setCancelConfirm(false); }}>
+                {allowAuditRecovery && <button className="text-btn" onClick={() => { setRecovering(!recovering); setCancelConfirm(false); }}>
                   {recovering ? "返回只读审计" : "处理这条原执行"}
-                </button>
+                </button>}
               </div>
               {auditRoute && (
                 <section className="task-audit-route" aria-label="原执行路径">

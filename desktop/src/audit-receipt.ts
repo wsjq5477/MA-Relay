@@ -3,7 +3,7 @@ import { formatUtcTimestamp } from "./UtcTimestamp";
 import type { DetailRead, Task } from "./types";
 
 const receiptRequestIdPattern =
-  /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|(?:req|request)[_-]\d{1,20})$/i;
+  /^(?:(?:team-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|(?:req|request)[_-]\d{1,20})$/i;
 
 export function formatExecutionAuditReceipt(
   task: Pick<Task, "machineId" | "taskId" | "requestId" | "status" | "createdAt">,

@@ -1,4 +1,5 @@
 import { DelegationPreflight } from "./DelegationPreflight";
+import { findTeamOriginalTask } from "./team-original-task";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shareUnchanged } from "./poll-state";
 import {
@@ -118,7 +119,7 @@ const nodeStatus = (n: AgentNode) =>
                 : n.lastError
                   ? "最近执行失败"
                   : "已接入");
-type DetailSelection = { id: string; machineId?: string };
+type DetailSelection = { id: string; machineId?: string; teamIdentity?: { requestId: string; nodeId: string } };
 
 type WorkspaceView = {
   directory: string;
@@ -324,7 +325,14 @@ export default function NetworkApp() {
         setConversation(previous=>shareUnchanged(previous,{...value as Conversation,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setConversationRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
       }else{
-        const meta=snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source);
+        const teamIdentity=selection.teamIdentity;
+        const reply=value as Task;
+        const meta=teamIdentity
+          ? findTeamOriginalTask({taskId:id,...teamIdentity},snapshot.tasks,snapshot.nodes??[],snapshot.machines??[])
+          : snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source);
+        if(teamIdentity&&(!meta||meta.machineId!==source||reply.requestId!==teamIdentity.requestId
+          ||(reply.nodeId&&reply.nodeId!==teamIdentity.nodeId)))
+          throw Object.assign(Error("原任务身份待核对。"),{code:"RECEIPT_MISMATCH"});
         setTask(previous=>shareUnchanged(previous,{...value as Task,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setTaskRead(previous=>shareUnchanged(previous,{id,machineId:source,status:'ready'}));
         if (readGeneration === syncFailureGeneration.current) setTaskDetailNeedsRefresh(false);
@@ -679,9 +687,11 @@ export default function NetworkApp() {
     setPage("conversations");
     await refresh();
   }
-  async function openTask(t: Task) {
+  async function openTask(t: Task, fromTeam = false) {
     if (data.directory !== latestSnapshot.current.directory) return;
-    taskSelection.current = { id: t.taskId, machineId: t.machineId };
+    if (fromTeam && (!t.nodeId || !t.machineId || !t.requestId)) return;
+    taskSelection.current = { id: t.taskId, machineId: t.machineId,
+      teamIdentity: fromTeam && t.nodeId ? { requestId: t.requestId, nodeId: t.nodeId } : undefined };
     setTaskRead({id:t.taskId,machineId:t.machineId,status:"loading"});
     setTask(t);
     await refresh();
@@ -906,7 +916,15 @@ export default function NetworkApp() {
           <Suspense fallback={
             <p className="notice-banner" role="status">正在加载小队设置…</p>
           }>
-            <TeamWorkspace key={data.directory} nodes={nodes} directory={data.directory} settingsOnly />
+            <TeamWorkspace key={data.directory} nodes={nodes} directory={data.directory} settingsOnly
+              findOriginalTask={attempt => {
+                const snapshot = latestSnapshot.current;
+                return snapshot.directory === data.directory
+                  ? findTeamOriginalTask(attempt, snapshot.tasks, snapshot.nodes ?? [], snapshot.machines ?? [])
+                  : undefined;
+              }}
+              onOpenOriginalTask={task => void openTask(task, true)}
+            />
           </Suspense>
         ) : (
           <div className="notice-banner">
@@ -1588,8 +1606,9 @@ export default function NetworkApp() {
       )}
       {task && (
         <TaskDetail
-          key={JSON.stringify([task.machineId,task.taskId])}
+          key={JSON.stringify([task.machineId,task.taskId,taskSelection.current?.teamIdentity?.requestId])}
           auditOnly
+          allowAuditRecovery={!taskSelection.current?.teamIdentity}
           task={task}
           auditRoute={{
             caller: source ? allNodes.find(node => node.nodeId === source.leaderId)?.name : undefined,
