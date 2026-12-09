@@ -43,7 +43,7 @@ const { checkTaskStageReceipt } = require("./check-task-stage-receipt.cjs");
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
 const { checkMarkdownNotePreview } = require("./check-markdown-note-preview.cjs");
 const { checkMemoryManifestPreview } = require("./check-memory-manifest-preview.cjs");
-const { checkAcpBundlePeek, checkWorkflowRecipePreview } = require("./check-offline-preview-tools.cjs");
+const { checkAcpBundlePeek, checkWorkflowRecipePreview, checkWorkflowFilePreview } = require("./check-offline-preview-tools.cjs");
 const { checkMcpRecoveryPlan } = require("./check-mcp-recovery-plan.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
 const { checkTeamAcceptanceReceipt } = require("./check-team-acceptance-receipt.cjs");
@@ -1329,6 +1329,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkAcpBundlePeek(browser, preview.url);
     report.checks.push("ACP local package preview shows file byte counts and blank content without retaining sources, rejecting duplicate keys");
     await checkWorkflowRecipePreview(browser, preview.url);
+    await checkWorkflowFilePreview(browser, preview.url);
+    report.checks.push("Per-version local workflow file selection discards stale reads and preserves the other preview");
     await checkMemoryManifestPreview(browser, preview.url);
     await checkMarkdownNotePreview(browser, preview.url);
     report.checks.push("Portable memory Markdown checks exact framing, size and declared state without retaining content");

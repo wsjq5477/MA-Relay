@@ -110,6 +110,16 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste(JSON.stringify(wrongRole),next);
   await expect(dataflow.getByRole("region",{name:"新版数据流",exact:true})).toHaveCount(0);
   await expect(oldFlow.getByRole("listitem")).toHaveCount(2);
+  const file=newer.locator("input[type=file]");
+  const chooseFile=bytes=>file.setInputFiles({name:"PRIVATE-FILENAME.json",mimeType:"application/json",buffer:Buffer.from(bytes)});
+  await chooseFile(valid);
+  await expect(newer.getByRole("status")).toContainText("结构已预览");
+  await expect(difference).toContainText("所比较的步骤结构一致");
+  await expect(newer).not.toContainText("PRIVATE-FILENAME");
+  await chooseFile(valid.padEnd(65537));
+  await expect(newer.getByRole("status")).toContainText("超过 64 KiB");
+  await expect(difference).toHaveCount(0);
+  await expect(old.getByRole("status")).toContainText("结构已预览");
   await paste("not-json",next);
   await expect(newer.getByRole("status")).toContainText("无法预览");
   await expect(difference).toHaveCount(0);
@@ -122,4 +132,35 @@ async function checkWorkflowRecipePreview(browser,url){
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  });
 }
-module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview};
+async function checkWorkflowFilePreview(browser,url) {
+ await settingsFixture(browser,url,async page=>{
+  await page.evaluate(()=>{
+    const original=File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer=function(){
+      if(this.name!=="OLD-PENDING.json")return original.call(this);
+      return new Promise((resolve,reject)=>{
+        window.releaseWorkflowFixture=()=>original.call(this).then(resolve,reject);
+      });
+    };
+  });
+  const valid={schemaVersion:1,id:"file-fixture",name:"PRIVATE-WORKFLOW",version:"1",
+    inputs:[],roles:[{id:"runner",name:"PRIVATE-ROLE",binding:"team"}],
+    steps:[{id:"run",name:"PRIVATE-STEP",role:"runner",prompt:"PRIVATE-PROMPT",output:"text"}]};
+  const box=page.getByRole("region",{name:"工作流离线预览",exact:true});
+  await page.getByText("预览工作流定义",{exact:true}).press("Enter");
+  const old=box.getByRole("group",{name:"旧版",exact:true}), next=box.getByRole("group",{name:"新版",exact:true});
+  const input=old.getByRole("textbox",{name:"旧版 JSON",exact:true});
+  await old.locator("input[type=file]").setInputFiles({name:"OLD-PENDING.json",mimeType:"application/json",buffer:Buffer.from("invalid delayed")});
+  await expect(old.getByRole("status")).toHaveText("正在读取旧版。");
+  await next.locator("input[type=file]").setInputFiles({name:"NEW-PRIVATE.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(valid))});
+  await expect(next.getByRole("status")).toContainText("结构已预览");
+  await input.evaluate((el,text)=>{const dt=new DataTransfer();dt.setData("text/plain",text);el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));},JSON.stringify(valid));
+  const diff=box.getByRole("status",{name:"结构差异",exact:true});
+  await expect(diff).toContainText("所比较的步骤结构一致");
+  await page.evaluate(async()=>{window.releaseWorkflowFixture();await new Promise(resolve=>setTimeout(resolve,100));});
+  await expect(diff).toContainText("所比较的步骤结构一致");
+  await expect(old.getByRole("status")).toContainText("结构已预览");
+  await expect(box).not.toContainText(/PRIVATE-|OLD-PENDING|invalid delayed/);
+ });
+}
+module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview};

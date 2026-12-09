@@ -27,25 +27,30 @@ function groupCalls(data: Snapshot, evidence: Evidence) {
   for (const route of routes) if (route.enabled && route.leaderId)
     for (const target of route.memberIds) allowed.add(JSON.stringify([route.leaderId, target]));
   const matched = new Map<string, Run | null>();
+  let eligibleReceipts = 0;
   for (const receipt of records) {
-    if (!receipt.delegationId || !receipts.get(receipt.delegationId) || !receipt.requestId ||
-      ("callerPrincipalId" in receipt && receipt.callerPrincipalId)) continue;
+    // Aggregate only receipts whose public endpoint pair is still authorized.
+    if ("callerPrincipalId" in receipt && receipt.callerPrincipalId) continue;
+    const from = nodes.get(receipt.leaderId), to = nodes.get(receipt.memberId);
+    if (!from || !to || from === to || from.removed || to.removed || from.supersededBy || to.supersededBy) continue;
+    const fromMachine = machines.get(from.machineId), toMachine = machines.get(to.machineId);
+    if (!fromMachine || !toMachine || fromMachine.removed || toMachine.removed ||
+      !allowed.has(JSON.stringify([from.nodeId, to.nodeId]))) continue;
+    eligibleReceipts++;
+    if (!receipt.delegationId || !receipts.get(receipt.delegationId) || !receipt.requestId) continue;
     const original = evidence.original(receipt);
     if (original?.state !== "matched" || evidence.source(original.task) !== receipt) continue;
     const task = original.task;
     const key = auditBookmarkFor(data.directory, task);
-    const from = nodes.get(receipt.leaderId), to = nodes.get(receipt.memberId);
-    if (!key || isVerificationTask(task) || !from || !to || from === to || from.removed || to.removed ||
-      from.supersededBy || to.supersededBy || task.requestId !== receipt.requestId || task.nodeId !== to.nodeId ||
-      task.machineId !== to.machineId || resolveAuditBookmark(key, data.directory, data.tasks) !== task) continue;
-    const fromMachine = machines.get(from.machineId), toMachine = machines.get(to.machineId);
-    if (!fromMachine || !toMachine || fromMachine.removed || toMachine.removed ||
-      !allowed.has(JSON.stringify([from.nodeId, to.nodeId]))) continue;
+    if (!key || isVerificationTask(task) || task.requestId !== receipt.requestId ||
+      task.nodeId !== to.nodeId || task.machineId !== to.machineId ||
+      resolveAuditBookmark(key, data.directory, data.tasks) !== task) continue;
     const id = JSON.stringify(key);
     matched.set(id, matched.has(id) ? null : { key, task, from, to, fromMachine, toMachine });
   }
-  return [...matched.values()].flatMap(row => row ? [row] : [])
+  const calls = [...matched.values()].flatMap(row => row ? [row] : [])
     .sort((a,b) => (b.task.updatedAt || "").localeCompare(a.task.updatedAt || "") || a.task.taskId.localeCompare(b.task.taskId));
+  return {calls, excluded: eligibleReceipts - calls.length};
 }
 
 export default function DelegationActivityBoard({ data, evidence, current, onOpen }: {
@@ -56,13 +61,13 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
   const [filter, setFilter] = useState<Filter>("all");
   const [opened, setOpened] = useState(false);
   const [focus, setFocus] = useState<RouteFocus | null>(null);
-  const calls = useMemo(
-    () => opened ? groupCalls(data, evidence) : [],
+  const grouped = useMemo(
+    () => opened ? groupCalls(data, evidence) : null,
     [opened, data, evidence],
   );
 
   const lanes = new Map<string, { label: string; live: boolean; rows: Run[] }>();
-  for (const run of calls) {
+  for (const run of grouped?.calls ?? []) {
     const { from, to, fromMachine, toMachine } = run;
     const route = JSON.stringify([from.machineId, from.nodeId, to.machineId, to.nodeId]);
     const lane = lanes.get(route);
@@ -98,7 +103,13 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
     <summary>委派活动看板</summary>
     <section aria-label="委派活动看板">
       <p>只显示已保存授权下可唯一核对的原执行，不含未确认或已移除的授权。</p>
-      {!current && <p role="status">当前快照未验证，保留记录仅供查看。</p>}
+      {grouped && <section aria-label="看板证据覆盖">
+        {current ? <>
+          <p>已核对 {lanes.size} 个方向、{grouped.calls.length} 条原执行（不受筛选影响）。</p>
+          <p>当前授权范围内，{grouped.excluded} 条记录未通过原执行核对。</p>
+          {grouped.excluded > 0 && <p>可能缺少唯一的原任务或匹配证据；未核对不代表没有执行。</p>}
+        </> : <p role="status">当前快照未验证，证据数量未知。保留记录仅供查看。</p>}
+      </section>}
       <label htmlFor={id}>执行阶段</label>
       <select id={id} value={filter} onChange={e=>setFilter(e.currentTarget.value as Filter)}>
         <option value="all">全部可核对</option><option value="active">未终态</option><option value="terminal">已终态</option>

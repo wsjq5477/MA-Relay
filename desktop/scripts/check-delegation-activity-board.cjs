@@ -75,10 +75,15 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(2);
   await expect(board).not.toContainText("board-task-14");
   await expect(board).not.toContainText("fixture private prompt");
+  const coverage=board.getByRole("region",{name:"看板证据覆盖",exact:true});
+  await expect(coverage).toContainText("已核对 1 个方向、3 条原执行");
+  await expect(coverage).toContainText("1 条记录未通过原执行核对");
+  await expect(coverage).not.toContainText("board-task-14");
   const filter=board.getByRole("combobox",{name:"执行阶段"});
   await filter.selectOption("terminal");
   await expect(board.getByRole("listitem")).toHaveCount(1);
   await expect(board).toContainText("board-task-13");
+  await expect(coverage).toContainText("已核对 1 个方向、3 条原执行");
   await filter.selectOption("active");
   await expect(board.getByRole("listitem")).toHaveCount(2);
   const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
@@ -88,6 +93,7 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   mode="normal";await refresh();await expect(board.getByRole("listitem")).toHaveCount(2);
   mode="stale";await refresh();
   await expect(board).toContainText("当前快照未验证");
+  await expect(coverage).toContainText("证据数量未知");
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
   await expect(board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true})).toBeDisabled();
   assert.deepEqual(reads,[]);

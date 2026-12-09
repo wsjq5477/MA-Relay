@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { labels } from "./api";
 import type { Task } from "./types";
@@ -100,25 +101,90 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
   return { open, selected, toggle, clear, select, row };
 }
 
+function comparisonField<T extends string | null>(
+  label: string,
+  a: T,
+  b: T,
+  display: (value: T) => ReactNode = value => value,
+) {
+  return {
+    label,
+    result: a === null || b === null ? "未知" : a === b ? "相同" : "不同",
+    a: display(a),
+    b: display(b),
+  };
+}
+
+function comparisonTimestamp(value: Fact["updatedAt"]) {
+  return value === null ? "未知" : <time dateTime={value}>{value}</time>;
+}
+
+const comparisonViews = ["全部", "不同", "相同", "未知"] as const;
+
+function AuditComparisonFields({ a, b }: { a: Fact; b: Fact }) {
+  const [view, setView] = useState<(typeof comparisonViews)[number]>("全部");
+  const source = (item: Fact) => item.historical ? "历史快照" : "当前审计记录";
+  const fields = [
+    comparisonField("机器 ID", a.machineId, b.machineId),
+    comparisonField("原任务 ID", a.taskId, b.taskId),
+    comparisonField("来源", source(a), source(b)),
+    comparisonField("状态", Object.hasOwn(labels,a.status) ? labels[a.status] : null, Object.hasOwn(labels,b.status) ? labels[b.status] : null, status => status ?? "未确认"),
+    comparisonField("更新（UTC）", a.updatedAt, b.updatedAt, comparisonTimestamp),
+  ];
+  const visible = view === "全部" ? fields : fields.filter(field => field.result === view);
+
+  return <>
+    <div role="group" aria-label="筛选对比字段">
+      {comparisonViews.map(option => (
+        <button
+          key={option}
+          type="button"
+          className="text-btn"
+          aria-pressed={view === option}
+          onClick={() => setView(option)}
+        >
+          {option}
+        </button>
+      ))}
+    </div>
+    {visible.length ? (
+      <div style={{ overflowX: "auto", overflowWrap: "anywhere" }}>
+        <table aria-label="所选记录字段">
+          <thead>
+            <tr>
+              <th scope="col">字段</th>
+              <th scope="col">记录 A</th>
+              <th scope="col">记录 B</th>
+              <th scope="col">对比结果</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map(field => (
+              <tr key={field.label}>
+                <th scope="row">{field.label}</th>
+                <td>{field.a}</td>
+                <td>{field.b}</td>
+                <td>{field.result}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : <p role="status">没有符合此筛选的字段。</p>}
+  </>;
+}
+
 export function AuditComparisonPanel({ selected, clear }: { selected: Fact[]; clear: () => void }) {
+  const [a, b] = selected;
   return (
     <section className="audit-comparison" aria-label="执行记录对比">
       <div className="audit-comparison-title">
         <p role="status">已选 {selected.length}/2。{selected.length < 2 ? "选两条原任务后查看对比。" : "只显示任务的记录信息。"}</p>
         {selected.length > 0 && <button type="button" className="text-btn" onClick={clear}>清空对比</button>}
       </div>
-      {selected.length === 2 && <div className="audit-comparison-values">
-        {selected.map((item, i) => <section key={item.key} aria-label={i === 0 ? "记录 A" : "记录 B"}>
-          <h3>{i === 0 ? "记录 A" : "记录 B"}</h3>
-          <dl>
-            <dt>机器 ID</dt><dd>{item.machineId}</dd>
-            <dt>原任务 ID</dt><dd>{item.taskId}</dd>
-            <dt>来源</dt><dd>{item.historical ? "历史快照" : "当前审计记录"}</dd>
-            <dt>状态</dt><dd>{labels[item.status] || "未确认"}</dd>
-            <dt>更新（UTC）</dt><dd>{item.updatedAt ? <time dateTime={item.updatedAt}>{item.updatedAt.slice(0,10)} <span>{item.updatedAt.slice(11,-1)}</span></time> : "不可用"}</dd>
-          </dl>
-        </section>)}
-      </div>}
+      {selected.length === 2 && a && b && (
+        <AuditComparisonFields key={JSON.stringify([a.key, b.key])} a={a} b={b} />
+      )}
     </section>
   );
 }

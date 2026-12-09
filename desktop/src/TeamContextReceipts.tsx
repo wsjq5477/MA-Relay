@@ -4,8 +4,14 @@ import { verifyContextReceipts } from './team-context-receipts';
 import type { ContextReceipt } from './team-context-receipts';
 
 export default function TeamContextReceipts({ runId }: { runId: string }) {
+  return <RunContextReceipts key={runId} runId={runId} />;
+}
+
+function RunContextReceipts({ runId }: { runId: string }) {
   const [items, setItems] = useState<ContextReceipt[] | null>(null), [next, setNext] = useState<string | null>(null);
   const [more, setMore] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const [stage, setStage] = useState<'all' | ContextReceipt['stage']>('all');
+  const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const generation = useRef(0), mounted = useRef(false), lock = useRef(false);
   useEffect(() => {
     mounted.current = true; generation.current++; lock.current = false;
@@ -35,6 +41,10 @@ export default function TeamContextReceipts({ runId }: { runId: string }) {
   const receivers = [...byReceiver.entries()];
   const repeatedNames = new Map<string, number>();
   for (const [, row] of receivers) repeatedNames.set(row.name, (repeatedNames.get(row.name) ?? 0) + 1);
+  const visible = (items ?? []).filter(receipt =>
+    (stage === 'all' || receipt.stage === stage) &&
+    (!accessRemovedOnly || receipt.recipientAuthorized === false),
+  );
   return <details className="team-card team-context-receipts"><summary>选材传递与接收审计</summary>
     <p className="team-meta">查看成员通过工作 MCP 保存的原包及接收收据。待确认仅表示尚无接收收据；接收确认不代表业务验收、模型理解或产物可达，也不会启动执行。</p>
     <button className="btn small" disabled={busy} onClick={() => void read()}>{items === null ? '读取传递审计' : '刷新传递审计'}</button>
@@ -42,20 +52,40 @@ export default function TeamContextReceipts({ runId }: { runId: string }) {
     {items?.length === 0 && <p>当前工作没有已保存的选材传递记录。</p>}
     {!!items?.length && <section aria-label="接收方确认覆盖">
       <h3>接收方确认覆盖</h3>
-      <p>已读取 {items.length} 条传递，{acknowledged} 条有接收确认。仅统计已核对的页，不代表业务验收。</p>
+      <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>
       {notice && <p>此次读取未完成，以下仅为先前保留的记录。</p>}
       <ul>{receivers.map(([id,row], i) => <li key={id}>
         <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
         {"："}{row.acknowledged} / {row.total}
       </li>)}</ul>
     </section>}
-    {items?.map(x => <article className="team-document" key={x.transferId}><h3>{x.senderName} → {x.targetName}</h3>
-      <p>{x.stage === 'acknowledged' ? '目标接入已确认原包' : '已保存原包，待接收确认'} · {time(x.createdAt)}</p>
-      {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}
-      {!x.recipientAuthorized && <p>目标成员当前没有这项工作的访问权；历史记录保留。</p>}
-      <p className="team-meta">文档 {x.materials.documents} · 任务 {x.materials.tasks} · 消息 {x.materials.messages} · 产物引用 {x.materials.artifacts}</p>
-      <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p></details>
-    </article>)}
+    {!!items?.length && <section aria-label="筛选后的传递明细">
+      <h3>筛选后的传递明细</h3>
+      <label>接收状态
+        <select value={stage} onChange={event => {
+          const value = event.currentTarget.value;
+          setStage(value === 'pending_receipt' || value === 'acknowledged' ? value : 'all');
+        }}>
+          <option value="all">全部接收状态</option>
+          <option value="pending_receipt">待接收确认</option>
+          <option value="acknowledged">已接收确认</option>
+        </select>
+      </label>
+      <label>
+        <input type="checkbox" checked={accessRemovedOnly}
+          onChange={event => setAccessRemovedOnly(event.currentTarget.checked)} />
+        仅看记录中已无访问权的传递
+      </label>
+      <p role="status">显示 {visible.length} / {items.length} 条已核对记录。</p>
+      {!visible.length && <p>已核对的记录中没有符合筛选条件的传递。</p>}
+      {visible.map(x => <article className="team-document" key={x.transferId}><h3>{x.senderName} → {x.targetName}</h3>
+        <p>{x.stage === 'acknowledged' ? '目标接入已确认原包' : '已保存原包，待接收确认'} · {time(x.createdAt)}</p>
+        {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}
+        {!x.recipientAuthorized && <p>记录显示目标成员已无这项工作的访问权。历史记录保留。</p>}
+        <p className="team-meta">文档 {x.materials.documents} · 任务 {x.materials.tasks} · 消息 {x.materials.messages} · 产物引用 {x.materials.artifacts}</p>
+        <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p></details>
+      </article>)}
+    </section>}
     {more && <button className="btn small" disabled={busy} onClick={() => void read(true)}>读取后续传递记录</button>}
   </details>;
 }

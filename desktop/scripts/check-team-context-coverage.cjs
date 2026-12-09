@@ -7,7 +7,7 @@ async function checkTeamContextCoverage(browser,url) {
  const other={...run,runId:"coverage-other",name:"其他工作"};
  const stamp="2031-01-10T00:00:00Z";
  function receipt(id,receiver,ack){
-  return {schema:1,transferId:id,runId:run.runId,packetId:"a".repeat(64),senderId:member.agentId,senderName:member.name,targetAgentId:receiver,targetName:"同名成员",createdAt:stamp,stage:ack?"acknowledged":"pending_receipt",recipientAuthorized:true,materials:{documents:1,messages:0,tasks:0,artifacts:0},executionStarted:false,grantsAccess:false,businessAccepted:false,evidence:ack?"recipient_acknowledgement":"durable_packet",...(ack?{acknowledgedAt:stamp}:{})};
+  return {schema:1,transferId:id,runId:run.runId,packetId:"a".repeat(64),senderId:member.agentId,senderName:member.name,targetAgentId:receiver,targetName:"同名成员",createdAt:stamp,stage:ack?"acknowledged":"pending_receipt",recipientAuthorized:receiver!=="receiver-b",materials:{documents:1,messages:0,tasks:0,artifacts:0},executionStarted:false,grantsAccess:false,businessAccepted:false,evidence:ack?"recipient_acknowledgement":"durable_packet",...(ack?{acknowledgedAt:stamp}:{})};
  }
  const unexpected=[], errors=[], receiptReads=[];
  try{
@@ -42,6 +42,16 @@ async function checkTeamContextCoverage(browser,url) {
   await panel.getByRole("button",{name:"读取后续传递记录",exact:true}).press("Enter");
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
   await expect(grouped).toContainText("仅统计已核对的页，不代表业务验收");
+  const filtered=panel.getByRole("region",{name:"筛选后的传递明细",exact:true});
+  const mode=filtered.getByRole("combobox",{name:"接收状态",exact:true});
+  await mode.selectOption("pending_receipt");
+  await expect(filtered.getByRole("article")).toHaveCount(1);
+  await expect(filtered).toContainText("显示 1 / 3 条已核对记录");
+  await filtered.getByRole("checkbox",{name:"仅看记录中已无访问权的传递",exact:true}).check();
+  await expect(filtered.getByRole("article")).toHaveCount(1);
+  await mode.selectOption("acknowledged");
+  await expect(filtered.getByRole("article")).toHaveCount(0);
+  await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
   assert.ok(await grouped.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await selected.selectOption(other.runId);
   await expect(grouped).toHaveCount(0);

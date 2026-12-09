@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { previewWorkflowRecipe } from "./workflow-recipe-preview";
 
 const outputNames = { text: "文本", commit: "Git 提交", artifact: "产物与 SHA-256", "artifact-check": "核对前序产物" } as const;
@@ -6,7 +6,7 @@ const bindingNames = { invoker: "调用方", team: "小队" } as const;
 const sides = ["旧版", "新版"] as const;
 type Side = (typeof sides)[number];
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
-type Pane = Preview | "invalid" | null;
+type Pane = Preview | "invalid" | "reading" | "oversize" | null;
 type Step = Preview["stepShapes"][number];
 
 const labels = {
@@ -91,36 +91,50 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
   </section></details>;
 }
 
+function resultOf(pane: Pane) {
+  return typeof pane === "object" ? pane : null;
+}
+
 export default function WorkflowRecipePreview() {
+  const generations = useRef<Record<Side, number>>({ 旧版: 0, 新版: 0 });
+  const pickers = useRef<Record<Side, HTMLInputElement | null>>({ 旧版: null, 新版: null });
   const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number }>>({
     旧版: { pane: null, revision: 0 },
     新版: { pane: null, revision: 0 },
   });
-
-  function setPane(side: Side, pane: Pane) {
-    setPanes(current => ({
-      ...current,
-      [side]: { pane, revision: current[side].revision + 1 },
-    }));
+  function setPane(side: Side, pane: Pane, revision = ++generations.current[side]) {
+    if (generations.current[side] !== revision) return revision;
+    setPanes(current => ({ ...current, [side]: { pane, revision } }));
+    return revision;
   }
-
-  const old = panes.旧版.pane;
-  const next = panes.新版.pane;
-  const diff = old && old !== "invalid" && next && next !== "invalid"
-    ? compare(old, next)
-    : null;
+  async function openFile(side: Side, picker: HTMLInputElement, file: File) {
+    if (file.size > 64 * 1024) { setPane(side, "oversize"); return; }
+    const revision = setPane(side, "reading");
+    try {
+      const bytes = await file.arrayBuffer();
+      if (!picker.isConnected || generations.current[side] !== revision) return;
+      if (bytes.byteLength > 64 * 1024) { setPane(side, "oversize", revision); return; }
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      setPane(side, previewWorkflowRecipe(source), revision);
+    } catch {
+      if (picker.isConnected) setPane(side, "invalid", revision);
+    }
+  }
+  const old = resultOf(panes.旧版.pane);
+  const next = resultOf(panes.新版.pane);
+  const diff = old && next ? compare(old, next) : null;
   const dataflowPanes = sides.flatMap(side => {
-    const { pane } = panes[side];
-    return pane && pane !== "invalid" ? [{ side, edges: pane.dataflowEdges }] : [];
+    const result = resultOf(panes[side].pane);
+    return result ? [{ side, edges: result.dataflowEdges }] : [];
   });
 
   return <details className="settings-local-inspection">
     <summary>预览工作流定义</summary>
     <section aria-label="工作流离线预览">
-      <p>可粘贴一份定义预览，或粘贴旧版和新版比较对应步骤。只比较所列结构，不保存原文，不导入或执行。</p>
+      <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较对应步骤。不保存原文，不导入或执行。</p>
       {sides.map(side => {
         const { pane, revision } = panes[side];
-        const result = pane === "invalid" ? null : pane;
+        const result = resultOf(pane);
         return <fieldset key={side} style={{ minInlineSize: 0 }}>
           <legend>{side}</legend>
           <label>{side} JSON<textarea rows={2} value="" spellCheck={false}
@@ -133,9 +147,20 @@ export default function WorkflowRecipePreview() {
                 setPane(side, "invalid");
               }
             }}/></label>
+          <input hidden type="file" accept=".json,application/json"
+            ref={element => { pickers.current[side] = element; }}
+            onChange={event => {
+              const picker = event.currentTarget;
+              const file = picker.files?.[0];
+              picker.value = "";
+              if (file) void openFile(side, picker, file);
+            }}/>
+          <button className="btn small" type="button" onClick={()=>pickers.current[side]?.click()}>
+            选择{side} JSON 文件
+          </button>
           {pane && <button className="btn small" type="button"
             onClick={() => setPane(side, null)}>清空{side}</button>}
-          {pane && <p role="status">{pane === "invalid"
+          {pane && <p role="status">{pane === "reading" ? "正在读取"+side+"。" : pane === "oversize" ? side+"文件超过 64 KiB。" : pane === "invalid"
             ? `${side}无法预览，格式不支持或引用无效。`
             : result ? `${side}结构已预览，未验证可运行性。` : ""}</p>}
           {result && <dl>
