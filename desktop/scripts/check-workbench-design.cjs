@@ -30,6 +30,7 @@ const { checkAuditComparison } = require("./check-audit-comparison.cjs");
 const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
 const { checkInventoryFavorites } = require("./check-inventory-favorites.cjs");
 const { checkTaskTimelineMilestones } = require("./check-task-timeline-milestones.cjs");
+const { checkTaskTimelineObservedSpans } = require("./check-task-timeline-observed-spans.cjs");
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
 const { checkTeamArtifactProvenance } = require("./check-team-artifact-provenance.cjs");
@@ -1279,6 +1280,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkOriginalAgentNavigation(browser, preview.url);
     await checkInventoryFavorites(browser, preview.url);
     await checkTaskTimelineMilestones(browser, preview.url);
+    await checkTaskTimelineObservedSpans(browser, preview.url);
+    report.checks.push("Recorded timeline spans require unique compatible endpoints and do not change under event filters");
     report.checks.push("Timeline jumps focus only recorded milestones across pages without changing the current filter");
     await checkMcpReadinessCopy(browser, preview.url);
     report.checks.push("MCP readiness summary copies allowlisted scoped evidence only, with stale and clipboard fallback checks");

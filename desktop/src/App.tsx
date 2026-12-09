@@ -1,5 +1,6 @@
 import { formatExecutionAuditReceipt } from "./audit-receipt";
 import { timelineMilestones } from "./task-timeline-milestones";
+import { observedTimelineSpans, formatObservedSpan } from "./task-timeline-observed-spans";
 import {
   useState,
   useEffect,
@@ -2642,6 +2643,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
   const pendingJump = useRef<number | null>(null);
   const eventList = useRef<HTMLDivElement>(null);
   const milestones = useMemo(() => timelineMilestones(rows), [rows]);
+  const observedSpans = useMemo(() => observedTimelineSpans(events), [events]);
   function focusEvent(seq: number) {
     const row = Array.from(eventList.current?.querySelectorAll<HTMLElement>("[data-timeline-seq]") ?? [])
       .find(element => element.dataset.timelineSeq === String(seq));
@@ -2743,6 +2745,11 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
           </button>
         </div>
       )}
+      {!!observedSpans.length && <details className="task-timeline-spans">
+        <summary>已记录的阶段间隔</summary>
+        <p>只计算原事件时间之间的间隔，不代表实际运行或计费时长。</p>
+        <dl>{observedSpans.map(span => <div key={span.name}><dt>{span.name}</dt><dd>{formatObservedSpan(span.millis)}</dd></div>)}</dl>
+      </details>}
       {milestones.length > 0 && <div className="task-timeline-controls" role="group" aria-label="执行里程碑">
         {milestones.map(({ index, label, seq }) => <button type="button" key={seq} className="btn small"
           onClick={() => {
