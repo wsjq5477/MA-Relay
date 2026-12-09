@@ -1181,6 +1181,7 @@ export default function NetworkApp() {
           auditOnly
           auditControls={{
             directory: data.directory,
+            compareScope: JSON.stringify([data.directory, machineFilter, agentScope?.machineId, agentScope?.nodeId]),
             presets: data.directory && !agentScope ? (
               <AuditPresetControls
                 key={data.directory}

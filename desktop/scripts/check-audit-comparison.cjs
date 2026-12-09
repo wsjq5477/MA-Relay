@@ -1,0 +1,84 @@
+const assert = require("node:assert/strict");
+const { expect } = require("../node_modules/@playwright/test");
+async function checkAuditComparison(browser, url) {
+  const origin = new URL(url).origin;
+  const page = await browser.newPage({ viewport: { width:390,height:850 }, serviceWorkers:"block" });
+  const m = (machineId,name) => ({ machineId,name,kind:"windows",platform:"win32",online:true });
+  const a = m("compare-audit-east","对比本机甲"), b = m("compare-audit-west","对比本机乙");
+  const row = (machineId, taskId, status, extra) => ({
+    machineId, taskId, status, requestId: "request-" + machineId + "-" + taskId,
+    updatedAt: "2031-01-10T08:00:00.000Z", createdAt: "2031-01-10T08:00:00.000Z",
+    message:"SENSITIVE-FIXTURE-ONLY-PROMPT", result:{ message:"SENSITIVE-FIXTURE-ONLY-RESULT" }, ...extra,
+  });
+  const first = row(a.machineId,"equal-task","succeeded");
+  const second = row(b.machineId,"equal-task","failed",{historical:true});
+  const missing = row(undefined,"no-source","succeeded");
+  const other = row(a.machineId,"another-task","succeeded");
+  const repeated = row(a.machineId,"ambiguous-task","succeeded");
+  const errors=[], unexpected=[];
+  let change=false, snapshotReads=0;
+  try {
+    page.on("pageerror",error=>errors.push(error.message));
+    await page.route("**/*",async route=>{
+      const request=route.request(),u=new URL(request.url());
+      if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+      if(u.pathname!=="/rpc")return route.continue();
+      const {method,params={}}=request.postDataJSON();
+      let result;
+      if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
+      if(method==="snapshot"){
+        snapshotReads++;
+        result={directory:"",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
+          tasks:[first,change?{...second,status:"cancelled"}:second,missing,other,repeated,{...repeated}],conversations:[]};
+      }
+      if(result)return route.fulfill({json:{ok:true,result}});
+      unexpected.push(method+(params.op?": "+params.op:""));return route.abort();
+    });
+    await page.goto(url);
+    await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).press("Enter");
+    const audit=page.locator(".execution-audit");
+    const list=audit.getByRole("list",{name:"原任务列表",exact:true});
+    const panel=audit.getByRole("region",{name:"执行记录对比",exact:true});
+    const control=audit.getByRole("button",{name:"对比审计记录",exact:true});
+    await expect(list.getByRole("button")).toHaveCount(6);
+    await control.press("Enter");
+    await expect(panel.getByRole("status")).toContainText("0/2");
+    const choose=(machineId,id)=>list.getByRole("button",{name:"选入对比："+machineId+" / "+id,exact:true});
+    await expect(choose(a.machineId,"ambiguous-task")).toHaveCount(0);
+    await expect(list.getByRole("button",{name:/选入对比：.*no-source/})).toHaveCount(0);
+    await choose(a.machineId,"equal-task").press("Enter");
+    await expect(panel.getByRole("status")).toContainText("1/2");
+    await choose(b.machineId,"equal-task").press("Enter");
+    await expect(panel.getByRole("status")).toContainText("2/2");
+    await expect(panel).toContainText(a.machineId);
+    await expect(panel).toContainText(b.machineId);
+    await expect(panel).toContainText("历史快照");
+    await expect(panel).toContainText("2031-01-10");
+    await expect(panel).not.toContainText("SENSITIVE-FIXTURE-ONLY");
+    await expect(choose(a.machineId,"another-task")).toBeDisabled();
+    assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    const count=snapshotReads;
+    change=true;
+    await page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
+    await expect.poll(()=>snapshotReads).toBeGreaterThan(count);
+    await expect(panel.getByRole("status")).toContainText("1/2");
+    await choose(b.machineId,"equal-task").press("Enter");
+    await expect(panel.getByRole("status")).toContainText("2/2");
+    const search=audit.getByRole("searchbox",{name:"搜索任务",exact:true});
+    await search.fill("compare-audit-east-equal-task");
+    await expect(panel.getByRole("status")).toContainText("1/2");
+    await search.clear();
+    await expect(panel.getByRole("status")).toContainText("1/2");
+    await choose(b.machineId,"equal-task").press("Enter");
+    await page.locator(".machine-tabs").getByRole("button",{name:a.name,exact:true}).press("Enter");
+    await expect(panel).toHaveCount(0);
+    await control.press("Enter");
+    await expect(panel.getByRole("status")).toContainText("0/2");
+    assert.deepEqual(unexpected,[]);
+    assert.deepEqual(errors,[]);
+  } finally {
+    await page.unrouteAll({behavior:"wait"});
+    await page.close();
+  }
+}
+module.exports={checkAuditComparison};

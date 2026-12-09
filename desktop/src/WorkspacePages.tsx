@@ -33,6 +33,7 @@ import type {
   Task,
 } from "./types";
 import AgentIcon from "./AgentIcon";
+import { AuditComparisonPanel, useAuditComparison } from "./AuditComparison";
 import { formatUtcTimestamp, UtcTimestamp } from "./UtcTimestamp";
 
 type SourceProps = {
@@ -165,6 +166,7 @@ export interface TasksPageProps extends SourceProps {
   auditOnly?: boolean;
   auditControls?: {
     directory?: string;
+    compareScope?: string;
     presets?: ReactNode;
     search: string;
     status: ExecutionAuditStatus;
@@ -248,18 +250,24 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
     setTimeView({ directory, range: value });
     setLimit(auditPageSize);
   }
-  const records = useMemo(() => tasks.map(task => {
-    const node = nodeFor(task);
-    const machine = machineName(task.machineId);
-    const ids = [task.taskId, task.requestId, task.executionId, task.conversationId]
-      .map(id => id?.toLocaleLowerCase());
-    const fields = [task.message, node?.name || "历史 Agent", machine]
-      .map(value => value?.toLocaleLowerCase());
-    return {
-      task, node, machine, ids, fields, group: auditGroup(task),
-      updated: (() => { const time = formatUtcTimestamp(task.updatedAt); return time ? Date.parse(time) : null; })(),
-    };
-  }).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0)), [tasks, machineName, nodeFor]);
+  const records = useMemo(() => {
+    const occurrences = new Map<string, number>();
+    return tasks.map(task => {
+      const tuple = JSON.stringify([task.machineId || null, task.taskId]);
+      const occurrence = occurrences.get(tuple) ?? 0;
+      occurrences.set(tuple, occurrence + 1);
+      const node = nodeFor(task);
+      const machine = machineName(task.machineId);
+      const ids = [task.taskId, task.requestId, task.executionId, task.conversationId]
+        .map(id => id?.toLocaleLowerCase());
+      const fields = [task.message, node?.name || "历史 Agent", machine]
+        .map(value => value?.toLocaleLowerCase());
+      return {
+        task, node, machine, ids, fields, renderKey: tuple + ":" + occurrence, group: auditGroup(task),
+        updated: (() => { const time = formatUtcTimestamp(task.updatedAt); return time ? Date.parse(time) : null; })(),
+      };
+    }).sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0));
+  }, [tasks, machineName, nodeFor]);
 
   const matches = useMemo(() => {
     const exact: typeof records = [];
@@ -290,6 +298,8 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const matching = matches.rows;
   const filtered = useMemo(() => filter === "all" ? matching
     : matching.filter(row => row.group === filter), [matching, filter]);
+  const comparison = useAuditComparison(auditControls?.compareScope ?? directory, tasks, filtered);
+  const compareToggle = useRef<HTMLButtonElement>(null);
   const shown = filtered.slice(0, limit);
   const remaining = filtered.length - shown.length;
   const hiddenExact = filter === "all" ? 0 : matches.exactCount - matches.exactCounts[filter];
@@ -305,6 +315,12 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       <div className="workspace-audit-controls">
         {scope != null && <div className="workspace-scope">{scope}</div>}
         {auditControls?.presets}
+        <button type="button" className="text-btn audit-comparison-toggle" ref={compareToggle}
+          aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
+        {comparison.open && <AuditComparisonPanel selected={comparison.selected} clear={() => {
+          comparison.clear();
+          compareToggle.current?.focus();
+        }} />}
         <label className="audit-time-range">时间范围 <select ref={timeSelect} aria-label="时间范围" value={range}
           onChange={event => changeTimeRange(event.currentTarget.value)}>
           <option value="all">不限时间</option><option value="24h">过去 24 小时</option><option value="7d">过去 7 天</option>
@@ -355,10 +371,11 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
             <span>任务与最新结果</span><span>执行目标</span><span>状态</span><span>最近更新</span>
           </div>
           <ul id={listId} aria-label="原任务列表">
-            {shown.map(({ task, node, machine }, index) => {
+            {shown.map(({ task, node, machine, renderKey }, index) => {
               const summary = task.error?.message || task.result?.message || task.waiting?.summary || task.lastSummary;
+              const compare = comparison.open ? comparison.row(task) : null;
               return (
-                <li key={(task.machineId || "") + ":" + task.taskId}>
+                <li key={renderKey}>
                   <button type="button" className="workspace-task audit-record"
                     ref={index === limit - auditPageSize ? firstNewRow : undefined}
                     onClick={() => onOpen(task)}>
@@ -378,6 +395,10 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
                     <time dateTime={task.updatedAt}>{time(task.updatedAt)}</time>
                     <ChevronRight className="audit-record-open" size={16} aria-hidden="true" />
                   </button>
+                  {compare && <button type="button" className="text-btn audit-comparison-row"
+                    aria-label={"选入对比：" + task.machineId + " / " + task.taskId}
+                    aria-pressed={compare.pressed} disabled={compare.disabled}
+                    onClick={() => comparison.select(task)}>{compare.pressed ? "已选入对比" : "选入对比"}</button>}
                 </li>
               );
             })}

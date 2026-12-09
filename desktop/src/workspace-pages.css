@@ -1497,3 +1497,15 @@
   overflow-wrap: anywhere;
 }
 .workbench .audit-agent-scope .text-btn { text-decoration: underline; text-underline-offset: 2px; }
+
+.workbench .audit-comparison { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.workbench .audit-comparison-title { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.workbench .audit-comparison-title p { color: var(--secondary); font-size: 13px; }
+.workbench .audit-comparison-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr)); gap: 10px 18px; margin-top: 8px; }
+.workbench .audit-comparison-values section { min-width: 0; border-top: 1px solid var(--border); padding-top: 7px; overflow-wrap: anywhere; }
+.workbench .audit-comparison-values h3 { font-size: 14px; }
+.workbench .audit-comparison-values dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 4px 8px; margin: 5px 0 0; font-size: 13px; }
+.workbench .audit-comparison-values dt { color: var(--secondary); }
+.workbench .audit-comparison-values dd { margin: 0; min-width: 0; }
+.workbench .audit-comparison-toggle, .workbench .audit-comparison-row { justify-self: start; align-self: start; text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
+.workbench .audit-comparison-row { margin: 2px 0 5px 12px; }
