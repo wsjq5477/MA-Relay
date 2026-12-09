@@ -23,6 +23,7 @@ const { checkAuditMetadataCsv } = require("./check-audit-metadata-csv.cjs");
 const { checkTeamTaskQuickFind } = require("./check-team-task-quick-find.cjs");
 const { checkAgentCapabilityComparison } = require("./check-agent-capability-comparison.cjs");
 const { checkAuditConversationReference } = require("./check-audit-conversation-reference.cjs");
+const { checkConversationTurnFinder } = require("./check-conversation-turn-finder.cjs");
 const { checkConversationLocator } = require("./check-conversation-locator.cjs");
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
@@ -1268,6 +1269,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkInventoryAdapterView(browser, preview.url);
     await checkAgentCapabilityComparison(browser, preview.url);
     await checkAuditConversationReference(browser, preview.url);
+    await checkConversationTurnFinder(browser, preview.url);
+    report.checks.push("Conversation turn finder locates the exact displayed record across duplicate text and resets on source changes");
     await checkConversationLocator(browser, preview.url);
     report.checks.push("Conversation locator opens only a unique exact authorized audit record after a user gesture");
     await checkAgentAuditScope(browser, preview.url);

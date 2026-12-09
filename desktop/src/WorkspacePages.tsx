@@ -22,7 +22,6 @@ import {
   isTerminal,
   isVerificationConversation,
   labels,
-  streamingAnswer,
   taskLabel,
   time,
 } from "./api";
@@ -35,6 +34,7 @@ import type {
 import AgentIcon from "./AgentIcon";
 import { AuditComparisonPanel, useAuditComparison } from "./AuditComparison";
 import ConversationLocator from "./ConversationLocator";
+import ConversationTurnFinder, { turnRecordId, renderedTurnAnswer } from "./ConversationTurnFinder";
 import { formatUtcTimestamp, UtcTimestamp } from "./UtcTimestamp";
 import { downloadExecutionAuditCsv } from "./audit-metadata-csv";
 
@@ -690,6 +690,7 @@ export function ConversationsPage({
   const focusNewRow = useRef(false);
   const choicesId = useId();
   const composerId = useId();
+  const renderedTurns = useRef<HTMLDivElement>(null);
   const query = search.trim().toLocaleLowerCase();
 
   useLayoutEffect(() => {
@@ -998,17 +999,26 @@ export function ConversationsPage({
                     <span>{auditOnly?"这是保留的连接验证记录，不代表当前任务执行。":"这是连接验证记录。请新建会话发送实际需求。"}</span>
                   </div>
                 )}
-                <div className="workspace-turns turns">
+                {auditOnly && !verification && !!selected.items?.length && <ConversationTurnFinder
+                  key={JSON.stringify([auditDirectory, conversationSourceKey(selected), selected.nodeId])}
+                  records={selected.items} adapter={node?.adapter} locate={recordId => {
+                    const targets = Array.from(renderedTurns.current?.querySelectorAll<HTMLElement>("[data-turn-record]") ?? [])
+                      .filter(element => element.dataset.turnRecord === recordId);
+                    if (targets.length !== 1) return false;
+                    targets[0]!.focus();
+                    targets[0]!.scrollIntoView({ block: "nearest" });
+                    return true;
+                  }} />}
+                <div className="workspace-turns turns" ref={renderedTurns}>
                   {selected.items?.map((task) => {
-                    const answer =
-                      task.error?.message ||
-                      task.result?.message ||
-                      streamingAnswer(task, node?.adapter) ||
-                      task.lastSummary;
+                    const answer = renderedTurnAnswer(task, node?.adapter);
+                    const recordId = auditOnly ? turnRecordId(task) : null;
                     return (
                       <article
                         className="workspace-turn turn"
                         key={task.taskId}
+                        data-turn-record={recordId ?? undefined}
+                        tabIndex={recordId ? -1 : undefined}
                       >
                         <div className="workspace-question user-question">
                           <div className="workspace-turn-label">

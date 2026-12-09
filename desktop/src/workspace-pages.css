@@ -1528,3 +1528,9 @@
 }
 .audit-metadata-download .workspace-meta { flex: 1 1 16rem; min-width: 0; }
 .audit-metadata-download [role='status'] { flex-basis: 100%; }
+
+.conversation-turn-finder { margin-block: 6px 12px; }
+.conversation-turn-finder label { display: block; margin-block: 8px 3px; }
+.conversation-turn-finder input { width: min(100%, 27rem); min-width: 0; }
+.conversation-turn-finder ul { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; list-style: none; }
+.workspace-turn[data-turn-record]:focus { outline: var(--focus-ring, 2px solid currentColor); outline-offset: 2px; }
