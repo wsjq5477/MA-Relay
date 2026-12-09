@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import {Users,UserRound,FolderOpen,ArrowRight} from 'lucide-react';
 import { call, time } from './api';
@@ -38,6 +38,9 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
   const [docTitle, setDocTitle] = useState(''), [docContent, setDocContent] = useState(''), [editorIds, setEditorIds] = useState<string[]>([]);
   const [message, setMessage] = useState(''), [notifyIds, setNotifyIds] = useState<string[]>([]), [replyTo, setReplyTo] = useState('');
   const [allMessages, setAllMessages] = useState<TeamContext['messages'] | null>(null);
+  const [historyRead, setHistoryRead] =
+    useState<'idle' | 'loading' | 'failed'>('idle');
+  const historyOwner = useRef<{ inFlight: boolean } | null>(null);
   const selected = useRef(runId), alive = useRef(true), refreshing = useRef(false), lock = useRef(false);
   const setupHeading = useRef<HTMLHeadingElement>(null);
   const focusSetupHeading = useRef(false);
@@ -87,7 +90,16 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     void refresh(); const timer = setInterval(() => void refresh(), 2500);
     return () => { alive.current = false; clearInterval(timer); };
   }, [key]);
-  useEffect(() => { setContext(null); setFailedRunRead(null); setAllMessages(null); setEditingDoc(false); setReplyTo(''); setMessage(''); setNotifyIds([]); void refresh(); }, [runId]);
+  useLayoutEffect(() => {
+    historyOwner.current = { inFlight: false };
+    setAllMessages(null);
+    setHistoryRead('idle');
+
+    return () => {
+      historyOwner.current = null;
+    };
+  }, [directory, runId]);
+  useEffect(() => { setContext(null); setFailedRunRead(null); setEditingDoc(false); setReplyTo(''); setMessage(''); setNotifyIds([]); void refresh(); }, [runId]);
   useEffect(() => {
     if (focusSetupHeading.current) {
       focusSetupHeading.current = false;
@@ -98,6 +110,48 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     focusSetupHeading.current = true;
     setTab(nextTab);
   }
+  async function readOlderMessages() {
+    const owner = historyOwner.current;
+    if (
+      !owner || owner.inFlight || !runId ||
+      context?.run.runId !== runId || allMessages !== null
+    ) return;
+
+    owner.inFlight = true;
+    setHistoryRead('loading');
+    const items: TeamContext['messages'] = [];
+    let after = 0;
+
+    try {
+      for (;;) {
+        const page = await call<{
+          items: TeamContext['messages'];
+          cursor: number;
+          hasMore: boolean;
+        }>('team.messages', { runId, after });
+
+        if (historyOwner.current !== owner) return;
+        if (page.items.some(item => item.runId !== runId)) {
+          throw new Error('History page belongs to a different run');
+        }
+        if (page.hasMore && (!Number.isSafeInteger(page.cursor) || page.cursor <= after)) {
+          throw new Error('History cursor did not advance');
+        }
+
+        items.push(...page.items);
+        if (!page.hasMore) break;
+        after = page.cursor;
+      }
+
+      setAllMessages(items);
+      setHistoryRead('idle');
+    } catch {
+      if (historyOwner.current === owner) setHistoryRead('failed');
+    } finally {
+      owner.inFlight = false;
+    }
+  }
+
   function applyResult(result: unknown) {
     const r = result as Partial<TeamConnection & TeamRun>;
     if (r?.configuration) setConfig(r as TeamConnection);
@@ -148,6 +202,15 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
     </div>
     <button type="button" className="btn" onClick={() => openSetup('agents')}>登记智能体<ArrowRight size={14} aria-hidden="true"/></button>
   </section>;
+  const historyContext = context?.run.runId === runId ? context : null;
+  const tail = historyContext?.messages;
+  const visibleMessages = useMemo(() => {
+    if (!tail) return [];
+    if (allMessages === null) return tail;
+    const byId = new Map([...allMessages, ...tail].map(item => [item.messageId, item] as const));
+    return [...byId.values()].sort((a, b) => a.seq - b.seq);
+  }, [allMessages, tail]);
+
   return <section className="team-workspace">
     <div className="page-heading"><div><h1>{settingsOnly?'小队设置':'小队协作'}</h1></div></div>
     <nav className="team-tabs" aria-label="小队导航">{([['work', settingsOnly?'工作范围与审计':'工作空间'], ['agents', '智能体'], ['teams', '小队设置']] as const).map(([value, label]) => <button key={value} aria-label={label} aria-current={tab===value?'page':undefined} className={'btn ' + (tab === value ? 'primary' : '')} onClick={() => setTab(value)}>{value==='work'?<FolderOpen size={15}/>:value==='agents'?<UserRound size={15}/>:<Users size={15}/>} {label}{snapshotReady && <span>{value==='work'?data.runs.length:value==='agents'?agents.length:data.teams.length}</span>}</button>)}</nav>
@@ -227,7 +290,24 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false }
         <TeamAutomationSettings key={runId+':auto'} context={context} act={act} disabled={disabled} policyOnly={settingsOnly}/>
         <TeamTaskBoard key={runId} context={context} act={act} disabled={disabled} policyOnly={settingsOnly}/>
         <div className="team-columns">
-          <section className="team-card"><h2>公共群消息</h2><div className="team-message-list">{context.hasOlderMessages && !allMessages && <button className="btn small" onClick={() => { void (async () => { let cursor = 0; const items: TeamContext['messages'] = []; for (;;) { const p = await call<{ items: TeamContext['messages']; cursor: number; hasMore: boolean }>('team.messages', { runId, after: cursor }); items.push(...p.items); cursor = p.cursor; if (!p.hasMore) break; } if (selected.current === runId) setAllMessages(items); })().catch(e => setNotice((e as Error).message)); }}>读取更早消息</button>}{(allMessages || context.messages).map(m => <article className="team-message" key={m.messageId}><div className="team-row"><strong>{name(m.senderId)}</strong><time>{time(m.createdAt)}</time>{m.replyTo && <small>回复群内消息</small>}</div><pre>{m.content}</pre>{context.deliveries.filter(d => d.messageId === m.messageId).map(d => <small key={d.agentId}>{name(d.agentId)}：{d.state === 'pending' ? '待接收' : d.state === 'delivered' ? '接入端已接收' : '已读'}　</small>)}{!settingsOnly&&<button className="text-btn" disabled={!active} onClick={() => { setReplyTo(m.messageId); setNotifyIds(context.members.some(a => a.agentId === m.senderId) ? [m.senderId] : []); }}>回复</button>}</article>)}</div>
+          <section className="team-card"><h2>公共群消息</h2><div className="team-message-list">
+            {historyContext && historyRead === 'failed' && (
+              <p role="status">暂无法读取更早消息。当前显示最近消息。</p>
+            )}
+            {historyContext && allMessages === null &&
+              (historyContext.hasOlderMessages || historyRead !== 'idle') && (
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={historyRead === 'loading'}
+                  onClick={() => void readOlderMessages()}
+                >
+                  {historyRead === 'loading' ? '正在读取更早消息…'
+                    : historyRead === 'failed' ? '重试读取更早消息'
+                    : '读取更早消息'}
+                </button>
+              )}
+            {visibleMessages.map(m => <article className="team-message" key={m.messageId}><div className="team-row"><strong>{name(m.senderId)}</strong><time>{time(m.createdAt)}</time>{m.replyTo && <small>回复群内消息</small>}</div><pre>{m.content}</pre>{context.deliveries.filter(d => d.messageId === m.messageId).map(d => <small key={d.agentId}>{name(d.agentId)}：{d.state === 'pending' ? '待接收' : d.state === 'delivered' ? '接入端已接收' : '已读'}　</small>)}{!settingsOnly&&<button className="text-btn" disabled={!active} onClick={() => { setReplyTo(m.messageId); setNotifyIds(context.members.some(a => a.agentId === m.senderId) ? [m.senderId] : []); }}>回复</button>}</article>)}</div>
             {!settingsOnly&&<form onSubmit={e => { e.preventDefault(); void act('team.postMessage', { runId, content: message, notifyIds, ...(replyTo ? { replyTo } : {}) }, () => { setMessage(''); setReplyTo(''); setAllMessages(null); }); }}>{replyTo && <p>正在回复选中消息 <button type="button" className="text-btn" onClick={() => setReplyTo('')}>取消回复</button></p>}<label>发到工作群<textarea aria-label="工作群消息" value={message} onChange={e => setMessage(e.target.value)} rows={3} maxLength={16000} required/></label><fieldset><legend>通知队员</legend>{context.members.map(a => <label className="team-check" key={a.agentId}><input type="checkbox" checked={notifyIds.includes(a.agentId)} onChange={() => setNotifyIds(toggle(notifyIds, a.agentId))}/>{a.name}</label>)}</fieldset><button className="btn primary" disabled={disabled || !active}>发送群消息</button></form>}
           </section>
           <section className="team-card"><div className="team-row"><h2>共享工作文档</h2>{!settingsOnly&&<button className="btn small" disabled={disabled || !active} onClick={() => editDocument(null)}>新建共享文档</button>}</div>{context.documents.map(d => <article className="team-document" key={d.documentId}><h3>{d.title} <small>第 {d.revision} 版</small></h3><pre>{d.content}</pre><small>维护者：{name(d.ownerId)} · 授权编辑：{d.editorIds.map(name).join('、') || '仅维护者及你'}</small><div className="team-actions"><button className="text-btn" disabled={disabled || !active} onClick={() => editDocument(d)}>{settingsOnly?'配置编辑权限':'编辑文档'}</button><details><summary>修订历史</summary>{d.history.map(v => <div key={v.revision}><strong>第 {v.revision} 版 · {name(v.authorId)}</strong><pre>{v.content}</pre></div>)}</details></div></article>)}{!context.documents.length && <p>保存方案、接口共识或执行报告，成员可读取获准的公共材料。</p>}</section>

@@ -11,6 +11,7 @@ const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
+const { checkTeamMessageHistory } = require("./check-team-message-history.cjs");
 const { checkMissingMachineScope } = require("./check-missing-machine-scope.cjs");
 const { checkInventoryReveal } = require("./check-inventory-reveal.cjs");
 const { checkHiddenGraphLayout } = require("./check-hidden-graph-layout.cjs");
@@ -1136,6 +1137,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkMcpCopyIdentity(browser, preview.url);
     await checkDshRefresh(browser, preview.url);
     await checkBrowserStatusRecovery(browser, preview.url);
+    await checkTeamMessageHistory(browser, preview.url);
+    report.checks.push("Team message history is isolated by selected run and merges with the latest read-only poll");
     report.checks.push("Browser pairing status distinguishes failed current reads from retained history before enabling create or revoke");
     report.checks.push("DSH status distinguishes initial failure, last confirmed read-only status, and recovery");
     report.checks.push("MCP clipboard result belongs to the configuration path that was actually copied");
