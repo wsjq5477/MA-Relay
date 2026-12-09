@@ -6,11 +6,11 @@ export default function DelegationEvidenceExplain({ receipt, original, stale }: 
   original?: DelegationOriginal;
   stale?: boolean;
 }) {
-  if (original?.state === "matched") return null;
+  if (!stale && original?.state === "matched") return null;
   let reason: string;
   let next: string;
   if (stale) {
-    reason = "当前没有新快照。下面的委派信息来自上一次读取，不能据此判断是否已经开始执行。";
+    reason = "当前没有新快照。显示的是上次读到的委派记录，不能用来确认当前执行状态。";
     next = "恢复连接后重新读取原记录，不要替换原请求。";
   } else if (original?.state === "ambiguous") {
     reason = "有多条记录符合当前委派证据，无法唯一确认哪一条是原执行。";
@@ -30,7 +30,7 @@ export default function DelegationEvidenceExplain({ receipt, original, stale }: 
     next = "从原 Agent 会话或原请求继续核对，不要仅因未读到记录就重发。";
   }
   return <details className="delegation-evidence-explain">
-    <summary>为什么找不到原执行</summary>
+    <summary>{stale ? "原执行读取状态" : "为什么找不到原执行"}</summary>
     <p>{reason}</p>
     <p>{next}</p>
   </details>;

@@ -35,18 +35,90 @@ function uniqueById(runs: readonly Run[]): Map<string, Run> {
   return seen;
 }
 
-export default function TeamRecentWork({ directory, runs, selected, verifiedRun, current, onOpen }: {
+type Props = {
   directory: string;
   runs: readonly Run[];
   selected: string;
   verifiedRun: string | null;
   current: boolean;
   onOpen: (id: string) => void;
+};
+
+type RunValidity = {
+  exact: ReadonlyMap<string, Run>;
+  confirmed: string | null;
+};
+
+function TeamFollowUp({ current, exact, confirmed, onOpen }: RunValidity & {
+  current: boolean;
+  onOpen: Props["onOpen"];
 }) {
+  const [markedId, setMarkedId] = useState<string | null>(null);
+  const markedRun = markedId === null ? undefined : exact.get(markedId);
+
+  // A current list can invalidate a reminder. An unavailable list cannot.
+  if (current && markedId !== null && !markedRun) {
+    setMarkedId(null);
+  }
+
+  if (!current || (!markedRun && confirmed === null)) return null;
+
+  return (
+    <section className="team-card" aria-label="待回访的工作">
+      <header>
+        <h3>待回访的工作</h3>
+        <small>仅在本次打开期间保留</small>
+      </header>
+      <p className="team-meta" role="status">
+        {markedRun ? `${markedRun.name} · ${markedRun.runId}` : '尚未标记'}
+      </p>
+      {markedRun && markedRun.runId !== confirmed && (
+        <button type="button" className="btn small" onClick={() => onOpen(markedRun.runId)}>
+          打开待回访工作
+        </button>
+      )}
+      {confirmed !== null && (
+        <button
+          type="button"
+          className="btn small"
+          aria-pressed={markedId === confirmed}
+          onClick={() => {
+            setMarkedId(previous => previous === confirmed ? null : confirmed);
+          }}
+        >
+          标记当前工作为待回访
+        </button>
+      )}
+    </section>
+  );
+}
+
+export default function TeamRecentWork(props: Props) {
+  const { directory, runs, selected, verifiedRun, current } = props;
+  const exact = uniqueById(runs);
+  const confirmed = current && verifiedRun === selected && exact.has(selected)
+    ? selected
+    : null;
+
+  return (
+    <>
+      <RecentWork {...props} exact={exact} confirmed={confirmed} />
+      <TeamFollowUp
+        key={directory}
+        current={current && directory !== ''}
+        exact={exact}
+        confirmed={confirmed}
+        onOpen={props.onOpen}
+      />
+    </>
+  );
+}
+
+function RecentWork({
+  directory, runs, selected, current, onOpen, exact, confirmed,
+}: Props & RunValidity) {
   const key = keyFor(directory);
   const [ids, setIds] = useState<string[] | null>(() => directory ? readRecent(key) : null);
-  const exact = uniqueById(runs);
-  const confirmed = current && verifiedRun === selected && exact.has(selected) ? selected : null;
   useEffect(() => {
     if (!directory || !confirmed) return;
     const before = readRecent(key);

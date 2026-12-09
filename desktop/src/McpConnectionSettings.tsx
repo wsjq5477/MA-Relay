@@ -494,7 +494,8 @@ export default function McpConnectionSettings({
             <p className="mcp-next-step"><strong>下一步</strong> {view.nextStep}</p>
           )}
           <McpRecoveryPlan key={evidenceSource} status={statusRead.source === evidenceSource && status && status.nodeId === node.nodeId
-            && status.adapter === node.adapter ? status : null} now={now} />
+            && status.adapter === node.adapter ? status : null} now={now}
+            dshProfile={node.adapter === "dsh" ? profile.trim() : undefined} />
           <dl className="mcp-config-source">
             <dt>配置来源</dt>
             <dd>{view.ownershipLabel}</dd>

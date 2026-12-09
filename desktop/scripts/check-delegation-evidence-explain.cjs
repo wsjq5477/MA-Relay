@@ -79,6 +79,16 @@ async function checkDelegationEvidenceExplain(browser,url) {
     await status.selectOption("execution");
     await search.fill("known-b");
     await expect(rows).toHaveCount(1);
+    await expect(explanation).toHaveCount(0);
+    outage=true;
+    await expect(rows.first()).toContainText("上次读取：");
+    const historical = history.getByText("原执行读取状态",{exact:true});
+    await historical.press("Enter");
+    await expect(history).toContainText("不能用来确认当前执行状态");
+    assert.deepEqual(reads,[]);
+    outage=false;
+    await expect(historical).toHaveCount(0);
+    await expect(rows.first()).not.toContainText("上次读取：");
     await rows.first().press("Enter");
     await expect.poll(()=>reads[0]).toBe("history-B");
     assert.ok(reads.length > 0 && reads.every(source => source === "history-B"), "periodic refresh may reread only the explicitly selected source");

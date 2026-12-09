@@ -41,15 +41,29 @@ function stepsFor(status: McpStatus, now: number): Step[] {
   return steps;
 }
 
-export default function McpRecoveryPlan({ status, now }: { status: McpStatus | null; now: number }) {
+export default function McpRecoveryPlan({ status, now, dshProfile }: {
+  status: McpStatus | null; now: number; dshProfile?: string;
+}) {
   if (!status) return null;
   const steps = stepsFor(status, now);
-  if (!steps.length) return null;
+  const showDshReadback = dshProfile !== undefined && status.adapter === "dsh"
+    && (status.profile?.trim() ?? "") === dshProfile
+    && mcpConnectionView(status, now).facts.config === "present"
+    && !steps.some(step => step.id === "target" || step.id === "unsupported" || step.id === "config");
+  if (!steps.length && !showDshReadback) return null;
   return <details className="mcp-recovery-plan">
-    <summary>查看排查顺序</summary>
-    <section aria-label="MCP 排查顺序">
+    <summary>{steps.length ? "查看排查顺序" : "核对 DSH 原会话回读"}</summary>
+    {steps.length > 0 && <section aria-label="MCP 排查顺序">
       <p>以下步骤需要手动核对。展开不会运行检测或修改配置。</p>
       <ol>{steps.map(step => <li key={step.id}>{step.text}</li>)}</ol>
-    </section>
+    </section>}
+    {showDshReadback && <section aria-label="DSH 原会话回读验收">
+      <p><strong>原会话回读：未验证</strong>。配置、握手和工具可用不代表结果回到了同一会话。</p>
+      <ol>
+        <li>确认 DSH 中打开的是发出原请求的会话。</li>
+        <li>核对同一原请求的任务结果；未读到结果时，继续查原请求，不要重新派发。</li>
+      </ol>
+      <p>这里只显示手动验收步骤，不运行检测、不发送请求。</p>
+    </section>}
   </details>;
 }

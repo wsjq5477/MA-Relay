@@ -5,7 +5,7 @@ async function checkMcpRecoveryPlan(browser, url) {
   const origin = new URL(url).origin;
   const page = await browser.newPage({ viewport: { width: 390, height: 850 }, serviceWorkers: "block" });
   const calls = [], unexpected = [], errors = [];
-  let mode = "healthy";
+  let mode = "healthy", selectedAdapter = null;
   try {
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", async route => {
@@ -13,6 +13,14 @@ async function checkMcpRecoveryPlan(browser, url) {
       if (u.origin !== origin) { unexpected.push(u.origin); return route.abort(); }
       if (u.pathname !== "/rpc") return route.continue();
       const { method, params = {} } = req.postDataJSON();
+      if (method === "snapshot" && selectedAdapter) {
+        const response = await route.fetch({maxRedirects:0});
+        const json = await response.json();
+        const seed = json.result.nodes.find(node => node.online && json.result.machines.some(item => item.online && item.machineId === node.machineId));
+        assert.ok(seed, "Need an online synthetic Agent");
+        json.result.nodes = [{...seed, adapter:selectedAdapter, name:"DSH readback fixture", nodeId:"dsh-readback-fixture"}];
+        return route.fulfill({response,json});
+      }
       if (!method.startsWith("mcp.")) return route.continue();
       calls.push(method);
       if (method !== "mcp.status") return route.abort();
@@ -25,7 +33,7 @@ async function checkMcpRecoveryPlan(browser, url) {
       if (mode === "revoked") { facts.authorization = "revoked"; facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; }
       if (mode === "blocked") { facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; facts.tools = "unavailable"; }
       const status = {
-        nodeId: params.nodeId, adapter: params.adapter, configPath: "E:/Private-fixture/token.toml",
+        nodeId: params.nodeId, adapter: params.adapter, profile: mode === "wrong-profile" ? "other" : params.profile, configPath: "E:/Private-fixture/token.toml",
         installed: mode !== "missing", enabled: mode !== "missing", conflict: false,
         state: mode === "missing" ? "absent" : "installed", facts,
         nativeTargetChanged: mode === "changed",
@@ -65,7 +73,29 @@ async function checkMcpRecoveryPlan(browser, url) {
     await expect(plan.getByRole("listitem").first()).toContainText(/配置/);
     await change("healthy");
     await expect(plan).toHaveCount(0);
-    assert.ok(calls.length >= 5 && calls.every(method => method === "mcp.status"));
+    selectedAdapter = "dsh";
+    await page.goto(url);
+    await expect(page.locator(".inventory-configure")).toHaveCount(1);
+    await page.locator(".inventory-configure").press("Enter");
+    const dsh = page.getByRole("dialog", {name:"DSH readback fixture 配置"});
+    const checklist = dsh.getByRole("region", {name:"DSH 原会话回读验收",exact:true,includeHidden:true});
+    const ready = dsh.getByText("核对 DSH 原会话回读",{exact:true});
+    await expect(ready).toBeVisible();
+    await expect(checklist).toBeHidden();
+    await ready.press("Enter");
+    await expect(checklist).toContainText("原会话回读：未验证");
+    await expect(checklist.locator("a,button,input")).toHaveCount(0);
+    await expect(checklist).not.toContainText(/Private-fixture|fixture private/);
+    assert.ok(await checklist.evaluate(el=>el.scrollWidth <= el.clientWidth + 1));
+    await change("stale");
+    await expect(checklist).toContainText("原会话回读：未验证");
+    await change("changed");
+    await expect(checklist).toHaveCount(0);
+    await change("wrong-profile");
+    await expect(checklist).toHaveCount(0);
+    await change("healthy");
+    await expect(checklist).toHaveCount(1);
+    assert.ok(calls.length >= 9 && calls.every(method => method === "mcp.status"));
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpected, []);
   } finally {

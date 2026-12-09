@@ -65,9 +65,9 @@ export default function DelegationHistory({ delegations, evidence, nodeName, ope
         <button className="network-delegation" type="button" disabled={!original} onClick={() => { if (original) open(original); }}>
         <strong>{nodeName(delegation.leaderId)} → {nodeName(delegation.memberId)}</strong>
         <span>{delegation.message}</span>
-        <small>{status}</small>
+        <small>{stale ? "上次读取：" : ""}{status}</small>
         </button>
-        {!original && <DelegationEvidenceExplain receipt={delegation} original={resolved} stale={stale} />}
+        {(!original || stale) && <DelegationEvidenceExplain receipt={delegation} original={resolved} stale={stale} />}
       </div>)}
     </div>
   </section>;
