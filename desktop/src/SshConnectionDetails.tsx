@@ -7,6 +7,7 @@ import "./ssh-connection-details.css";
 
 export type SshDetailsSelection = { machineId: string; connectionId?: string };
 type Projection = { stage: SshConnectionState | undefined; version: string | undefined; synced: string | null };
+type SelectionProjection = { selectionKey: string; details: Projection | null };
 const stageHandoffFocus: Readonly<Partial<Record<SshConnectionState, string>>> = {
   draft: "接入准备",
   validating_host: "主机身份与信任确认",
@@ -42,30 +43,40 @@ const nextSetupEvidence: Readonly<Partial<Record<SshConnectionState | "unknown",
 };
 const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[a-z\d]+(?:[.-][a-z\d]+)*)?$/i;
 
-export function selectSshDetails(rows: readonly Machine[] | undefined, selected: SshDetailsSelection): Projection | null {
+export function selectSshDetails(rows: readonly Machine[] | undefined, selected: SshDetailsSelection): SelectionProjection | null {
   if (!selected.machineId || !selected.connectionId) return null;
+  const selectionKey = JSON.stringify([selected.machineId, selected.connectionId]);
   const matches = rows?.filter(row => row.machineId === selected.machineId && row.connectionId === selected.connectionId) ?? [];
   const machine = matches.length === 1 ? matches[0] : undefined;
-  if (!machine || machine.kind !== "ssh") return null;
+  if (!machine || machine.kind !== "ssh") return { selectionKey, details: null };
   const rawStage = machine.connectionState ?? machine.stage;
   const version = machine.daemonVersion;
   return {
-    stage: rawStage && knownStages.has(rawStage) ? rawStage : undefined,
-    version: typeof version === "string" && version.length <= 46 && versionPattern.test(version) && version === version.trim() ? version : undefined,
-    synced: formatUtcTimestamp(machine.lastSyncedAt),
+    selectionKey,
+    details: {
+      stage: rawStage && knownStages.has(rawStage) ? rawStage : undefined,
+      version: typeof version === "string" && version.length <= 46 && versionPattern.test(version) && version === version.trim() ? version : undefined,
+      synced: formatUtcTimestamp(machine.lastSyncedAt),
+    },
   };
 }
 
 export function SshConnectionDetails({ recorded, stale, onClose }: {
+  recorded: SelectionProjection | null; stale: boolean; onClose: () => void;
+}) {
+  return <SshConnectionDetailsModal key={recorded?.selectionKey} recorded={recorded?.details ?? null} stale={stale} onClose={onClose} />;
+}
+
+function SshConnectionDetailsModal({ recorded, stale, onClose }: {
   recorded: Projection | null; stale: boolean; onClose: () => void;
 }) {
-  const [last, save] = useState<Projection | null>(recorded);
+  const [last, save] = useState<Projection | null>(null);
   useLayoutEffect(() => {
     if (recorded && !stale) save(previous => previous?.stage === recorded.stage
       && previous?.version === recorded.version && previous?.synced === recorded.synced ? previous : recorded);
   }, [recorded, stale]);
-  const display = recorded ?? last;
   const retained = stale || !recorded;
+  const display = retained ? last ?? recorded : recorded;
   const summaryRef = useRef<HTMLTextAreaElement>(null);
   const copyAttempt = useRef(0);
   const [copied, setCopied] = useState<{ value: string; success: boolean } | null>(null);
@@ -99,7 +110,7 @@ export function SshConnectionDetails({ recorded, stale, onClose }: {
       <div className="ssh-connection-inspector">
         <p>只读查看已接入机器的连接记录。打开或关闭此窗口不会测试、重连或修改连接。</p>
         <p role="status">{!recorded ? "当前快照无法确认所选连接身份。"
-          : stale ? "只显示上次保留的连接记录。" : "显示最新读取的连接记录。"}</p>
+          : stale ? "快照已过期，显示所选连接的保留记录。" : "已在最新快照中匹配所选机器和连接。"}</p>
         <section aria-label="端点阶段摘要">
           <h3>端点阶段摘要</h3>
           <p>{stageEvidence}</p>

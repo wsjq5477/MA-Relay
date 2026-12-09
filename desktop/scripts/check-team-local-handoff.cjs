@@ -41,7 +41,9 @@ async function checkTeamLocalHandoff(browser,url){
   const clear=draft.getByRole("button",{name:"清除本机草稿",exact:true});
   async function select(id){await current.selectOption(id);await draft.locator("summary").press("Enter");await expect(field).toBeEditable();}
   await select(a.runId);
+  await expect(field).toHaveAccessibleDescription("本机暂无草稿。");
   await field.fill("甲的草稿");
+  await expect(field).toHaveAccessibleDescription("尚未保存。");
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(d1,a.runId)),null);
   await save.press("Enter");
   await expect(draft.getByRole("status")).toHaveText("已保存到本机。");
@@ -51,6 +53,7 @@ async function checkTeamLocalHandoff(browser,url){
   await save.press("Enter");
   await select(a.runId);
   await expect(field).toHaveValue("甲的草稿");
+  await expect(field).toHaveAccessibleDescription("已保存到本机。");
   await field.fill("仅编辑，不自动保存");
   outage=true;
   await expect(field).toHaveAttribute("readonly","");

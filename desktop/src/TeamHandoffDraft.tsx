@@ -50,6 +50,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const [text, setText] = useState(initial.text);
   const [notice, setNotice] = useState("");
   const id = useId();
+  const statusId = `${id}-status`;
   const writable = verified && initial.readable;
   const deferredText = useDeferredValue(text);
   const review = useMemo(
@@ -71,7 +72,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
     <summary>交接备注草稿</summary>
     <p>只保存在此设备，不会发给队员。</p>
     <label htmlFor={id}>本机交接备注</label>
-    <textarea id={id} value={text} rows={4} maxLength={limit} readOnly={!writable}
+    <textarea id={id} aria-describedby={statusId} value={text} rows={4} maxLength={limit} readOnly={!writable}
       onChange={event => { setText(event.currentTarget.value); setNotice(""); }} />
     {review && text === deferredText && <p>
       {`按句或行核对：匹配 ${review.matched} 段，移除 ${review.removed} 段，新增 ${review.added} 段。`}
@@ -81,8 +82,8 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       <button type="button" className="btn small" disabled={!writable || text === saved} onClick={() => persist(text)}>保存到本机</button>
       <button type="button" className="btn small" disabled={!writable || (!text && !saved)} onClick={() => persist("")}>清除本机草稿</button>
     </div>
-    <p role="status">{!initial.readable ? "无法安全读取草稿，原有数据未改动。"
+    <p id={statusId} role="status">{!initial.readable ? "无法安全读取草稿，原有数据未改动。"
       : !verified ? "当前小队工作无法核验，草稿暂时只读。"
-      : notice || (text !== saved ? "尚未保存。" : "")}</p>
+      : notice || (text !== saved ? "尚未保存。" : saved ? "已保存到本机。" : "本机暂无草稿。")}</p>
   </details>;
 }
