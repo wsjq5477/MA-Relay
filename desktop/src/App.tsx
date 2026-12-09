@@ -2823,6 +2823,7 @@ export function TaskDetail({
   notify,
   onConversation,
   conversationUnavailable,
+  agentLocation,
 }: {
   task: Task;
   auditOnly?: boolean;
@@ -2843,6 +2844,7 @@ export function TaskDetail({
   notify: (text: string, error?: boolean) => void;
   onConversation: () => void;
   conversationUnavailable?: string;
+  agentLocation?: { locate: () => void } | { reason: string };
 }) {
   const [recovering,setRecovering]=useState(false);
   const canControl = (!auditOnly || (allowAuditRecovery && recovering)) && task.status !== "unknown";
@@ -3277,6 +3279,8 @@ export function TaskDetail({
           </details>
         </div>
         <div className="drawer-footer">
+          {auditOnly && agentLocation && ("reason" in agentLocation ? <p role="status">{agentLocation.reason}</p>
+            : <button className="btn" type="button" onClick={agentLocation.locate}>在机器清单中定位原 Agent</button>)}
           {auditOnly && conversationUnavailable ? (
             <p role="status">{conversationUnavailable}</p>
           ) : (

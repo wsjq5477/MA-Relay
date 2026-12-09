@@ -23,6 +23,7 @@ const { checkAgentCapabilityComparison } = require("./check-agent-capability-com
 const { checkAuditConversationReference } = require("./check-audit-conversation-reference.cjs");
 const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkAuditComparison } = require("./check-audit-comparison.cjs");
+const { checkOriginalAgentNavigation } = require("./check-original-agent-navigation.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -1258,6 +1259,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkAuditConversationReference(browser, preview.url);
     await checkAgentAuditScope(browser, preview.url);
     await checkAuditComparison(browser, preview.url);
+    await checkOriginalAgentNavigation(browser, preview.url);
+    report.checks.push("Read-only task details locate the exact Agent; scoped filters and keyboard focus are preserved");
     report.checks.push("Audit comparison handles exact source pairs, privacy projection, explicit selection and scope expiry");
     report.checks.push("Agent entry scopes original task receipts to recorded machine and node, without automatic reads or writes");
     report.checks.push("Audit session reference prioritizes exact sources, copies the selected ID and preserves manual fallback");

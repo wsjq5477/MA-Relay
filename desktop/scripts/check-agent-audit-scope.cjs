@@ -56,6 +56,8 @@ async function checkAgentAuditScope(browser, url) {
     await expect.poll(() => reads.at(-1)).toBe(b.machineId);
     const detail = page.getByRole("dialog", { name: "任务详情" });
     await expect(detail).toContainText("agent-from-b");
+    await expect(detail).toContainText("机器乙代理");
+    await expect(detail).not.toContainText("机器甲代理");
     await page.keyboard.press("Escape");
     await expect(detail).toHaveCount(0);
     await page.locator(".machine-tabs").getByRole("button", { name: a.name, exact: true }).click();

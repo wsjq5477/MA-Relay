@@ -204,6 +204,7 @@ export default function NetworkApp() {
   const [agentAudit, setAgentAudit] = useState<{ directory: string; machineId: string; nodeId: string; label: string } | null>(null);
   const agentScope = page === "board" && agentAudit?.directory === data.directory ? agentAudit : null;
   const taskAuditHeading = useRef<HTMLHeadingElement>(null);
+  const [locatedAgent, setLocatedAgent] = useState<{ directory: string; machineId: string; nodeId: string } | null>(null);
   useEffect(() => {
     if (agentAudit && (page !== "board" || agentAudit.directory !== data.directory)) setAgentAudit(null);
   }, [agentAudit, page, data.directory]);
@@ -215,8 +216,8 @@ export default function NetworkApp() {
       ? { ...previous, ...controls }
       : previous);
   }
-  const setMachineFilter = (value: string) => updateWorkspaceView({ machineFilter: value });
-  const setMachineQuery = (value: string) => updateWorkspaceView({ machineQuery: value });
+  const setMachineFilter = (value: string) => { setLocatedAgent(null); updateWorkspaceView({ machineFilter: value }); };
+  const setMachineQuery = (value: string) => { setLocatedAgent(null); updateWorkspaceView({ machineQuery: value }); };
   const snapshotReady = snapshot !== null;
   const prefs = preferences ?? defaultPreferences;
   const privateDirectoryFailure = privateDirectoryStatus(error?.code);
@@ -297,17 +298,17 @@ export default function NetworkApp() {
     allMachines.find((m) => m.machineId === id)?.name || "原机器", [allMachines]);
   const nodeName = (id?: string) =>
     allNodes.find((n) => n.nodeId === id)?.name || "历史 Agent";
-  const auditNodesById = useMemo(() => {
-    const index = new Map<string, AgentNode>();
-    for (const node of allNodes) if (!index.has(node.nodeId)) index.set(node.nodeId, node);
+  const auditNodesBySource = useMemo(() => {
+    const index = new Map<string, AgentNode | null>();
+    for (const node of allNodes) {
+      const source = JSON.stringify([node.machineId, node.nodeId]);
+      index.set(source, index.has(source) ? null : node);
+    }
     return index;
   }, [allNodes]);
-  const agentItems = data.agents.items;
-  const nodeFor = useCallback((t: Task | Conversation) => {
-    if (t.nodeId) return auditNodesById.get(t.nodeId);
-    const adapter = agentItems.find(a => a.agentId === t.targetAgent)?.adapter;
-    return nodes.find(n => n.machineId === t.machineId && n.adapter === adapter);
-  }, [auditNodesById, nodes, agentItems]);
+  const nodeFor = useCallback((t: Task | Conversation) => t.machineId && t.nodeId
+    ? auditNodesBySource.get(JSON.stringify([t.machineId, t.nodeId])) ?? undefined
+    : undefined, [auditNodesBySource]);
   async function refreshDetail(kind: "conversation" | "task") {
     const selected = kind === "conversation" ? conversationSelection : taskSelection;
     const selection = selected.current;
@@ -791,6 +792,24 @@ export default function NetworkApp() {
         : !recipients.size
           ? "已接入的 Agent 没有确认能接收委派的节点。接入或核对一个可作为子 Agent 的节点。"
           : "当前只有同一个节点可以担任这两个角色。请再接入一个可调用 Bridge MCP 或可接收委派的 Agent。";
+  function originalAgentLocation(identity: { machineId?: string; nodeId?: string }): { reason: string } | { machineId: string; nodeId: string } {
+    const { machineId, nodeId } = identity;
+    if (!machineId || !nodeId) return { reason: "原任务缺少完整的 Agent 安装标识。" } as const;
+    if (machineFilter !== "all" && machineFilter !== machineId) return { reason: "原 Agent 不在当前机器范围内。" } as const;
+    if (!snapshotReady || error) return { reason: "当前机器清单不可确认，请先恢复读取。" } as const;
+    const node = auditNodesBySource.get(JSON.stringify([machineId, nodeId]));
+    const owner = allMachines.filter(machine => machine.machineId === machineId);
+    if (!node || owner.length !== 1) return { reason: "当前清单中没有可唯一确认的原 Agent。" } as const;
+    if (node.removed || node.supersededBy || owner[0]?.removed) return { reason: "原 Agent 仅保留历史记录。" } as const;
+    return { machineId, nodeId } as const;
+  }
+  const taskAgent = task ? originalAgentLocation(task) : null;
+  const taskAgentNode = task ? nodeFor(task) : undefined;
+  const liveLocator = locatedAgent && page === "machines" && locatedAgent.directory === data.directory
+    && !("reason" in originalAgentLocation(locatedAgent)) ? locatedAgent : null;
+  useEffect(() => {
+    if (locatedAgent && !liveLocator) setLocatedAgent(null);
+  }, [locatedAgent, liveLocator]);
   const source = task && delegationEvidence.source(task);
   const originalConversations = task?.conversationId ? data.conversations.filter(c =>
     c.conversationId === task.conversationId && (c.machineId || undefined) === (task.machineId || undefined),
@@ -1054,6 +1073,8 @@ export default function NetworkApp() {
                   directory={data.directory}
                   openSettings={() => showSettings('recovery')}
                   configure={configureAgent}
+                  locatedAgent={liveLocator}
+                  onClearLocate={() => { setLocatedAgent(null); machineSearch.current?.focus(); }}
                   openAgentAudit={(node, name) => {
                     setAgentAudit({ directory: data.directory, machineId: node.machineId, nodeId: node.nodeId, label: name + " / " + node.name });
                     setPage("board");
@@ -1174,9 +1195,7 @@ export default function NetworkApp() {
           </div>}</>}
           tasks={auditTasks}
           machineName={machineName}
-          nodeFor={agentScope ? () => allNodes.find(node =>
-            node.machineId === agentScope.machineId && node.nodeId === agentScope.nodeId
-          ) : nodeFor}
+          nodeFor={nodeFor}
           onOpen={(t) => void openTask(t)}
           auditOnly
           auditControls={{
@@ -1671,18 +1690,18 @@ export default function NetworkApp() {
           task={task}
           auditRoute={{
             caller: source ? allNodes.find(node => node.nodeId === source.leaderId)?.name : undefined,
-            target: task.nodeId && nodeFor(task)
-              ? machineName(nodeFor(task)?.machineId) + " / " + nodeName(task.nodeId)
+            target: task.machineId && task.nodeId
+              ? machineName(task.machineId) + " / " + (taskAgentNode?.name ?? task.nodeId)
               : task.targetAgent,
           }}
           readState={taskRead}
           workbenchSync={error ? "interrupted" : taskDetailNeedsRefresh ? "restoring" : undefined}
-          name={nodeFor(task)?.name || "历史 Agent"}
-          adapter={nodeFor(task)?.adapter}
+          name={taskAgentNode?.name || "历史 Agent"}
+          adapter={taskAgentNode?.adapter}
           modelOverride={false}
           busy={
             busy ||
-            blocked(task.machineId, nodeFor(task)?.nodeId) ||
+            blocked(task.machineId, taskAgentNode?.nodeId) ||
             !!task.historical ||
             (taskRead?.id===task.taskId&&taskRead.status!=="ready")
           }
@@ -1693,6 +1712,14 @@ export default function NetworkApp() {
           act={act}
           notify={(text) => setNotice(text)}
           conversationUnavailable={originalConversationUnavailable}
+          agentLocation={taskAgent ? "reason" in taskAgent ? { reason: taskAgent.reason } : { locate: () => {
+            const resolved = originalAgentLocation(task);
+            if ("reason" in resolved) return;
+            setLocatedAgent({ ...resolved, directory: data.directory });
+            taskSelection.current = null;
+            setTask(null);
+            setPage("machines");
+          } } : undefined}
           onConversation={() => {
             if (!originalConversation || originalConversationUnavailable) return;
             taskSelection.current = null;

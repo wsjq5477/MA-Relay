@@ -65,6 +65,8 @@ interface Props {
   machineAction: (machine: Machine, action: MachineAction, returnFocus?: HTMLElement) => void;
   openSettings?: () => void;
   openAgentAudit?: (node: AgentNode, machineName: string) => void;
+  locatedAgent?: { machineId: string; nodeId: string } | null;
+  onClearLocate?: () => void;
   configure?: (node: AgentNode) => void;
 }
 
@@ -143,7 +145,18 @@ function inventoryAdapter(node: AgentNode): AdapterOption {
 }
 
 export default function MachineInventory(props: Props) {
+  const located = props.locatedAgent;
+  const locationRef = useRef<HTMLElement>(null);
   const [attentionOnly, setAttentionOnly] = useState(false);
+  const effectiveAttention = !located && attentionOnly;
+  useEffect(() => {
+    if (!located) return;
+    const tick = requestAnimationFrame(() => {
+      locationRef.current?.focus({ preventScroll: true });
+      locationRef.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(tick);
+  }, [located]);
   const [adapterFilter, setAdapterFilter] = useState<AdapterOption>(allAdapters);
   const adapterSelect = useRef<HTMLSelectElement>(null);
   const adapterActive = adapterFilter.value !== allAdapters.value;
@@ -189,7 +202,7 @@ export default function MachineInventory(props: Props) {
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
-  const query = props.query.trim().toLocaleLowerCase();
+  const query = located ? "" : props.query.trim().toLocaleLowerCase();
   const machines = useMemo(
     () => props.machines.filter((machine) => !machine.removed),
     [props.machines],
@@ -245,7 +258,7 @@ export default function MachineInventory(props: Props) {
 
   const scopedGroups = machines
     .filter(
-      (machine) => props.filter === "all" || machine.machineId === props.filter,
+      (machine) => (!located || machine.machineId === located.machineId) && (props.filter === "all" || machine.machineId === props.filter),
     )
     .map((machine) => {
       const owned = ownedByMachine.get(machine.machineId) ?? [];
@@ -260,6 +273,7 @@ export default function MachineInventory(props: Props) {
         ].some((value) => value?.toLocaleLowerCase().includes(query));
       const scoped = owned
         .filter((node) => {
+          if (located) return node.machineId === located.machineId && node.nodeId === located.nodeId;
           const adapter = inventoryAdapter(node);
           if (adapterActive && adapter.value !== adapterFilter.value) {
             return false;
@@ -297,8 +311,8 @@ export default function MachineInventory(props: Props) {
   const attentionCount = scopedGroups.reduce((count, group) => count + group.attention.length, 0);
   const roles = new Set(props.relation.memberIds);
   if (props.relation.leaderId) roles.add(props.relation.leaderId);
-  const groups = (attentionOnly ? scopedGroups.filter(group => group.attention.length > 0) : scopedGroups).map(group => {
-    const matching = attentionOnly ? group.attention : group.scoped;
+  const groups = (effectiveAttention ? scopedGroups.filter(group => group.attention.length > 0) : scopedGroups).map(group => {
+    const matching = effectiveAttention ? group.attention : group.scoped;
     const limit = (reveal.key === revealKey ? reveal.limits.get(group.machine.machineId) : undefined) ?? routineCardsPerBatch;
     let regular = 0;
     const visible = query || attentionOnly || props.stale || matching.length <= limit ? matching : matching.filter(({node, state}) => {
@@ -315,7 +329,7 @@ export default function MachineInventory(props: Props) {
   const mountedCount = groups.reduce((count, group) => count + group.visible.length, 0);
   const matchingCount = attentionOnly ? attentionCount : scopeCount;
   const noSearchMatches = query.length > 0 && scopedGroups.length === 0;
-  const adapterEmpty = adapterActive && scopeCount === 0;
+  const adapterEmpty = !located && adapterActive && scopeCount === 0;
 
   useLayoutEffect(() => {
     const select = adapterSelect.current;
@@ -352,7 +366,10 @@ export default function MachineInventory(props: Props) {
           button.closest("details.inventory-menu")?.removeAttribute("open");
       }}
     >
-      <div className="inventory-status-filter">
+      {located ? <div className="inventory-status-filter">
+        <p role="status">仅显示原 Agent，清单筛选未改变。</p>
+        <button className="text-btn" type="button" onClick={props.onClearLocate}>返回清单筛选结果</button>
+      </div> : <div className="inventory-status-filter">
         <label className="inventory-adapter-filter">
           Agent 类型{" "}
           <select aria-label="Agent 类型"
@@ -393,8 +410,8 @@ export default function MachineInventory(props: Props) {
           “待设置或异常”仅匹配清单中在线的机器与 Agent。
           {props.stale && "依据上次读取的清单，当前状态可能已变化。"}
         </p>
-      </div>
-      <AgentCapabilityComparison key={JSON.stringify([props.directory, props.filter])} machines={props.machines} nodes={props.nodes} filter={props.filter} unavailable={props.machineScopeUnavailable} stale={props.stale} />
+      </div>}
+      {!located && <AgentCapabilityComparison key={JSON.stringify([props.directory, props.filter])} machines={props.machines} nodes={props.nodes} filter={props.filter} unavailable={props.machineScopeUnavailable} stale={props.stale} />}
       {!props.machineScopeUnavailable && adapterEmpty && (
         <p className="inventory-status-source" role="status">当前类型筛选没有匹配的 Agent。选择「全部适配器」可查看其他类型。</p>
       )}
@@ -642,6 +659,8 @@ export default function MachineInventory(props: Props) {
                     <article
                       className="inventory-node"
                       data-inventory-node-id={node.nodeId}
+                      ref={located ? locationRef : undefined}
+                      tabIndex={located ? -1 : undefined}
                       key={node.nodeId}
                       aria-label={`${node.name} · ${role || "Agent"} · ${stateLabel}`}
                     >
