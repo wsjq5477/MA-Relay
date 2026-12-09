@@ -32,7 +32,7 @@ async function checkTeamRunPicker(browser,url) {
   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
   const chooser=page.getByRole("region",{name:"选择小队工作",exact:true});
   const current=chooser.getByRole("combobox",{name:"当前工作",exact:true});
-  const search=chooser.getByRole("searchbox",{name:"搜索工作名称",exact:true});
+  const search=chooser.getByRole("searchbox",{name:"搜索工作名称或完整 ID",exact:true});
   const filter=chooser.getByRole("combobox",{name:"工作状态",exact:true});
   await expect(current.locator("option")).toHaveCount(5);
   await current.selectOption(active.runId);
@@ -40,6 +40,13 @@ async function checkTeamRunPicker(browser,url) {
   await filter.selectOption("paused");
   await expect(current).toHaveValue(active.runId);
   await expect(current.locator("option")).toHaveText(["选择工作，或在下方新建","正在进行的编译 · 进行中 · 筛选范围外","晚点继续的检查 · 已暂停"]);
+  await search.fill(" " + paused.runId + " ");
+  await expect(current.locator("option")).toHaveCount(3);
+  await expect(current).toHaveValue(active.runId);
+  await search.fill(paused.runId.toUpperCase());
+  await expect(current.locator("option")).toHaveCount(2);
+  await search.fill(paused.runId.slice(0,-1));
+  await expect(current.locator("option")).toHaveCount(2);
   await search.fill("不存在");
   await expect(chooser.getByRole("status")).toContainText("当前工作已保留");
   await expect(current).toHaveValue(active.runId);

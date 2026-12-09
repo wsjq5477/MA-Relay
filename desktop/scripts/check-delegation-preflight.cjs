@@ -62,7 +62,9 @@ async function checkDelegationPreflight(browser,origin){
   await expect(status).toContainText("请授权管理者核对并按需启用");
   await update("reverse","反向授权已启用");
   await expect(status).toContainText("核对主、子 Agent 是否选反");
-  await update("legacy","授权关系待核对");
+  await update("legacy","当前快照未提供已保存的授权关系数据。");
+  await expect(status).not.toContainText("此方向无已保存授权");
+  await expect(status).not.toContainText("已保存授权未启用");
   await update("duplicated-relation","多条授权关系");
   await update("capability","接收委派能力当前不可用");
   await update("ambiguous","无法唯一确认");

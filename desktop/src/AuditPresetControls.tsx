@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { executionAuditStatusLabel, isExecutionAuditStatus, type ExecutionAuditStatus } from "./WorkspacePages";
 import "./audit-presets.css";
 
 export type AuditPreset = { name: string; taskStatus: ExecutionAuditStatus; machineFilter: string };
 const limit = 12;
 const nameLimit = 32;
+const storageLimit = 8000;
 export const auditPresetKey = (directory: string) => "ma-relay:audit-presets:v1:" + JSON.stringify(directory);
 const canon = (name: string) => name.normalize("NFC").toLocaleLowerCase();
 const validName = (name: unknown): name is string =>
@@ -13,7 +14,7 @@ const validName = (name: unknown): name is string =>
 
 export function parseAuditPresets(raw: string | null): AuditPreset[] | null {
   if (raw === null) return [];
-  if (raw.length > 8000) return null;
+  if (raw.length > storageLimit) return null;
   try {
     const list: unknown = JSON.parse(raw);
     if (!Array.isArray(list) || list.length > limit) return null;
@@ -33,16 +34,23 @@ export function parseAuditPresets(raw: string | null): AuditPreset[] | null {
 }
 
 type Filters = Pick<AuditPreset, "taskStatus" | "machineFilter">;
-export function AuditPresetControls({directory, filters, validScope, scopeLabel, onApply}: {
+type AuditPresetControlsProps = {
   directory: string;
   filters: Filters;
   validScope: (id: string) => boolean;
   scopeLabel: (id: string) => string;
   onApply: (filters: Filters) => void;
-}) {
+};
+
+export function AuditPresetControls(props: AuditPresetControlsProps) {
+  return <DirectoryAuditPresetControls key={auditPresetKey(props.directory)} {...props} />;
+}
+
+function DirectoryAuditPresetControls({directory, filters, validScope, scopeLabel, onApply}: AuditPresetControlsProps) {
   const [name, setName] = useState("");
   const [items, setItems] = useState<AuditPreset[]>([]);
   const [message, setMessage] = useState("");
+  const summaryRef = useRef<HTMLElement>(null);
   const key = auditPresetKey(directory);
   const read = () => parseAuditPresets(window.localStorage.getItem(key));
   useEffect(() => {
@@ -88,8 +96,31 @@ export function AuditPresetControls({directory, filters, validScope, scopeLabel,
       setMessage("已移除预设。");
     } catch { setMessage("无法移除本地预设。"); }
   }
+  function rename(preset: AuditPreset, proposedName: string) {
+    const trimmed = proposedName.trim();
+    if (!validName(trimmed)) { setMessage("请输入有效的预设名称。"); return; }
+    try {
+      const previous = read();
+      if (!previous) { setMessage("本地预设无法识别，未重命名。"); return; }
+      const index = previous.findIndex(item => item.name === preset.name &&
+        item.taskStatus === preset.taskStatus && item.machineFilter === preset.machineFilter);
+      if (index < 0) { setMessage("预设已删除或改变，未重命名。"); return; }
+      if (trimmed === preset.name) { setMessage("预设名称未改变。"); return; }
+      if (previous.some((item, position) => position !== index && canon(item.name) === canon(trimmed))) {
+        setMessage("同名预设已存在，未重命名。");
+        return;
+      }
+      const next = previous.map((item, position) => position === index ? { ...item, name: trimmed } : item);
+      const raw = JSON.stringify(next);
+      if (raw.length > storageLimit) { setMessage("本地预设超出存储限制，未重命名。"); return; }
+      window.localStorage.setItem(key, raw);
+      setItems(next);
+      summaryRef.current?.focus();
+      setMessage("已重命名预设。");
+    } catch { setMessage("无法重命名本地预设。"); }
+  }
   return <details className="audit-presets" aria-label="审计筛选预设">
-    <summary>筛选预设{items.length ? " · " + items.length + " 个" : ""}</summary>
+    <summary ref={summaryRef}>筛选预设{items.length ? " · " + items.length + " 个" : ""}</summary>
     <p>仅在这台电脑为当前目录保存机器范围和任务状态，不保存搜索内容。预设不会自动应用。</p>
     <div className="audit-preset-actions">
       <label>预设名称 <input value={name} maxLength={nameLimit} onChange={event => setName(event.target.value)} /></label>
@@ -100,6 +131,16 @@ export function AuditPresetControls({directory, filters, validScope, scopeLabel,
       <span>{scopeLabel(item.machineFilter)} · {executionAuditStatusLabel(item.taskStatus)}</span>
       <div className="audit-preset-actions">
         <button className="btn small" type="button" aria-label={"应用预设 " + item.name} onClick={() => apply(item.name)}>应用</button>
+        <details>
+          <summary aria-label={"重命名预设 " + item.name}>重命名</summary>
+          <form className="audit-preset-actions" onSubmit={event => {
+            event.preventDefault();
+            rename(item, String(new FormData(event.currentTarget).get("name") ?? ""));
+          }}>
+            <label>新名称 <input name="name" defaultValue={item.name} maxLength={nameLimit} required /></label>
+            <button className="btn small" type="submit">保存名称</button>
+          </form>
+        </details>
         <button className="text-btn" type="button" aria-label={"移除预设 " + item.name} onClick={() => remove(item.name)}>移除</button>
       </div>
     </li>)}</ul>}

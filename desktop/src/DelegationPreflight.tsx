@@ -71,7 +71,9 @@ function blockers(
   const issues: PreflightIssue[] = [];
   if (props.readState !== "current" || !props.relations) {
     issues.push({
-      message: "已保存的授权关系待核对。",
+      message: props.relations
+        ? "已保存的授权关系待核对。"
+        : "当前快照未提供已保存的授权关系数据。",
       action: "重新读取已保存的授权，核对主 Agent 与子 Agent 的对应关系。",
     });
   } else {

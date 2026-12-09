@@ -23,8 +23,7 @@ function decode(code: string): Identity | null {
   return valid(machineId) && valid(conversationId) && valid(nodeId) ? { machineId, conversationId, nodeId } : null;
 }
 
-function locate(code: string, records: Conversation[], showChecks: boolean): Locate {
-  const identity = decode(code);
+function locate(identity: Identity | null, records: Conversation[], showChecks: boolean): Locate {
   if (!identity) return { message: "定位码格式无效。" };
   const rows = records.filter(row => row.machineId === identity.machineId && row.conversationId === identity.conversationId);
   if (!rows.length) return { message: "当前机器范围内没有这个会话。" };
@@ -33,6 +32,13 @@ function locate(code: string, records: Conversation[], showChecks: boolean): Loc
   if (row.nodeId !== identity.nodeId) return { message: "当前记录的 Agent 来源与定位码不符。" };
   if (!showChecks && isVerificationConversation(row)) return { message: "该条目是隐藏的连接验证记录。" };
   return { row };
+}
+
+function selectedSourceFeedback(identity: Identity, selected: Conversation) {
+  if (identity.machineId !== selected.machineId) return "定位码与当前所选记录的机器 ID 不符。";
+  if (identity.conversationId !== selected.conversationId) return "定位码与当前所选记录的会话 ID 不符。";
+  if (identity.nodeId !== selected.nodeId) return "定位码与当前所选记录的 Agent ID 不符。";
+  return "定位码与当前所选记录的机器、会话和 Agent ID 完全一致。";
 }
 
 type Props = {
@@ -46,7 +52,7 @@ export function ConversationReferenceCopy({
   records, selected, showChecks, blocked, compact = false,
 }: CopyProps) {
   const draft = !blocked && selected ? encode(selected) : null;
-  const code = draft && "row" in locate(draft, records, showChecks) ? draft : null;
+  const code = draft && "row" in locate(decode(draft), records, showChecks) ? draft : null;
 
   return code ? <CopyReference key={code} code={code} compact={compact} /> : null;
 }
@@ -91,10 +97,13 @@ function CopyReference({ code, compact }: { code: string; compact: boolean }) {
 export default function ConversationLocator({ records, selected, showChecks, blocked, open }: Props) {
   const [input, setInput] = useState("");
   const value = input.trim();
+  const identity = value && !blocked ? decode(value) : null;
   const result = value ? (blocked
     ? { message: "当前会话快照不可确认，请先恢复读取。" }
-    : locate(value, records, showChecks)) : null;
+    : locate(identity, records, showChecks)) : null;
   const openable = result && "row" in result ? result.row : null;
+  const sourceFeedback = identity && selected && (showChecks || !isVerificationConversation(selected))
+    ? selectedSourceFeedback(identity, selected) : null;
 
   return <details className="conversation-locator">
     <summary>会话定位码</summary>
@@ -104,7 +113,10 @@ export default function ConversationLocator({ records, selected, showChecks, blo
         maxLength={2048} spellCheck={false} aria-label="粘贴会话定位码" /></label>
       <button type="button" className="btn small" disabled={!openable}
         onClick={() => { if (openable) open(openable); }}>打开对应会话审计</button>
-      <p role="status">{result && ("message" in result ? result.message : "已确认此来源，可打开审计。")}</p>
+      <p role="status">
+        {result && ("message" in result ? result.message : "已确认此来源，可打开审计。")}
+        {sourceFeedback && <> {sourceFeedback}</>}
+      </p>
       <ConversationReferenceCopy records={records} selected={selected}
         showChecks={showChecks} blocked={blocked} />
     </div>

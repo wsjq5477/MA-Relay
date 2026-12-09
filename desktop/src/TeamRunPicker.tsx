@@ -40,7 +40,8 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
 }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
-  const search = query.trim().toLowerCase();
+  const exactId = query.trim();
+  const search = exactId.toLowerCase();
   const unique = useMemo(() => {
     const counts = new Map<string, number>();
     for (const run of runs) counts.set(run.runId, (counts.get(run.runId) ?? 0) + 1);
@@ -48,8 +49,8 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
   }, [runs]);
   const matches = useMemo(() => unique.filter(run =>
     (filter === 'all' || runStatus(run.state, run.paused) === filter) &&
-    run.name.toLowerCase().includes(search)
-  ), [unique, filter, search]);
+    (run.runId === exactId || run.name.toLowerCase().includes(search))
+  ), [unique, filter, exactId, search]);
   const pinned = runId !== '' && !matches.some(run => run.runId === runId);
   const pinnedRun = pinned ? unique.find(run => run.runId === runId) : undefined;
   const labels = new Map<string, number>();
@@ -58,7 +59,7 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
 
   return <section className="team-card team-work-chooser" aria-label="选择小队工作">
     <div className="team-work-chooser-fields">
-      <label>搜索工作名称
+      <label>搜索工作名称或完整 ID
         <input type="search" value={query} onChange={e => setQuery(e.target.value)}/>
       </label>
       <label>工作状态

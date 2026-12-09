@@ -32,7 +32,7 @@ async function checkAuditPresets(browser,url){
   const apply=panel.getByRole("button",{name:"应用预设 上板检查",exact:true});
   const attention=group.getByRole("button",{name:/待处理/}),finished=group.getByRole("button",{name:/已完成/});
   await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).click();
-  await panel.locator("summary").press("Enter");await expect(form).toBeVisible();
+  await panel.locator(":scope > summary").press("Enter");await expect(form).toBeVisible();
   await machine.click();await attention.click();await search.fill("fixture-private-audit-query");
   await form.fill("上板检查");await save.press("Enter");
   await expect(panel.getByRole("status")).toContainText("已保存");
@@ -43,6 +43,21 @@ async function checkAuditPresets(browser,url){
   await form.fill("上板检查");await save.press("Enter");
   await expect(panel.getByRole("status")).toContainText("未覆盖");
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(dir())),raw);
+  const renameFor=name=>panel.locator('summary[aria-label="重命名预设 '+name+'"]');
+  await renameFor("上板检查").press("Enter");
+  const title=panel.getByRole("textbox",{name:"新名称",exact:true});
+  await expect(title).toHaveValue("上板检查");
+  await title.fill(" 临时改名 ");
+  await title.press("Enter");
+  await expect(panel.getByRole("status")).toContainText("已重命名");
+  await expect(panel.locator(":scope > summary")).toBeFocused();
+  assert.deepEqual(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key(dir()))),[{name:"临时改名",taskStatus:"attention",machineFilter:a.machineId}]);
+  await expect(finished).toHaveAttribute("aria-pressed","true");
+  await renameFor("临时改名").press("Enter");
+  await title.fill("上板检查");
+  await title.press("Enter");
+  await expect(panel.getByRole("status")).toContainText("已重命名");
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(dir())),raw);
   await search.fill("still in current search");
   await apply.press("Enter");await expect(attention).toHaveAttribute("aria-pressed","true");await expect(machine).toHaveAttribute("aria-pressed","true");
   await expect(search).toHaveValue("still in current search");
@@ -52,9 +67,9 @@ async function checkAuditPresets(browser,url){
   async function refreshSnapshot(){const before=reads;await refresh.click();await expect.poll(()=>reads).toBeGreaterThan(before);}
   alternate=true;await refreshSnapshot();
   await expect(all).toHaveAttribute("aria-pressed","true");await expect(search).toHaveValue("");
-  await panel.locator("summary").press("Enter");await expect(apply).toHaveCount(0);
+  await panel.locator(":scope > summary").press("Enter");await expect(apply).toHaveCount(0);
   alternate=false;await refreshSnapshot();await expect(all).toHaveAttribute("aria-pressed","true");
-  await panel.locator("summary").press("Enter");await expect(apply).toBeVisible();
+  await panel.locator(":scope > summary").press("Enter");await expect(apply).toBeVisible();
   removed=true;await refreshSnapshot();await expect(machine).toHaveCount(0);
   await apply.press("Enter");await expect(panel.getByRole("status")).toContainText("不在当前目录");
   await expect(all).toHaveAttribute("aria-pressed","true");
@@ -62,7 +77,7 @@ async function checkAuditPresets(browser,url){
   assert.deepEqual(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key(dir()))),[]);
   await page.evaluate(k=>localStorage.setItem(k,"broken synthetic"),key(dir()));await page.reload();
   await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).click();
-  await panel.locator("summary").press("Enter");await expect(panel.getByRole("status")).toContainText("未覆盖");
+  await panel.locator(":scope > summary").press("Enter");await expect(panel.getByRole("status")).toContainText("未覆盖");
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(dir())),"broken synthetic");
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
