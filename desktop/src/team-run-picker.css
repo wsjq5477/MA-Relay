@@ -33,3 +33,11 @@
   flex-wrap: wrap;
   gap: .5rem;
 }
+
+.team-recent-work header { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.team-recent-work h3 { margin: 0; font-size: .9rem; }
+.team-recent-work small { color: var(--muted); }
+.team-recent-work ul { display: flex; flex-wrap: wrap; margin: 8px 0 0; padding: 0; gap: 6px; list-style: none; }
+.team-recent-work li { min-width: 0; max-width: 100%; }
+.team-recent-work button { height: auto; min-height: 28px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.team-recent-work [aria-current="true"] { border-color: var(--accent); }

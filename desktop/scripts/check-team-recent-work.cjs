@@ -1,0 +1,78 @@
+const assert = require("node:assert/strict");
+const { expect } = require("../node_modules/@playwright/test");
+async function checkTeamRecentWork(browser, url) {
+ const origin = new URL(url).origin;
+ const page = await browser.newPage({ viewport: { width: 390, height: 850 }, serviceWorkers: "block" });
+ const agent = {agentId:"recent-member",entryKey:"recent-fixture",name:"本地成员",kind:"mcp",role:"leader",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
+ const make = i => ({runId:"recent-fixture-"+i,name:"同名工作",state:"active",paused:false,teamId:"recent-team",goal:"合成目标",acceptance:"完结条件",charter:"",leaderId:agent.agentId,memberIds:[agent.agentId],revision:1});
+ const stableRuns = Array.from({length:7},(_,i)=>make(i+1));
+ const d1 = "E:\\Synthetic-Team-Recent-1", d2 = "E:\\Synthetic-Team-Recent-2";
+ const calls = [], unexpected = [], errors = [];
+ let directory = d1, outage = false, duplicate = false, wrong = false;
+ try {
+  page.on("pageerror", error=>errors.push(error.message));
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   if(u.pathname!=="/rpc")return route.continue();
+   const {method,params={}}=req.postDataJSON();let result;
+   if(method==="snapshot")result={directory,configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
+   if(method==="graphPending")result=[];
+   if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
+   if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
+   if(method==="team.snapshot"){
+    if(outage)return route.fulfill({json:{ok:false,error:{code:"BACKEND_UNAVAILABLE",message:"合成断线"}}});
+    result={stage:"I07C1",automaticCoordination:false,agents:[agent],teams:[],runs:duplicate?[...stableRuns,make(6)]:stableRuns};
+   }
+   if(method==="team.refresh"){
+    calls.push(params.runId);
+    let run=stableRuns.find(item=>item.runId===params.runId);
+    if(wrong&&params.runId===make(7).runId)run=make(1);
+    if(run)result={run,members:[agent],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
+   }
+   if(result!==undefined)return route.fulfill({json:{ok:true,result}});
+   unexpected.push(method);return route.abort();
+  });
+  const open = async () => {
+   await page.goto(url);
+   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
+  };
+  await open();
+  const current=page.getByRole("combobox",{name:"当前工作",exact:true});
+  const recent=page.getByRole("region",{name:"最近打开的工作",exact:true});
+  const recentItem=i=>recent.getByRole("button",{name:new RegExp("recent-fixture-"+i+"(?:\\D|$)")});
+  await expect(current).toHaveValue("");
+  for (let i=1;i<=6;i++) {
+   await current.selectOption(make(i).runId);
+   await expect(recentItem(i)).toBeVisible();
+  }
+  await expect(recent.getByRole("button")).toHaveCount(5);
+  await expect(recentItem(1)).toHaveCount(0);
+  wrong=true;
+  await current.selectOption(make(7).runId);
+  await expect.poll(()=>calls.includes(make(7).runId)).toBe(true);
+  await expect(recentItem(7)).toHaveCount(0);
+  await recentItem(3).press("Enter");
+  await expect(current).toHaveValue(make(3).runId);
+  outage=true;
+  await expect(recentItem(6)).toHaveCount(0);
+  outage=false;
+  await expect(recentItem(6)).toBeVisible();
+  duplicate=true;
+  await expect(recentItem(6)).toHaveCount(0);
+  duplicate=false;
+  await expect(recentItem(6)).toBeVisible();
+  directory=d2;
+  await expect(current).toHaveValue("");
+  await expect(recentItem(3)).toHaveCount(0);
+  directory=d1;
+  await expect(current).toHaveValue("");
+  await expect(recentItem(3)).toBeVisible();
+  await open();
+  await expect(current).toHaveValue("");
+  await expect(recentItem(3)).toBeVisible();
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual(errors,[]);
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+}
+module.exports={checkTeamRecentWork};

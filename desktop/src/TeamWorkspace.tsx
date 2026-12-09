@@ -15,6 +15,7 @@ import TeamAutomationSettings from './TeamAutomationSettings';
 import TeamStopStatus, {cancellationLabel} from './TeamStopStatus';
 import NativeTeamNodeSelect, { nativeTeamNodes } from './TeamNativeNodeSelect';
 import TeamRunPicker from './TeamRunPicker';
+import TeamRecentWork from './TeamRecentWork';
 import TeamHandoffDraft, { handoffDraftScope } from './TeamHandoffDraft';
 
 type Pending = { method: string; params: Record<string, unknown> };
@@ -279,6 +280,9 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
       {data.teams.length > 0 && <div className="team-stack">{data.teams.map(t => <article className="team-card" key={t.teamId}><h2>{t.name}</h2><p>主智能体：{name(t.leaderId)}</p><p>队员：{t.memberIds.map(name).join('、')}</p><pre>{t.charter || '未填写公共约定'}</pre></article>)}</div>}
     </div>}
     {snapshotReady && tab === 'work' && <>
+      {directory && <TeamRecentWork key={directory} directory={directory} runs={data.runs}
+        selected={runId} verifiedRun={context?.run.runId === runId && draftOwner && draftOwner === historyOwner.current ? runId : null}
+        current={snapshotReady && !snapshotReadFailed && !workReadFailed} onOpen={setRunId} />}
       {(data.runs.length > 0 || runId !== "") && <TeamRunPicker runs={data.runs} runId={runId}
         onSelectRun={setRunId} onRefresh={() => void refresh()} refreshingDisabled={busy} />}
       {!runId && !data.teams.length && (agents.length === 0 ? registryEmpty : <section className="team-card team-onboarding">

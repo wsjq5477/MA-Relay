@@ -38,6 +38,7 @@ const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readin
 const { checkTeamArtifactProvenance } = require("./check-team-artifact-provenance.cjs");
 const { checkTeamReviewByOwner } = require("./check-team-review-by-owner.cjs");
 const { checkTeamRunPicker } = require("./check-team-run-picker.cjs");
+const { checkTeamRecentWork } = require("./check-team-recent-work.cjs");
 const { checkTeamLocalHandoff } = require("./check-team-local-handoff.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
@@ -1296,6 +1297,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTeamReviewByOwner(browser, preview.url);
     report.checks.push("Team owner review filters exact membership and never guesses stale or duplicate sources");
     await checkTeamRunPicker(browser, preview.url);
+    await checkTeamRecentWork(browser, preview.url);
+    report.checks.push("Recent Team work resumes only unique, confirmed records and is isolated by local workspace");
     await checkTeamLocalHandoff(browser, preview.url);
     report.checks.push("Team local handoff drafts isolate exact runs and workspaces, require explicit save, and stay read-only on outage");
     report.checks.push("Team run search and status preserve current selection until an explicit choice");
