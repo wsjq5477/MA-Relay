@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { TeamContext, TeamWorkItem } from './team-types';
 
@@ -22,7 +22,10 @@ function DependencyEvidence({ references, items }: { references: unknown; items:
       })}</ul>}
   </details>;
 }
-export default function TeamTaskBoard({ context, act, disabled, policyOnly = false }: { context: TeamContext; act: Act; disabled: boolean; policyOnly?: boolean }) {
+export default function TeamTaskBoard({ context, act, disabled, policyOnly = false, stale = false }: { context: TeamContext; act: Act; disabled: boolean; policyOnly?: boolean; stale?: boolean }) {
+  const searchInput = useRef<HTMLInputElement>(null);
+  const taskHeadings = useRef(new Map<TeamWorkItem, HTMLHeadingElement>());
+  const reviewHint = useId();
   const [search, setSearch] = useState(() => ({ runId: context.run.runId, query: "" }));
   const activeSearch = search.runId === context.run.runId ? search.query : "";
   if (search.runId !== context.run.runId) setSearch({ runId: context.run.runId, query: "" });
@@ -36,6 +39,12 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const exact = query ? items.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
   const visibleItems = !query ? items : exact.length ? exact : items.filter(item =>
     [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
+  const stateCounts = new Map<string, number>();
+  for (const item of items) stateCounts.set(item.state, (stateCounts.get(item.state) ?? 0) + 1);
+  const reviewCount = stateCounts.get('review') ?? 0;
+  const accepted = stateCounts.get('completed') ?? 0;
+  const firstVisibleReview = visibleItems.find(item => item.state === 'review');
+  const otherCount = [...stateCounts].reduce((sum, [id, count]) => Object.hasOwn(states, id) ? sum : sum + count, 0);
   const title = (id: string) => items.find(x => x.workItemId === id)?.title || '历史任务';
   const dependencyItems = new Map<string, TeamWorkItem[]>();
   const duplicateKeys = new Map<TeamWorkItem, string>();
@@ -49,11 +58,33 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
   const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
   return <section className="team-card team-task-board" aria-label="任务板">
-    <div className="team-row"><h2>任务板与交接</h2><span className="team-meta">{items.filter(x => x.state === 'completed').length} / {items.length} 项已验收</span></div>
+    <div className="team-row"><h2>任务板与交接</h2><span className="team-meta">{accepted} / {items.length} 项已验收</span></div>
     <p className="team-meta">主智能体分配，负责人接手和报告；报错与交接通知主智能体。交接保存后，仅用户已授权且支持自动续接的原生成员会由事件激活；其他成员手动执行。每次工作最多 50 项，每项最多 5 轮。</p>
-    {context.acceptance && <p role="status">总工作已验收：{context.acceptance.summary}</p>}
+    <section className="team-readiness" aria-label="总工作验收进度">
+      <h3>总工作验收进度</h3>
+      {stale ? <p role="status">当前工作读取失败，无法确认最新验收进度。</p> : <>
+        {context.acceptance ? <p role="status">总工作已验收：{context.acceptance.summary}</p>
+          : !items.length ? <p>尚无任务，暂不能判断验收进度。</p>
+          : accepted === items.length ? <p>所有任务均已验收，仍需人工核对总工作完成标准。</p> : null}
+        {context.run.state === "closed" ? <p>工作已归档。</p>
+          : context.run.state === "stopping" ? <p>工作正在停止。</p>
+          : context.run.state === "active" && context.run.paused ? <p>工作已暂停。</p> : null}
+        {policyOnly && <p>此处只查看任务验收记录。</p>}
+        {items.length > 0 && accepted !== items.length && <ul>{Object.entries(states).map(([id, label]) => {
+          const count = stateCounts.get(id);
+          return id !== "completed" && count ? <li key={id}>{label} {count} 项</li> : null;
+        })}{otherCount > 0 && <li>状态未确认 {otherCount} 项</li>}</ul>}
+        {reviewCount > 0 && !context.acceptance && <>
+          <button type="button" className="text-btn" aria-describedby={!firstVisibleReview ? reviewHint : undefined} onClick={() => {
+            const heading = firstVisibleReview && taskHeadings.current.get(firstVisibleReview);
+            (heading || searchInput.current)?.focus();
+          }}>定位待验收任务</button>
+          {!firstVisibleReview && <p id={reviewHint}>当前搜索隐藏了待验收任务。清除搜索后可定位。</p>}
+        </>}
+      </>}
+    </section>
     {items.length > 0 && <div className="team-task-quick-find">
-      <label>搜索小队任务 <input type="search" aria-label="搜索小队任务" placeholder="任务名、负责人或任务 ID"
+      <label>搜索小队任务 <input ref={searchInput} type="search" aria-label="搜索小队任务" placeholder="任务名、负责人或任务 ID"
         value={activeSearch} onChange={event => updateSearch(event.currentTarget.value)}
         onKeyDown={event => { if (event.key === "Escape" && activeSearch) {
           event.preventDefault(); event.stopPropagation(); updateSearch("");
@@ -66,7 +97,10 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       const canHandoff = target && (item.kind === 'delivery' ? item.state === 'review' && target.state === 'ready' : item.state === 'blocked');
       const native = context.members.find(a => a.agentId === item.ownerId)?.kind === 'native';
       return <article className="team-task" hidden={!visibleItems.includes(item)} key={duplicateKeys.get(item)} aria-label={'任务：' + item.title}>
-        <div className="team-row"><h3>{item.title}</h3><strong>{states[item.state] || item.state}</strong></div>
+        <div className="team-row"><h3 tabIndex={-1} ref={heading => {
+          if (heading) taskHeadings.current.set(item, heading);
+          else taskHeadings.current.delete(item);
+        }}>{item.title}</h3><strong>{states[item.state] || item.state}</strong></div>
         <small>{name(item.ownerId)} · {item.kind === 'delivery' ? '交付' : '独立复验'} · 第 {item.round} 轮 · 修订 {item.revision}</small>
         <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>
         {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}

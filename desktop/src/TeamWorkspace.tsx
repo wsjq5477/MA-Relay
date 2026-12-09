@@ -303,7 +303,7 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
         <TeamContextReceipts key={JSON.stringify([directory,runId,'context-receipts'])} runId={runId}/>
         <TeamContextPacket key={directory+':'+runId+':context-packet'} runId={runId} context={context}/>
         <TeamAutomationSettings key={runId+':auto'} context={context} act={act} disabled={disabled} policyOnly={settingsOnly}/>
-        <TeamTaskBoard key={runId} context={context} act={act} disabled={disabled} policyOnly={settingsOnly}/>
+        <TeamTaskBoard key={runId} context={context} act={act} disabled={disabled} policyOnly={settingsOnly} stale={workReadFailed || context.run.runId !== runId}/>
         <div className="team-columns">
           <section className="team-card"><h2>公共群消息</h2><div className="team-message-list">
             {historyContext && historyRead === 'failed' && (
