@@ -407,3 +407,10 @@
 
 .mcp-readiness-copy textarea { box-sizing: border-box; width: 100%; min-width: 0; margin: 6px 0; resize: vertical; }
 .mcp-readiness-copy p { overflow-wrap: anywhere; }
+
+.mcp-recovery-plan { min-width: 0; padding: 0 0 8px; }
+.mcp-recovery-plan summary { cursor: pointer; font-weight: 600; }
+.mcp-recovery-plan section { margin-block: 8px 0; overflow-wrap: anywhere; }
+.mcp-recovery-plan p { margin: 0; }
+.mcp-recovery-plan ol { margin: 6px 0 0; padding-inline-start: 1.5rem; }
+.mcp-recovery-plan li + li { margin-block-start: 5px; }

@@ -29,6 +29,7 @@ import {
 } from "./mcp-connection-view";
 import type { AgentNode, McpStatus } from "./types";
 import McpReadinessCopy from "./McpReadinessCopy";
+import McpRecoveryPlan from "./McpRecoveryPlan";
 
 const summaryTitles = {
   unconfigured: "尚未配置 Bridge MCP",
@@ -492,6 +493,8 @@ export default function McpConnectionSettings({
           {view.nextStep && (
             <p className="mcp-next-step"><strong>下一步</strong> {view.nextStep}</p>
           )}
+          <McpRecoveryPlan key={evidenceSource} status={statusRead.source === evidenceSource && status && status.nodeId === node.nodeId
+            && status.adapter === node.adapter ? status : null} now={now} />
           <dl className="mcp-config-source">
             <dt>配置来源</dt>
             <dd>{view.ownershipLabel}</dd>
