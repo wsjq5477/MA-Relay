@@ -163,6 +163,7 @@ export interface TasksPageProps extends SourceProps {
   onNew?: () => void;
   auditOnly?: boolean;
   auditControls?: {
+    presets?: ReactNode;
     search: string;
     status: ExecutionAuditStatus;
     onSearchChange: (value: string) => void;
@@ -180,6 +181,12 @@ const auditFilters = [
 ] as const;
 
 export type ExecutionAuditStatus = (typeof auditFilters)[number]["id"];
+export function isExecutionAuditStatus(value: unknown): value is ExecutionAuditStatus {
+  return auditFilters.some(option => option.id === value);
+}
+export function executionAuditStatusLabel(value: ExecutionAuditStatus): string {
+  return auditFilters.find(option => option.id === value)?.label ?? "未确认";
+}
 
 function auditGroup(task: Task): Exclude<ExecutionAuditStatus, "all"> {
   if (task.status === "unknown" || (task.waiting && !isTerminal(task))) return "attention";
@@ -270,6 +277,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       </div>
       <div className="workspace-audit-controls">
         {scope != null && <div className="workspace-scope">{scope}</div>}
+        {auditControls?.presets}
         <div className="audit-filters" role="group" aria-label="按任务状态筛选">
           {auditFilters.map(({ id, label }) => (
             <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}

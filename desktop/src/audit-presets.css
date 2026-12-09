@@ -1,0 +1,9 @@
+.audit-presets { border-top: 1px solid var(--border); padding-top: 8px; min-width: 0; overflow-wrap: anywhere; }
+.audit-presets summary { cursor: pointer; }
+.audit-presets p { color: var(--secondary); margin: 7px 0; }
+.audit-presets p:empty { margin: 0; }
+.audit-preset-actions { display: flex; flex-wrap: wrap; gap: 7px 12px; align-items: center; }
+.audit-preset-actions label { min-width: 0; max-width: 100%; }
+.audit-preset-actions input { min-width: 0; max-width: 100%; }
+.audit-presets ul { display: grid; gap: 7px; list-style: none; padding: 0; }
+.audit-presets li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }

@@ -1,4 +1,5 @@
 import { DelegationPreflight } from "./DelegationPreflight";
+import { AuditPresetControls } from "./AuditPresetControls";
 import { findTeamOriginalTask } from "./team-original-task";
 import { SshConnectionDetails, selectSshDetails, type SshDetailsSelection } from "./SshConnectionDetails";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1154,6 +1155,16 @@ export default function NetworkApp() {
           onOpen={(t) => void openTask(t)}
           auditOnly
           auditControls={{
+            presets: data.directory ? (
+              <AuditPresetControls
+                key={data.directory}
+                directory={data.directory}
+                filters={{ machineFilter: view.machineFilter, taskStatus: view.taskStatus }}
+                validScope={id => id === "all" || (!error && !loading && machines.filter(machine => machine.machineId === id).length === 1)}
+                scopeLabel={id => id === "all" ? "全部机器" : machines.find(machine => machine.machineId === id)?.name ?? "机器不可用"}
+                onApply={value => updateWorkspaceView(value)}
+              />
+            ) : undefined,
             search: view.taskQuery,
             status: view.taskStatus,
             onSearchChange: value => updateWorkspaceView({ taskQuery: value }),

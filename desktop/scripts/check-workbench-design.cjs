@@ -16,6 +16,7 @@ const { checkDelegationPreflight } = require("./check-delegation-preflight.cjs")
 const { checkSshReadOnlyDetails } = require("./check-ssh-readonly-details.cjs");
 const { checkTeamDependencyEvidence } = require("./check-team-dependency-evidence.cjs");
 const { checkInventoryAdapterView } = require("./check-inventory-adapter-view.cjs");
+const { checkAuditPresets } = require("./check-audit-presets.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -1247,6 +1248,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTeamDependencyEvidence(browser, preview.url);
     report.checks.push("Team direct prerequisites show their recorded status, absence and uncertainty in order");
     await checkInventoryAdapterView(browser, preview.url);
+    await checkAuditPresets(browser, preview.url);
+    report.checks.push("Audit presets apply explicitly within one directory, omit search text and reject missing or corrupt scopes");
     report.checks.push("Machine inventory adapter selection composes with search and preserves source controls");
     report.checks.push("Team original task entry requires a unique source, rejects a wrong refresh receipt and returns focus to the original run");
     report.checks.push("Team attempt disclosures show only linked messages from the current run and keep original controls unchanged");
