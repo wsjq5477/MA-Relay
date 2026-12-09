@@ -43,7 +43,7 @@ const { checkTaskStageReceipt } = require("./check-task-stage-receipt.cjs");
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
 const { checkMarkdownNotePreview } = require("./check-markdown-note-preview.cjs");
 const { checkMemoryManifestPreview } = require("./check-memory-manifest-preview.cjs");
-const { checkAcpBundlePeek, checkWorkflowRecipePreview, checkWorkflowFilePreview, checkWorkflowDraftBuilder, checkWorkflowDraftPanePreview } = require("./check-offline-preview-tools.cjs");
+const { checkAcpBundlePeek, checkWorkflowRecipePreview, checkWorkflowFilePreview, checkWorkflowDraftBuilder, checkWorkflowDraftPanePreview, checkWorkflowDraftPrompts } = require("./check-offline-preview-tools.cjs");
 const { checkMcpRecoveryPlan } = require("./check-mcp-recovery-plan.cjs");
 const { checkTeamAcceptanceReadiness } = require("./check-team-acceptance-readiness.cjs");
 const { checkTeamAcceptanceReceipt } = require("./check-team-acceptance-receipt.cjs");
@@ -1332,6 +1332,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkWorkflowFilePreview(browser, preview.url);
     await checkWorkflowDraftBuilder(browser, preview.url);
     await checkWorkflowDraftPanePreview(browser, preview.url);
+    await checkWorkflowDraftPrompts(browser, preview.url);
+    report.checks.push("Custom draft prompts are explicit and local, and generated output clears when edited");
     report.checks.push("Offline draft comparison targets only explicitly chosen panes and guards delayed files");
     report.checks.push("Offline workflow drafting validates optionally linked steps without modifying existing previews");
     report.checks.push("Per-version local workflow file selection discards stale reads and preserves the other preview");

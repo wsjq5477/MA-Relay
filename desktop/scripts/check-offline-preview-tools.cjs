@@ -580,4 +580,104 @@ async function checkWorkflowDraftBuilder(browser, url) {
  });
 }
 
-module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview,checkWorkflowDraftBuilder,checkWorkflowDraftPanePreview};
+async function checkWorkflowDraftPrompts(browser, url) {
+ await settingsFixture(browser, url, async page => {
+  const summary = page.getByText("编写两步工作流草稿", { exact: true });
+  const box = page.locator('section[aria-label="离线工作流草稿"]');
+  const json = box.locator("textarea[readonly]");
+  const show = box.getByRole("button", { name: "查看草稿 JSON", exact: true });
+  const firstToggle = box.getByRole("checkbox", { name: "自定义第一步提示词", exact: true });
+  const secondToggle = box.getByRole("checkbox", { name: "自定义第二步提示词", exact: true });
+  const first = box.getByRole("textbox", { name: "第一步提示词", exact: true });
+  const second = box.getByRole("textbox", { name: "第二步提示词", exact: true });
+  const handoff = box.getByRole("checkbox", { name: "第二步核对第一步的产物", exact: true });
+  const firstPrompt = '  整理 "{{示例}}"。\n保留反斜杠 \\ 和空格。  ';
+  const secondPrompt = "核对示例。\n</textarea><span data-draft-probe>正文</span>";
+  const expected = steps => JSON.stringify({
+    schemaVersion: 1,
+    id: "workflow-draft",
+    name: "虚构草稿",
+    version: "1.0.0",
+    inputs: [],
+    roles: [{ id: "owner", name: "编写者", binding: "invoker" }],
+    steps,
+  }, null, 2);
+  const prepare = { id: "prepare", name: "整理", role: "owner" };
+  const followUp = { id: "follow-up", name: "核对", role: "owner" };
+
+  await page.getByText("预览工作流定义",{exact:true}).press("Enter");
+  await summary.press("Enter");
+  await expect(show).toBeDisabled();
+  for (const [name, value] of [
+    ["工作流名称", "虚构草稿"], ["负责人角色名称", "编写者"],
+    ["第一步名称", "整理"], ["第二步名称", "核对"],
+  ]) {
+    await box.getByRole("textbox", { name, exact: true }).fill(value);
+  }
+  await expect(show).toBeEnabled();
+  await expect(json).toHaveCount(0);
+
+  await firstToggle.check();
+  await expect(first).toHaveAttribute("maxlength", "4096");
+  await expect(show).toBeDisabled();
+  await first.fill(" \t\n");
+  await expect(show).toBeDisabled();
+  await first.fill(firstPrompt);
+  await expect(json).toHaveCount(0);
+  await show.press("Enter");
+  await expect(json).toHaveValue(expected([
+    { ...prepare, prompt: firstPrompt, output: "text" },
+    { ...followUp, prompt: "概括已整理的要点。", output: "text" },
+  ]));
+
+  await secondToggle.check();
+  await expect(json).toHaveCount(0);
+  await expect(show).toBeDisabled();
+  await second.fill(secondPrompt);
+  await handoff.check();
+  await expect(json).toHaveCount(0);
+  await show.press("Enter");
+  await expect(json).toHaveValue(expected([
+    { ...prepare, prompt: firstPrompt, output: "artifact" },
+    { ...followUp, prompt: secondPrompt, output: "artifact-check", artifactSource: "prepare" },
+  ]));
+  await expect(box.locator("[data-draft-probe]")).toHaveCount(0);
+
+  await summary.press("Enter");
+  await expect(json).toHaveCount(0);
+  await summary.press("Enter");
+  await expect(json).toHaveCount(0);
+  await expect(second).toHaveValue(secondPrompt);
+  await show.press("Enter");
+  await expect(json).toBeVisible();
+  await second.fill(" \n");
+  await expect(show).toBeDisabled();
+  await expect(json).toHaveCount(0);
+
+  await secondToggle.uncheck();
+  await show.press("Enter");
+  await expect(json).toHaveValue(expected([
+    { ...prepare, prompt: firstPrompt, output: "artifact" },
+    { ...followUp, prompt: "核对前一步的产物并记录结果。", output: "artifact-check", artifactSource: "prepare" },
+  ]));
+  await secondToggle.check();
+  await expect(second).toHaveValue("");
+  await expect(show).toBeDisabled();
+  await expect(json).toHaveCount(0);
+
+  const sidebar = page.locator(".sidebar");
+  await sidebar.getByRole("button", { name: "接入配置", exact: true }).press("Enter");
+  await expect(box).toHaveCount(0);
+  await sidebar.getByRole("button", { name: "设置", exact: true }).press("Enter");
+  await page.getByText("预览工作流定义",{exact:true}).press("Enter");
+  await summary.press("Enter");
+  await expect(firstToggle).not.toBeChecked();
+  await expect(secondToggle).not.toBeChecked();
+  await expect(first).toHaveCount(0);
+  await expect(second).toHaveCount(0);
+  await expect(json).toHaveCount(0);
+ });
+}
+
+
+module.exports={checkWorkflowDraftPrompts,checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview,checkWorkflowDraftBuilder,checkWorkflowDraftPanePreview};

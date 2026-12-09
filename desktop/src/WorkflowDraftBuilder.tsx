@@ -8,7 +8,13 @@ const nameFields = [
   { key: "second", label: "第二步名称" },
 ] as const;
 
+const promptFields = [
+  { key: "first", label: "第一步提示词" },
+  { key: "second", label: "第二步提示词" },
+] as const;
+
 const maxNameLength = 160;
+const maxPromptLength = 4096;
 const fieldStyle = {
   boxSizing: "border-box",
   inlineSize: "100%",
@@ -18,6 +24,7 @@ const fieldStyle = {
 type NameKey = (typeof nameFields)[number]["key"];
 type Draft = {
   names: Record<NameKey, string>;
+  prompts: Record<(typeof promptFields)[number]["key"], string | null>;
   binding: "invoker" | "team";
   handoff: boolean;
 };
@@ -31,10 +38,16 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
 }) {
   const [draft, setDraft] = useState<Draft>({
     names: { workflow: "", owner: "", first: "", second: "" },
+    prompts: { first: null, second: null },
     binding: "invoker",
     handoff: false,
   });
   const hasMissingName = nameFields.some(({ key }) => !draft.names[key].trim());
+  const hasInvalidPrompt = promptFields.some(({ key }) => {
+    const prompt = draft.prompts[key];
+    return prompt !== null && (!prompt.trim() || prompt.length > maxPromptLength);
+  });
+  const canShowJson = !hasMissingName && !hasInvalidPrompt;
   const json = result && "json" in result ? result.json : undefined;
 
   function edit(update: Partial<Draft>) {
@@ -43,9 +56,9 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
   }
 
   function showJson() {
-    if (hasMissingName) return;
+    if (!canShowJson) return;
 
-    const { names, binding, handoff } = draft;
+    const { names, prompts, binding, handoff } = draft;
     const owner = "owner";
     const firstStep = "prepare";
     const source = JSON.stringify({
@@ -60,14 +73,14 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           id: firstStep,
           name: names.first.trim(),
           role: owner,
-          prompt: handoff ? "整理已有材料，形成供核对的产物。" : "整理已有材料的要点。",
+          prompt: prompts.first ?? (handoff ? "整理已有材料，形成供核对的产物。" : "整理已有材料的要点。"),
           output: handoff ? "artifact" : "text",
         },
         {
           id: "follow-up",
           name: names.second.trim(),
           role: owner,
-          prompt: handoff ? "核对前一步的产物并记录结果。" : "概括已整理的要点。",
+          prompt: prompts.second ?? (handoff ? "核对前一步的产物并记录结果。" : "概括已整理的要点。"),
           ...(handoff
             ? { output: "artifact-check", artifactSource: firstStep }
             : { output: "text" }),
@@ -82,7 +95,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
     }
   }
 
-  return <details>
+  return <details onToggle={event => { if (!event.currentTarget.open) onResultChange(null); }}>
     <summary>编写两步工作流草稿</summary>
     <section aria-label="离线工作流草稿"
       style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
@@ -113,8 +126,28 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           onChange={event => edit({ handoff: event.currentTarget.checked })} />
         第二步核对第一步的产物
       </label>
+      {promptFields.map(({ key, label }) => {
+        const prompt = draft.prompts[key];
+        return <div key={key}>
+          <label>
+            <input type="checkbox" checked={prompt !== null}
+              onChange={event => edit({
+                prompts: { ...draft.prompts, [key]: event.currentTarget.checked ? "" : null },
+              })} />
+            自定义{label}
+          </label>
+          {prompt !== null && <label style={{ display: "block" }}>
+            {label}
+            <textarea value={prompt} required maxLength={maxPromptLength} rows={3}
+              autoComplete="off" spellCheck={false} style={fieldStyle}
+              onChange={event => edit({
+                prompts: { ...draft.prompts, [key]: event.currentTarget.value },
+              })} />
+          </label>}
+        </div>;
+      })}
       <div>
-        <button className="btn small" type="button" disabled={hasMissingName} onClick={showJson}>
+        <button className="btn small" type="button" disabled={!canShowJson} onClick={showJson}>
           查看草稿 JSON
         </button>
       </div>

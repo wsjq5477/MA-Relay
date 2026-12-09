@@ -31,6 +31,17 @@ async function checkTeamAcceptanceReadiness(browser,url) {
   const evidenceItems={
     "evidence-ready":[delivery,verification],
     "evidence-wrong-id":[delivery,{...verification,reports:[{...verificationReport,targetArtifactId:"fixture-unrelated"}]}],
+    "evidence-wrong-version":[delivery,{
+      ...verification,reports:[{...verificationReport,targetVersion:"fixture-v2"}],
+    }],
+    "evidence-missing-fields":[
+      {...delivery,reports:[{...deliveryReport,artifact:{artifactId:" ",version:" ",reference:" "}}]},
+      {...verification,reports:[{
+        ...verificationReport,targetArtifactId:undefined,targetVersion:undefined,
+        evidenceReference:" ",accessConfirmed:false,
+      }]},
+    ],
+    "evidence-wrong-round":[{...delivery,round:2},{...verification,round:2}],
     "evidence-pending":[delivery,{
       ...verification,round:2,revision:2,currentReportId:nextReport.reportId,
       reports:[verificationReport,nextReport],
@@ -90,28 +101,53 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     const ready=verificationRow.getByText("当前版本的证据引用齐备，可供人工验收核对。",{exact:true});
     const candidate=verificationRow.getByText("候选结果，当前版本的原始证据待补齐或核对。",{exact:true});
 
+    const gaps=board.getByRole("list",{name:"当前复验证据缺项",exact:true});
+
     series="evidence-ready";
     await refresh.press("Enter");
     await expect(ready).toBeVisible();
     await expect(candidate).toHaveCount(0);
+    await expect(gaps).toHaveCount(0);
 
-    series="evidence-wrong-id";
-    await refresh.press("Enter");
-    await expect(candidate).toBeVisible();
-    await expect(ready).toHaveCount(0);
+    for(const [fixture,reasons] of [
+      ["evidence-wrong-id",["复验目标产物 ID 与当前交付产物不一致。"]],
+      ["evidence-wrong-version",["复验目标版本与当前交付产物版本不一致。"]],
+      ["evidence-missing-fields",[
+        "复验报告缺少目标产物 ID。",
+        "复验报告缺少目标版本。",
+        "复验报告缺少证据引用。",
+        "复验报告缺少明确的产物访问确认。",
+        "当前交付产物缺少引用。",
+        "当前交付产物缺少 ID。",
+        "当前交付产物缺少版本。",
+      ]],
+      ["evidence-wrong-round",[
+        "复验任务的当前报告不属于当前轮次。",
+        "原交付任务的当前报告不属于当前轮次。",
+      ]],
+    ]) {
+      series=fixture;
+      await refresh.press("Enter");
+      await expect(candidate).toBeVisible();
+      await expect(ready).toHaveCount(0);
+      await expect(gaps.getByRole("listitem")).toHaveText(reasons);
+    }
 
     series="evidence-pending";
     await refresh.press("Enter");
     await expect(candidate).toBeVisible();
     await expect(ready).toHaveCount(0);
+    await expect(gaps.getByRole("listitem")).toHaveText(["复验报告缺少证据引用。"]);
     await expect(verificationRow.getByText("待验收",{exact:true})).toBeVisible();
     await verificationRow.getByText("完整报告历史（2）",{exact:true}).press("Enter");
     await expect(verificationRow.getByText("证据：fixture:evidence",{exact:true})).toBeVisible();
+    await expect(gaps.getByRole("listitem")).toHaveText(["复验报告缺少证据引用。"]);
     await expect(ready).toHaveCount(0);
     series="stale";
     await refresh.press("Enter");
     await expect(status).toContainText("无法确认最新验收进度");
     await expect(candidate).toHaveCount(0);
+    await expect(gaps).toHaveCount(0);
     await expect(status.getByRole("list")).toHaveCount(0);
     await expect(locate).toHaveCount(0);
     await expect(followUp).toHaveCount(0);

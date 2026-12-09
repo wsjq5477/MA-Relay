@@ -18,36 +18,91 @@ function hasEvidenceText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function currentRoundReport(item: TeamWorkItem) {
+function resolveCurrentRoundReport(
+  item: TeamWorkItem,
+  label: "复验" | "原交付",
+  gaps: string[],
+) {
   const id = item.currentReportId;
-  if (!hasEvidenceText(id)) return undefined;
+  if (!hasEvidenceText(id)) {
+    gaps.push(`${label}任务缺少当前报告引用。`);
+    return undefined;
+  }
 
   const [report, duplicate] = item.reports.filter(entry => entry.reportId === id);
-  return !duplicate && report?.round === item.round ? report : undefined;
+  if (!report) {
+    gaps.push(`${label}任务的当前报告引用找不到对应记录。`);
+    return undefined;
+  }
+  if (duplicate) {
+    gaps.push(`${label}任务的当前报告引用对应多条记录。`);
+    return undefined;
+  }
+  if (report.round !== item.round) {
+    gaps.push(`${label}任务的当前报告不属于当前轮次。`);
+    return undefined;
+  }
+  return report;
 }
 
-function hasCurrentVerificationEvidence(
+function currentVerificationEvidenceGaps(
   item: TeamWorkItem,
   items: ReadonlyMap<string, TeamWorkItem[]>,
 ) {
-  if (!hasEvidenceText(item.sourceTaskId)) return false;
+  const gaps: string[] = [];
+  const verification = resolveCurrentRoundReport(item, "复验", gaps);
+  const targetArtifactId = verification?.targetArtifactId;
+  const targetVersion = verification?.targetVersion;
+  if (verification) {
+    if (verification.outcome !== "passed") gaps.push("当前轮复验报告未记录复验通过。");
+    if (!hasEvidenceText(targetArtifactId)) gaps.push("复验报告缺少目标产物 ID。");
+    if (!hasEvidenceText(targetVersion)) gaps.push("复验报告缺少目标版本。");
+    if (!hasEvidenceText(verification.evidenceReference)) gaps.push("复验报告缺少证据引用。");
+    if (verification.accessConfirmed !== true) gaps.push("复验报告缺少明确的产物访问确认。");
+  }
+
+  if (!hasEvidenceText(item.sourceTaskId)) {
+    gaps.push("复验任务缺少原交付任务引用。");
+    return gaps;
+  }
 
   const [source, duplicate] = items.get(item.sourceTaskId) ?? [];
-  if (duplicate || source?.kind !== "delivery") return false;
+  if (!source) {
+    gaps.push("原交付任务引用找不到对应记录。");
+    return gaps;
+  }
+  if (duplicate) {
+    gaps.push("原交付任务引用对应多条记录。");
+    return gaps;
+  }
+  if (source.kind !== "delivery") {
+    gaps.push("原交付任务引用指向的记录类型不符。");
+    return gaps;
+  }
 
-  const verification = currentRoundReport(item);
-  const delivery = currentRoundReport(source);
-  const artifact = delivery?.artifact;
-  return verification?.outcome === "passed" &&
-    delivery?.outcome === "submitted" &&
-    !!artifact &&
-    hasEvidenceText(artifact.reference) &&
-    hasEvidenceText(artifact.version) &&
-    hasEvidenceText(artifact.artifactId) &&
-    verification.targetArtifactId === artifact.artifactId &&
-    verification.targetVersion === artifact.version &&
-    hasEvidenceText(verification.evidenceReference) &&
-    verification.accessConfirmed === true;
+  const delivery = resolveCurrentRoundReport(source, "原交付", gaps);
+  if (!delivery) return gaps;
+  if (delivery.outcome !== "submitted") gaps.push("当前轮原交付报告未记录产物已提交。");
+
+  const artifact = delivery.artifact;
+  if (!artifact) {
+    gaps.push("当前轮原交付报告缺少产物记录。");
+    return gaps;
+  }
+
+  if (!hasEvidenceText(artifact.reference)) gaps.push("当前交付产物缺少引用。");
+  if (!hasEvidenceText(artifact.artifactId)) {
+    gaps.push("当前交付产物缺少 ID。");
+  } else if (hasEvidenceText(targetArtifactId) && targetArtifactId !== artifact.artifactId) {
+    gaps.push("复验目标产物 ID 与当前交付产物不一致。");
+  }
+  if (!hasEvidenceText(artifact.version)) {
+    gaps.push("当前交付产物缺少版本。");
+  } else if (hasEvidenceText(targetVersion) && targetVersion !== artifact.version) {
+    gaps.push("复验目标版本与当前交付产物版本不一致。");
+  }
+
+  return gaps;
 }
 
 function DependencyEvidence({ references, items }: { references: unknown; items: ReadonlyMap<string, TeamWorkItem[]> }) {
@@ -226,6 +281,12 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       const current = item.reports.find(r => r.reportId === item.currentReportId);
       const showVerificationReadiness = !stale && active && !context.acceptance &&
         item.kind === "verification" && item.state === "review" && current?.outcome === "passed";
+      let verificationGaps: string[] | null = null;
+      if (showVerificationReadiness) {
+        verificationGaps = isUniqueTarget(item)
+          ? currentVerificationEvidenceGaps(item, dependencyItems)
+          : ["复验任务标识无法唯一对应当前任务。"];
+      }
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);
       const canHandoff = target && (item.kind === 'delivery' ? item.state === 'review' && target.state === 'ready' : item.state === 'blocked');
       const native = context.members.find(a => a.agentId === item.ownerId)?.kind === 'native';
@@ -241,11 +302,14 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
         {current && <p>{outcomes[current.outcome]}{current.targetVersion ? ' · 版本 ' + current.targetVersion : ''}：{current.summary}</p>}
         {current?.evidenceReference && <p>证据引用：{current.evidenceReference} · {current.accessConfirmed ? '成员确认已取得产物' : '未确认取得产物'}</p>}
-        {showVerificationReadiness && <p className="team-meta">
-          {isUniqueTarget(item) && hasCurrentVerificationEvidence(item, dependencyItems)
+        {verificationGaps !== null && <>
+          <p className="team-meta">{verificationGaps.length === 0
             ? "当前版本的证据引用齐备，可供人工验收核对。"
-            : "候选结果，当前版本的原始证据待补齐或核对。"}
-        </p>}
+            : "候选结果，当前版本的原始证据待补齐或核对。"}</p>
+          {verificationGaps.length > 0 && <ul className="team-meta" aria-label="当前复验证据缺项">
+            {verificationGaps.map(gap => <li key={gap}>{gap}</li>)}
+          </ul>}
+        </>}
         {!policyOnly&&<div className="team-actions">
           <button className="btn small" disabled={disabled || !active || item.state !== 'review'} onClick={() => { const summary = prompt('核对当前版本、复验报告和原执行后，填写验收说明：'); if (summary?.trim()) void act('team.acceptTask', {runId,workItemId:item.workItemId,expectedRevision:item.revision,summary}); }}>验收此项</button>
           {item.state === 'blocked' && <button className="btn small" disabled={disabled || !active} onClick={() => void act('team.retryTask',{runId,workItemId:item.workItemId,expectedRevision:item.revision})}>安排重试本项</button>}
