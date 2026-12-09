@@ -45,6 +45,8 @@ async function checkMemoryManifestPreview(browser,url){
    assert.deepEqual(await json.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,expected.length]);
   }
   await expect(status).toBeEmpty();
+  const comparison = example.getByRole("region", {name:"清单协议对照", exact:true});
+  await expect(comparison).toHaveCount(0);
   const exampleBeforeLoad=await json.inputValue();
   const disclosure = box.getByText("查看接入准备与最少工具", {exact:true});
   const readiness = box.getByRole("region", {name:"提供方接入前准备", exact:true});
@@ -58,6 +60,14 @@ async function checkMemoryManifestPreview(browser,url){
 
   await load(raw.padEnd(4096));
   await expect(status).toContainText("实际安装状态未知");
+  await expect(status).toContainText("当前能力与授权状态未知");
+  await expect(comparison.locator("dd")).toHaveText(["Basic Memory 专用接入", "可移植适配器接入"]);
+  await expect(comparison).toContainText("声明协议与示例不同。");
+  await expect(comparison).not.toContainText(/fixture-memory|1\.2\.3|PRIVATE|private-name/);
+  await format.selectOption("basic-memory-v1");
+  await expect(comparison.locator("dd")).toHaveText(["Basic Memory 专用接入", "Basic Memory 专用接入"]);
+  await expect(comparison).toContainText("声明协议与示例一致。");
+  await format.selectOption("agentbridge-memory-v1");
   await expect(picked).toContainText("basic-memory-v1");
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
@@ -81,6 +91,8 @@ async function checkMemoryManifestPreview(browser,url){
   await load(JSON.stringify(replacement,null,2),"new-private-name.synthetic.json");
   await expect(box).toContainText("replacement-memory");
   await expect(picked).toContainText("agentbridge-memory-v1");
+  await expect(comparison.locator("dd")).toHaveText(["可移植适配器接入", "可移植适配器接入"]);
+  await expect(comparison).toContainText("声明协议与示例一致。");
   await expect(picked).not.toContainText(/fixture-memory|basic-memory-v1/);
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
@@ -97,6 +109,7 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(status).toContainText("无法预览");
   await expect(picked).toHaveCount(0);
   await expect(disclosure).toHaveCount(0);
+  await expect(comparison).toHaveCount(0);
   await load(raw);
   await expect(box).toContainText("fixture-memory");
   await load(JSON.stringify({...value,command:"PRIVATE-COMMAND"}));
@@ -110,6 +123,7 @@ async function checkMemoryManifestPreview(browser,url){
   await load(raw.padEnd(4097));
   await expect(status).toContainText("超过 4 KiB");
   await expect(disclosure).toHaveCount(0);
+  await expect(comparison).toHaveCount(0);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

@@ -8,6 +8,11 @@ type Protocol = (typeof protocols)[number];
 type Preview = { id: string; version: string; protocol: Protocol };
 type State = (Preview & { selection: number }) | "reading" | "oversize" | "invalid" | null;
 
+const protocolRoles = {
+  "basic-memory-v1": "Basic Memory 专用接入",
+  "agentbridge-memory-v1": "可移植适配器接入",
+} satisfies Record<Protocol, string>;
+
 const useCases = [
   ["lookup", "查找（搜索和读取）"],
   ["contribution", "贡献（写入）"],
@@ -103,7 +108,7 @@ export default function MemoryManifestPreview() {
   const status = state === "reading" ? "正在读取本地清单。"
     : state === "oversize" ? "文件超过 4 KiB，未读取内容。"
     : state === "invalid" ? "无法预览：清单不符合支持的格式。"
-    : preview ? "本次预览未安装或验证提供方。实际安装状态未知。"
+    : preview ? "本次仅校验清单格式。实际安装状态未知，当前能力与授权状态未知。"
     : "";
 
   return (
@@ -126,6 +131,19 @@ export default function MemoryManifestPreview() {
                 {protocols.map(protocol => <option key={protocol}>{protocol}</option>)}
               </select>
             </label>
+            {preview && (
+              <section aria-label="清单协议对照">
+                <dl>
+                  <dt>当前清单的协议角色</dt>
+                  <dd>{protocolRoles[preview.protocol]}</dd>
+                  <dt>所选示例的协议角色</dt>
+                  <dd>{protocolRoles[exampleProtocol]}</dd>
+                </dl>
+                <p>{preview.protocol === exampleProtocol
+                  ? "声明协议与示例一致。"
+                  : "声明协议与示例不同。"}</p>
+              </section>
+            )}
             <textarea
               ref={example}
               aria-label="示例 JSON"

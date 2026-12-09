@@ -6,7 +6,7 @@ async function checkInventoryAdapterView(browser,url){
  const a=machine("adapter-a","Adapter machine A"),b=machine("adapter-b","Adapter machine B");
  const n=(m,id,name,adapter,status="connected")=>({machineId:m.machineId,nodeId:id,name,adapter,status,
   online:true,connected:status==="connected",executionSupported:true,healthy:true,available:true,busy:false});
- const rows=[n(a,"a-c","Codex on A","codex"),n(a,"a-d","DSH on A","dsh","needs_check"),n(b,"b-c","Codex on B","codex"),n(b,"b-u","Unknown on B",undefined)];
+ const rows=[n(a,"Exact-A","Codex on A","codex"),n(a,"exact-a","DSH on A","dsh","needs_check"),n(b,"Exact-A-plus","Codex on B","codex"),n(b,"b-u","Unknown on B",undefined)];
  const unexpected=[],errors=[];
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -41,6 +41,23 @@ async function checkInventoryAdapterView(browser,url){
   await filter.selectOption("unknown");
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText("Unknown on B");
+  await filter.selectOption({label:"全部适配器"});
+  await search.fill("Machine-ID:adapter-a");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.filter({hasText:"Codex on B"})).toHaveCount(0);
+  await search.fill("agent-id:Exact-A");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Codex on A");
+  await search.fill("agent-id:exact-a");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("DSH on A");
+  await filter.selectOption("adapter:codex");
+  await expect(cards).toHaveCount(0);
+  await search.fill("agent-id:");
+  await expect(cards).toHaveCount(0);
+  await search.fill("Codex on B");
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Codex on B");
   assert.ok(await filter.evaluate(el=>el.getBoundingClientRect().right <= innerWidth));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

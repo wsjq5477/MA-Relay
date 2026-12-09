@@ -226,7 +226,10 @@ export default function MachineInventory(props: Props) {
       document.removeEventListener("keydown", closeOnEscape);
     };
   }, []);
-  const query = located ? "" : props.query.trim().toLocaleLowerCase();
+  const search = located ? "" : props.query.trim();
+  const query = search.toLocaleLowerCase();
+  const [, identifierPrefix, identifier] = /^(machine-id|agent-id):\s*(.*)$/i.exec(search) ?? [];
+  const identifierKind = identifierPrefix?.toLowerCase();
   const machines = useMemo(
     () => props.machines.filter((machine) => !machine.removed),
     [props.machines],
@@ -287,14 +290,17 @@ export default function MachineInventory(props: Props) {
     .map((machine) => {
       const owned = ownedByMachine.get(machine.machineId) ?? [];
       const matchesMachine =
-        !query ||
-        [
-          machine.name,
-          machineKind(machine),
-          machine.platform,
-          machine.host,
-          machine.distribution,
-        ].some((value) => value?.toLocaleLowerCase().includes(query));
+        identifierKind === "machine-id"
+          ? machine.machineId === identifier
+          : !identifierKind &&
+            (!query ||
+              [
+                machine.name,
+                machineKind(machine),
+                machine.platform,
+                machine.host,
+                machine.distribution,
+              ].some((value) => value?.toLocaleLowerCase().includes(query)));
       const scoped = owned
         .filter((node) => {
           if (located) return node.machineId === located.machineId && node.nodeId === located.nodeId;
@@ -304,11 +310,12 @@ export default function MachineInventory(props: Props) {
             return false;
           }
 
-          return (
-            matchesMachine ||
-            [node.name, aliasFor(node), adapter.id, adapter.label, node.version, node.executable]
-              .some((value) => value?.toLocaleLowerCase().includes(query))
-          );
+          if (matchesMachine) return true;
+          if (identifierKind) {
+            return identifierKind === "agent-id" && node.nodeId === identifier;
+          }
+          return [node.name, aliasFor(node), adapter.id, adapter.label, node.version, node.executable]
+            .some((value) => value?.toLocaleLowerCase().includes(query));
         })
         .map((node) => ({ node, state: nodeState(node) }));
       const sshState = machine.connectionState || machine.stage;
@@ -455,7 +462,7 @@ export default function MachineInventory(props: Props) {
           </h2>
           <p>
             {noSearchMatches
-              ? "试试机器名称、Agent 名称或安装位置。"
+              ? <><span>试试机器名称、Agent 名称或安装位置。</span> 按 ID 查找时，在 ID 前加 <code>machine-id:</code> 或 <code>agent-id:</code>。</>
               : attentionOnly
                 ? "选择“全部状态”可清除状态筛选。"
                 : "本机工具会在扫描后出现在这里，也可以添加一台 Linux 机器。"}

@@ -983,6 +983,7 @@ async function checkSnapshotFreshness() {
       "Initial poll failure, stale machine/task rows and retained pending records, and recovery using read-only preview requests",
     );
   } finally {
+    await readPage.unrouteAll({ behavior: 'wait' });
     await readPage.close();
   }
 }
