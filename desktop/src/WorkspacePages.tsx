@@ -157,6 +157,7 @@ function TaskStatus({ task }: { task: Task }) {
 }
 
 export interface TasksPageProps extends SourceProps {
+  auditHeadingRef?: RefObject<HTMLHeadingElement | null>;
   tasks: Task[];
   scope?: ReactNode;
   onOpen: (task: Task) => void;
@@ -198,7 +199,7 @@ function auditGroup(task: Task): Exclude<ExecutionAuditStatus, "all"> {
   return "active";
 }
 
-function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditControls }: TasksPageProps) {
+function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditControls, auditHeadingRef }: TasksPageProps) {
   const [localSearch, setLocalSearch] = useState("");
   const [localFilter, setLocalFilter] = useState<ExecutionAuditStatus>("all");
   const directory = auditControls?.directory ?? "";
@@ -298,7 +299,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   return (
     <section className="workspace-page execution-audit">
       <div className="page-heading workspace-page-heading audit-heading">
-        <h1>执行审计</h1>
+        <h1 ref={auditHeadingRef} tabIndex={auditHeadingRef ? -1 : undefined}>执行审计</h1>
         <SearchField inputRef={searchInput} value={search} onChange={changeSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
       </div>
       <div className="workspace-audit-controls">

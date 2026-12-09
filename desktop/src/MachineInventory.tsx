@@ -64,6 +64,7 @@ interface Props {
   addAgent: (machine: Machine) => void;
   machineAction: (machine: Machine, action: MachineAction, returnFocus?: HTMLElement) => void;
   openSettings?: () => void;
+  openAgentAudit?: (node: AgentNode, machineName: string) => void;
   configure?: (node: AgentNode) => void;
 }
 
@@ -730,6 +731,10 @@ export default function MachineInventory(props: Props) {
                             <MoreHorizontal size={18} />
                           </summary>
                           <div className="inventory-menu-content">
+                            {props.openAgentAudit && node.machineId && node.nodeId && <button
+                              type="button" onClick={() => props.openAgentAudit?.(node, machine.name)}>
+                              查看该 Agent 的执行审计
+                            </button>}
                             {!showConfigure && props.configure && (
                               <button onClick={() => props.configure?.(node)}><Pencil size={14} />配置</button>
                             )}

@@ -1487,3 +1487,13 @@
 .workbench .inventory-configure {
   color: var(--secondary);
 }
+
+.workbench .audit-agent-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.workbench .audit-agent-scope .text-btn { text-decoration: underline; text-underline-offset: 2px; }

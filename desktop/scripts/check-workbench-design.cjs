@@ -21,6 +21,7 @@ const { checkAuditTimeRange } = require("./check-audit-time-range.cjs");
 const { checkTeamTaskQuickFind } = require("./check-team-task-quick-find.cjs");
 const { checkAgentCapabilityComparison } = require("./check-agent-capability-comparison.cjs");
 const { checkAuditConversationReference } = require("./check-audit-conversation-reference.cjs");
+const { checkAgentAuditScope } = require("./check-agent-audit-scope.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -1254,6 +1255,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkInventoryAdapterView(browser, preview.url);
     await checkAgentCapabilityComparison(browser, preview.url);
     await checkAuditConversationReference(browser, preview.url);
+    await checkAgentAuditScope(browser, preview.url);
+    report.checks.push("Agent entry scopes original task receipts to recorded machine and node, without automatic reads or writes");
     report.checks.push("Audit session reference prioritizes exact sources, copies the selected ID and preserves manual fallback");
     report.checks.push("Agent capability comparison keeps machine scope, source uncertainty and keyboard independence");
     await checkAuditPresets(browser, preview.url);

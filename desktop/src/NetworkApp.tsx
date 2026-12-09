@@ -201,6 +201,15 @@ export default function NetworkApp() {
     : initialWorkspaceView(data.directory);
   if (view !== storedView) setWorkspaceView(view);
   const { machineFilter, machineQuery, showChecks } = view;
+  const [agentAudit, setAgentAudit] = useState<{ directory: string; machineId: string; nodeId: string; label: string } | null>(null);
+  const agentScope = page === "board" && agentAudit?.directory === data.directory ? agentAudit : null;
+  const taskAuditHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (agentAudit && (page !== "board" || agentAudit.directory !== data.directory)) setAgentAudit(null);
+  }, [agentAudit, page, data.directory]);
+  useEffect(() => {
+    if (agentScope) taskAuditHeading.current?.focus();
+  }, [agentScope]);
   function updateWorkspaceView(controls: Partial<Omit<WorkspaceView, "directory">>) {
     setWorkspaceView(previous => previous.directory === data.directory
       ? { ...previous, ...controls }
@@ -746,6 +755,9 @@ export default function NetworkApp() {
       !t.verification &&
       (machineFilter === "all" || t.machineId === machineFilter),
   ), [data.tasks, machineFilter]);
+  const auditTasks = useMemo(() => agentScope ? visibleTasks.filter(task =>
+    task.machineId === agentScope.machineId && task.nodeId === agentScope.nodeId
+  ) : visibleTasks, [visibleTasks, agentScope]);
   const running = data.tasks.filter(
     (t) =>
       !t.verification && ["queued", "accepted", "running"].includes(t.status),
@@ -1042,6 +1054,10 @@ export default function NetworkApp() {
                   directory={data.directory}
                   openSettings={() => showSettings('recovery')}
                   configure={configureAgent}
+                  openAgentAudit={(node, name) => {
+                    setAgentAudit({ directory: data.directory, machineId: node.machineId, nodeId: node.nodeId, label: name + " / " + node.name });
+                    setPage("board");
+                  }}
                   machines={machines}
                   nodes={nodes}
                   relation={relationship}
@@ -1148,15 +1164,24 @@ export default function NetworkApp() {
       )}
       {snapshotReady && page === "board" && (
         <TasksPage
-          scope={filters}
-          tasks={visibleTasks}
+          auditHeadingRef={taskAuditHeading}
+          scope={<>{filters}{agentScope && <div className="audit-agent-scope">
+            <span>仅查看此 Agent：{agentScope.label}</span>
+            <button className="text-btn" type="button" onClick={() => {
+              setAgentAudit(null);
+              taskAuditHeading.current?.focus();
+            }}>移除 Agent 筛选</button>
+          </div>}</>}
+          tasks={auditTasks}
           machineName={machineName}
-          nodeFor={nodeFor}
+          nodeFor={agentScope ? () => allNodes.find(node =>
+            node.machineId === agentScope.machineId && node.nodeId === agentScope.nodeId
+          ) : nodeFor}
           onOpen={(t) => void openTask(t)}
           auditOnly
           auditControls={{
             directory: data.directory,
-            presets: data.directory ? (
+            presets: data.directory && !agentScope ? (
               <AuditPresetControls
                 key={data.directory}
                 directory={data.directory}
