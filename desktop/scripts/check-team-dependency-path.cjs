@@ -1,0 +1,50 @@
+const assert=require("node:assert/strict");
+const {expect}=require("../node_modules/@playwright/test");
+async function checkTeamDependencyPath(browser,url){
+ const origin=new URL(url).origin,page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
+ const member={agentId:"dependency-path-member",entryKey:"path-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"看依赖",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
+ const run={runId:"dependency-path-run",teamId:"dependency-path-team",name:"依赖路径测试",goal:"核对",acceptance:"完成",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
+ const item=(id,title,state,dependsOn=[])=>({workItemId:id,title,state,description:"合成",ownerId:member.agentId,kind:"delivery",dependsOn,revision:1,round:1,reports:[]});
+ const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done"]);
+ const base=[root,item("prepare","准备阶段","waiting",["compile"]),item("compile","编译产物","blocked"),item("done","已经验收","completed",["must-not-be-visited"]),
+  item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"])];
+ const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false;
+ try{
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   if(u.pathname!=="/rpc")return route.continue();
+   const {method,params={}}=req.postDataJSON();let result;
+   if(method==="snapshot")result={directory:d,configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
+   if(method==="preview.preferences")result={directory:d,platform:"win32",theme:"dark",distribution:""};
+   if(method==="graphPending")result=[];
+   if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
+   if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
+   if(method==="team.refresh"&&params.runId===run.runId){
+    if(outage)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
+    result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:base,handoffGrants:[],handoffs:[],acceptance:null};
+   }
+   if(result!==undefined)return route.fulfill({json:{ok:true,result}});
+   unexpected.push(method+":"+params.op);return route.abort();
+  });
+  await page.goto(url);
+  await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
+  await page.getByRole("combobox",{name:"当前工作",exact:true}).selectOption(run.runId);
+  await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
+  await page.getByLabel("任务：交付目标",{exact:true}).getByText("追踪未完成的依赖路径",{exact:true}).press("Enter");
+  const view=page.getByRole("region",{name:"依赖路径",exact:true});
+  await expect(view).toContainText("准备阶段");
+  await expect(view).toContainText("编译产物");
+  await expect(view).toContainText("依赖未找到");
+  await expect(view).toContainText("依赖记录重复");
+  await expect(view).toContainText("依赖循环");
+  await expect(view).not.toContainText(/must-not-be-visited|重复一|重复二/);
+  assert.ok(await view.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  outage=true;
+  await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
+  await expect(view).toContainText("当前工作未重新核对");
+  await expect(view).not.toContainText("编译产物");
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+}
+module.exports={checkTeamDependencyPath};

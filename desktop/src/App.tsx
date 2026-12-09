@@ -1,3 +1,4 @@
+import TaskStageReceipt, { stageDurationReceipt } from "./TaskStageReceipt";
 import { formatExecutionAuditReceipt } from "./audit-receipt";
 import { timelineMilestones } from "./task-timeline-milestones";
 import { observedTimelineSpans, formatObservedSpan } from "./task-timeline-observed-spans";
@@ -2629,7 +2630,7 @@ function timelineRows(
 
 const TIMELINE_PAGE_SIZE = 200;
 
-function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
+function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullable<Task["events"]>; allowStageReceipt?: boolean }) {
   const [filter, setFilter] = useState<TimelineFilter>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -2644,6 +2645,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
   const eventList = useRef<HTMLDivElement>(null);
   const milestones = useMemo(() => timelineMilestones(rows), [rows]);
   const observedSpans = useMemo(() => observedTimelineSpans(events), [events]);
+  const stageReceipt = allowStageReceipt ? stageDurationReceipt(observedSpans) : null;
   function focusEvent(seq: number) {
     const row = Array.from(eventList.current?.querySelectorAll<HTMLElement>("[data-timeline-seq]") ?? [])
       .find(element => element.dataset.timelineSeq === String(seq));
@@ -2749,6 +2751,7 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
         <summary>已记录的阶段间隔</summary>
         <p>只计算原事件时间之间的间隔，不代表实际运行或计费时长。</p>
         <dl>{observedSpans.map(span => <div key={span.name}><dt>{span.name}</dt><dd>{formatObservedSpan(span.millis)}</dd></div>)}</dl>
+        {stageReceipt && <TaskStageReceipt text={stageReceipt} />}
       </details>}
       {milestones.length > 0 && <div className="task-timeline-controls" role="group" aria-label="执行里程碑">
         {milestones.map(({ index, label, seq }) => <button type="button" key={seq} className="btn small"
@@ -3283,8 +3286,10 @@ export function TaskDetail({
             </div>
           ) : (
             <TaskTimeline
-              key={JSON.stringify([task.machineId, task.taskId, task.executionId])}
+              key={JSON.stringify([task.machineId, task.taskId, task.executionId, task.requestId])}
               events={events}
+              allowStageReceipt={!!auditOnly && !retained && !task.historical && !!task.machineId && !!task.executionId && !!originalRequestId
+                && readState?.status === "ready" && readState.id === task.taskId && readState.machineId === task.machineId}
             />
           )}
           <details className="technical-details">

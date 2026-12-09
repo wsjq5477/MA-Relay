@@ -1,3 +1,4 @@
+import TeamDependencyPath from "./TeamDependencyPath";
 import TeamAcceptanceReceipt, { teamAcceptanceReceipt } from "./TeamAcceptanceReceipt";
 import { useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -129,6 +130,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         }}>{item.title}</h3><strong>{states[item.state] || item.state}</strong></div>
         <small>{name(item.ownerId)} · {item.kind === 'delivery' ? '交付' : '独立复验'} · 第 {item.round} 轮 · 修订 {item.revision}</small>
         <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>
+        <TeamDependencyPath root={item} items={dependencyItems} stale={stale} />
         {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
         {current && <p>{outcomes[current.outcome]}{current.targetVersion ? ' · 版本 ' + current.targetVersion : ''}：{current.summary}</p>}
         {current?.evidenceReference && <p>证据引用：{current.evidenceReference} · {current.accessConfirmed ? '成员确认已取得产物' : '未确认取得产物'}</p>}

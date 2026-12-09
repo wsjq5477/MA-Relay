@@ -1553,3 +1553,7 @@
 .settings-local-inspection form { display: grid; justify-items: start; gap: 7px; min-width: 0; }
 .settings-local-inspection label { display: block; }
 .settings-local-inspection input, .settings-local-inspection textarea { display: block; width: 100%; max-width: 100%; min-width: 0; }
+
+.task-stage-receipt { min-width: 0; margin-block-start: 7px; }
+.task-stage-receipt details { margin-block-start: 4px; }
+.task-stage-receipt textarea { display: block; width: 100%; max-width: 100%; min-width: 0; }

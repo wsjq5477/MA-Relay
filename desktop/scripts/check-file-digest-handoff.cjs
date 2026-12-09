@@ -1,0 +1,77 @@
+const assert=require("node:assert/strict");
+const {createHash}=require("node:crypto");
+const {expect}=require("../node_modules/@playwright/test");
+async function checkFileDigestHandoff(browser,url) {
+ const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
+ const origin=new URL(url).origin, unexpected=[], errors=[];
+ const d="E:\\Synthetic-Binary-Verify",member={agentId:"checksum-member",entryKey:"checksum-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
+ const run={runId:"checksum-run",teamId:"checksum-team",name:"本机校验",goal:"合成目标",acceptance:"条件",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
+ const truth=Buffer.from([0,255,34,3,27]),hash=createHash("sha256").update(truth).digest("hex");
+ const f=(buffer)=>({name:"synthetic.bin",mimeType:"application/octet-stream",buffer});
+ try{
+  page.on("pageerror",err=>errors.push(err.message));
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   if(u.pathname!=="/rpc")return route.continue();
+   const {method,params={}}=req.postDataJSON();let result;
+   if(method==="preview.preferences")result={directory:d,platform:"win32",theme:"dark",distribution:""};
+   if(method==="snapshot")result={directory:d,configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
+   if(method==="graphPending")result=[];
+   if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
+   if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
+   if(method==="team.refresh"&&params.runId===run.runId)result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
+   if(result!==undefined)return route.fulfill({json:{ok:true,result}});
+   unexpected.push(method+":"+params.op);return route.abort();
+  });
+  await page.addInitScript(()=>{
+   const digest=crypto.subtle.digest.bind(crypto.subtle);
+   window.testDigestHold=false;window.digestClipboard=[];window.digestClipboardFail=false;
+   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{if(window.digestClipboardFail)throw Error("fixture");window.digestClipboard.push(text);}}});
+   Object.defineProperty(crypto.subtle,"digest",{configurable:true,value:async (...args)=>{
+    if(window.testDigestHold){await new Promise(resolve=>{window.releaseTestDigest=resolve;});}
+    return digest(...args);
+   }});
+  });
+  await page.goto(url);
+  await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
+  await page.getByRole("combobox",{name:"当前工作",exact:true}).selectOption(run.runId);
+  await page.getByText("核对本机文件 SHA-256",{exact:true}).press("Enter");
+  const region=page.getByRole("region",{name:"本机文件校验",exact:true});
+  const digest=region.getByRole("textbox",{name:"预期 SHA-256",exact:true});
+  const file=region.getByLabel("选择本机文件",{exact:true});
+  const compute=region.getByRole("button",{name:"计算 SHA-256",exact:true});
+  const copy=region.getByRole("button",{name:"复制 SHA-256",exact:true});
+  const output=region.getByRole("textbox",{name:"计算得到的 SHA-256",exact:true});
+  await expect(compute).toBeDisabled();
+  await file.setInputFiles(f(truth));
+  await expect(output).toHaveCount(0);
+  await compute.press("Enter");
+  await expect(output).toHaveValue(hash);
+  assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[]);
+  await copy.press("Enter");
+  assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[hash]);
+  await page.evaluate(()=>{window.digestClipboardFail=true});
+  await copy.press("Enter");
+  await expect(output).toBeFocused();
+  await expect(region).toContainText("可以手动复制校验值");
+  await page.evaluate(()=>{window.testDigestHold=true;});
+  await compute.press("Enter");
+  await expect.poll(()=>page.evaluate(()=>!!window.releaseTestDigest)).toBe(true);
+  await file.setInputFiles(f(Buffer.from([0,1,2])));
+  await expect(output).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+  await page.evaluate(()=>{window.testDigestHold=false;window.releaseTestDigest();});
+  await expect(compute).toBeEnabled();
+  await compute.press("Enter");
+  await expect(output).toHaveValue(createHash("sha256").update(Buffer.from([0,1,2])).digest("hex"));
+  await page.getByText("核对本机文件 SHA-256",{exact:true}).press("Enter");
+  await page.getByText("核对本机文件 SHA-256",{exact:true}).press("Enter");
+  await expect(output).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[hash]);
+  assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+}
+module.exports={checkFileDigestHandoff};
