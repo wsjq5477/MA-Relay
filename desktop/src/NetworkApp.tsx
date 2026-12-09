@@ -1305,7 +1305,6 @@ export default function NetworkApp() {
                     .then((ok) => {
                       if (ok) {
                         setMachineDialog(null);
-                        setMachineFilter("all");
                       }
                     })
                 }
