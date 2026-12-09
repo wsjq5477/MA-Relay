@@ -22,6 +22,7 @@ async function checkMcpRecoveryPlan(browser, url) {
         facts.config = "absent"; facts.nativeLoad = "unknown"; facts.connection = "unknown";
         facts.tools = "unknown"; facts.authorization = "unknown";
       }
+      if (mode === "revoked") { facts.authorization = "revoked"; facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; }
       if (mode === "blocked") { facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; facts.tools = "unavailable"; }
       const status = {
         nodeId: params.nodeId, adapter: params.adapter, configPath: "E:/Private-fixture/token.toml",
@@ -52,6 +53,9 @@ async function checkMcpRecoveryPlan(browser, url) {
     await expect(plan).not.toContainText("fixture private");
     await expect(plan).not.toContainText("E:/Private");
     assert.ok(await plan.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await change("revoked");
+    await expect(plan.getByRole("listitem")).toHaveCount(1);
+    await expect(plan.getByRole("listitem").first()).toContainText("核对该连接的授权");
     await change("stale");
     await expect(plan).toContainText(/过期|没有当前|未验证/);
     await expect(plan).not.toContainText(/已断开|未加载/);

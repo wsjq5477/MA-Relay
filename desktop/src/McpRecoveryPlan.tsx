@@ -5,7 +5,6 @@ type Step = { id: string; text: string };
 function stepsFor(status: McpStatus, now: number): Step[] {
   const view = mcpConnectionView(status, now);
   const { facts } = view;
-  if (view.summary === "ready") return [];
   if (status.nativeTargetChanged) return [{ id: "target", text: "先核对原生配置目标；旧目标的加载和握手不能用于当前目标。" }];
   if (status.nativeSupport === false || facts.config === "unsupported") return [
     { id: "unsupported", text: "Bridge 无法管理此原生配置；请在原生客户端确认是否支持手动接入。" },
@@ -18,24 +17,26 @@ function stepsFor(status: McpStatus, now: number): Step[] {
       : "先核对原生客户端里的 Bridge MCP 配置；当前没有可验证的配置记录。" },
   ];
 
+  if (view.summary === "ready" && status.nativeProbeSupported !== false) return [];
   const steps: Step[] = [];
   if (facts.authorization !== "valid") steps.push({ id: "authorization", text: "核对该连接的授权；在授权有效前，不要用工具列表推断接入成功。" });
+  if (facts.authorization === "revoked") return steps;
   if (status.nativeProbeSupported === false || facts.nativeLoad === "unsupported") {
     steps.push({ id: "native", text: "Bridge 不支持此 Agent 的原生验证；请在原生客户端手动核对加载与连接。" });
     return steps;
   }
   const observedAt = Date.parse(view.observedAt || "");
   const expired = status.evidence?.observation?.freshness === "stale"
-    || (Number.isFinite(observedAt) && now >= observedAt && now - observedAt > MCP_OBSERVATION_TTL);
+    || (status.evidence?.observation?.freshness === "current" && Number.isFinite(observedAt) && now >= observedAt && now - observedAt > MCP_OBSERVATION_TTL);
   if (!view.fresh) steps.push({ id: "freshness", text: expired
     ? "原生观测已过期；请在原生客户端重新核对加载和握手，不能把旧结果当成当前状态。"
     : "没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。" });
   else {
     if (facts.nativeLoad !== "loaded") steps.push({ id: "load", text: "在原生客户端重新加载配置，并核对是否列出 Bridge MCP。" });
-    if (facts.connection !== "connected" && facts.authorization !== "revoked")
+    if (facts.connection !== "connected")
       steps.push({ id: "handshake", text: "确认加载后，在原生客户端核对 Bridge MCP 的握手状态。" });
   }
-  if (view.fresh && facts.connection === "connected" && facts.authorization === "valid" && facts.tools !== "available")
+  if (view.fresh && facts.nativeLoad === "loaded" && facts.connection === "connected" && facts.authorization === "valid" && facts.tools !== "available")
     steps.push({ id: "tools", text: "握手后核对原生客户端的工具列表；Bridge 服务端的工具目录不代表 Agent 可用。" });
   return steps;
 }
