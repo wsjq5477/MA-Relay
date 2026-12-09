@@ -1,6 +1,8 @@
+import WorkflowDraftBuilder from "./WorkflowDraftBuilder";
 import { useRef, useState } from "react";
 import {
   previewWorkflowRecipe,
+  compareWorkflowRecipeDataflow,
   workflowRecipeStarterJson,
   WorkflowRecipeValidationError,
   type WorkflowRecipeInvalidReason,
@@ -45,7 +47,12 @@ function display(value: Step[keyof Step]) {
   return outputNames[value];
 }
 
+function displaySource(position: number | undefined) {
+  return position === undefined ? "未声明" : `第 ${position} 步`;
+}
+
 function compare(before: Preview, after: Preview) {
+  const dataflowChanges = compareWorkflowRecipeDataflow(before, after);
   return Array.from({ length: Math.max(before.stepCount, after.stepCount) })
     .flatMap((_, index) => {
       const oldStep = before.stepShapes[index];
@@ -56,6 +63,9 @@ function compare(before: Preview, after: Preview) {
       const changes = fields
         .filter(field => oldStep[field] !== newStep[field])
         .map(field => `${labels[field]}（${display(oldStep[field])} → ${display(newStep[field])}）`);
+      for (const { role, oldSource, newSource } of dataflowChanges[index] ?? []) {
+        changes.push(edgeNames[role]+"（"+displaySource(oldSource)+" → "+displaySource(newSource)+"）");
+      }
       return changes.length ? [`${position} ${changes.join("、")}`] : [];
     });
 }
@@ -252,5 +262,6 @@ export default function WorkflowRecipePreview() {
         </section>)}
       </section>}
     </section>
+    <WorkflowDraftBuilder />
   </details>;
 }

@@ -222,6 +222,18 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(box.getByRole("list",{name:"步骤位置差异"})).toContainText("第 1 步 事前审查（无 → 有）");
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(next).toHaveValue("");
+  const producers={...value,steps:[
+    value.steps[0],
+    {...value.steps[0],id:"second-source",name:"SECRET-SECOND"},
+    value.steps[1],
+    value.steps[2],
+  ]};
+  await paste(JSON.stringify(producers),input);
+  await paste(JSON.stringify({...producers,steps:[producers.steps[1],producers.steps[0],...producers.steps.slice(2)]}),next);
+  await expect(difference).toContainText("1 个步骤位置有差异");
+  await expect(box.getByRole("list",{name:"步骤位置差异"})).toContainText("第 3 步 产物引用（第 1 步 → 第 2 步）");
+  await expect(box).not.toContainText(/SECRET-|alpha|beta/);
+  await paste(valid,input);
   const wrongRole={...value,roles:[...value.roles,{id:"other",name:"SECRET-OTHER",binding:"team"}],
     steps:value.steps.map((row,i)=>i===2?{...row,role:"other"}:row)};
   await paste(JSON.stringify(wrongRole),next);
@@ -332,4 +344,99 @@ async function checkWorkflowFilePreview(browser,url) {
   await expect(box).not.toContainText(/PRIVATE-|OLD-PENDING|invalid delayed/);
  });
 }
-module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview};
+async function checkWorkflowDraftBuilder(browser, url) {
+ await settingsFixture(browser, url, async page => {
+  assert.equal(page.viewportSize().width, 390);
+  await page.getByText("预览工作流定义", {exact:true}).press("Enter");
+  const preview = page.getByRole("region", {name:"工作流离线预览", exact:true});
+  const compared = {
+   schemaVersion: 1, id: "comparison-fixture", name: "对比用例", version: "1",
+   inputs: [], roles: [{id:"author", name:"编写者", binding:"invoker"}],
+   steps: [{id:"write", name:"写摘要", role:"author", prompt:"概括条目。", output:"text"}],
+  };
+  async function loadComparedFile(side, recipe) {
+   const pane = preview.getByRole("group", {name:side, exact:true});
+   await pane.locator("input[type=file]").setInputFiles({
+    name: `${side}.json`, mimeType:"application/json", buffer:Buffer.from(JSON.stringify(recipe)),
+   });
+   await expect(pane.getByRole("status")).toContainText("结构已预览");
+  }
+  await loadComparedFile("旧版", compared);
+  await loadComparedFile("新版", {
+   ...compared, steps: [{...compared.steps[0], reviewBefore:true}],
+  });
+  const changes = preview.getByRole("list", {name:"步骤位置差异", exact:true});
+  await expect(changes.getByRole("listitem")).toHaveText("第 1 步 事前审查（无 → 有）");
+  const beforeComparison = await changes.innerText();
+
+  await page.getByText("编写两步工作流草稿", {exact:true}).press("Enter");
+  const draft = page.getByRole("region", {name:"离线工作流草稿", exact:true});
+  const textbox = name => draft.getByRole("textbox", {name, exact:true});
+  const output = textbox("草稿 JSON（只读）");
+  const show = draft.getByRole("button", {name:"查看草稿 JSON", exact:true});
+  const workflow = textbox("工作流名称");
+  const second = textbox("第二步名称");
+  const workflowName = '交接 "稿" <b>🧪</b>';
+  const secondName = "核".repeat(160);
+  await expect(show).toBeDisabled();
+  await expect(output).toHaveCount(0);
+  await textbox("负责人角色名称").fill(" 材料负责人 ");
+  await textbox("第一步名称").fill("整理材料");
+  await second.fill(secondName);
+  await workflow.fill("   ");
+  await expect(show).toBeDisabled();
+  await workflow.fill(workflowName);
+  await expect(show).toBeEnabled();
+  await expect(output).toHaveCount(0);
+
+  await show.press("Enter");
+  await expect(output).toHaveJSProperty("readOnly", true);
+  await page.keyboard.press("Tab");
+  await expect(output).toBeFocused();
+  const textDraft = {
+   schemaVersion: 1, id: "workflow-draft", name: workflowName, version: "1.0.0",
+   inputs: [], roles: [{id:"owner", name:"材料负责人", binding:"invoker"}],
+   steps: [
+    {id:"prepare", name:"整理材料", role:"owner", prompt:"整理已有材料的要点。", output:"text"},
+    {id:"follow-up", name:secondName, role:"owner", prompt:"概括已整理的要点。", output:"text"},
+   ],
+  };
+  assert.deepEqual(JSON.parse(await output.inputValue()), textDraft);
+  await expect(draft.locator("b")).toHaveCount(0);
+
+  await draft.getByRole("combobox", {name:"负责人角色绑定", exact:true}).selectOption("team");
+  await expect(output).toHaveCount(0);
+  const handoff = draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true});
+  await handoff.press("Space");
+  await expect(handoff).toBeChecked();
+  await show.press("Space");
+  assert.deepEqual(JSON.parse(await output.inputValue()), {
+   ...textDraft,
+   roles: [{...textDraft.roles[0], binding:"team"}],
+   steps: [
+    {...textDraft.steps[0], prompt:"整理已有材料，形成供核对的产物。", output:"artifact"},
+    {...textDraft.steps[1], prompt:"核对前一步的产物并记录结果。",
+     output:"artifact-check", artifactSource:"prepare"},
+   ],
+  });
+  assert.ok(await draft.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  assert.ok(await output.evaluate(element => {
+   const bounds = element.getBoundingClientRect();
+   return bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth + 1;
+  }));
+
+  await second.fill("核对并记录");
+  await expect(output).toHaveCount(0);
+  await show.press("Enter");
+  assert.equal(JSON.parse(await output.inputValue()).steps[1].name, "核对并记录");
+  await handoff.press("Space");
+  await expect(handoff).not.toBeChecked();
+  await expect(output).toHaveCount(0);
+  await expect(changes.getByRole("listitem")).toHaveText("第 1 步 事前审查（无 → 有）");
+  await expect(changes).toHaveText(beforeComparison);
+  await expect(preview.getByRole("group",{name:"旧版",exact:true}).getByRole("status")).toContainText("结构已预览");
+  await expect(preview.getByRole("group",{name:"新版",exact:true}).getByRole("status")).toContainText("结构已预览");
+ });
+}
+
+module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview,checkWorkflowDraftBuilder};

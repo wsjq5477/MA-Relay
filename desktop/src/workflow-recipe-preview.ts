@@ -1,6 +1,8 @@
 const identifier = /^[a-z][a-z0-9-]{0,46}$/;
 const outputKinds = ["text", "commit", "artifact", "artifact-check"] as const;
 type Output = (typeof outputKinds)[number];
+const dataflowRoles = ["artifactSource", "checkedArtifact"] as const;
+type DataflowRole = (typeof dataflowRoles)[number];
 type StepCondition = { input: number; option: number };
 type RoleUsage = { position: number; binding: "invoker" | "team"; unconditionalSteps: number; conditionalSteps: number };
 
@@ -176,7 +178,7 @@ export function previewWorkflowRecipe(paste: string) {
   requireValid(steps.length > 0);
 
   const earlier = new Map<string, { role: string; output: Output | undefined; position: number }>();
-  const dataflowEdges: { from: number; to: number; role: "artifactSource" | "checkedArtifact" }[] = [];
+  const dataflowEdges: { from: number; to: number; role: DataflowRole }[] = [];
   const outputs = new Set<Output>();
   const stepShapes: { binding: "invoker" | "team"; output: Output | undefined; review: boolean; condition: boolean; exclusive: boolean }[] = [];
   const stepConditions: (StepCondition | null)[] = [];
@@ -241,4 +243,24 @@ export function previewWorkflowRecipe(paste: string) {
     stepShapes,
     dataflowEdges,
   };
+}
+
+type Preview = ReturnType<typeof previewWorkflowRecipe>;
+
+export function compareWorkflowRecipeDataflow(before: Preview, after: Preview) {
+  const sourcePositions = ({ dataflowEdges }: Preview) => new Map<string, number>(
+    dataflowEdges.map(({ from, to, role }) => [`${to}:${role}`, from] as const),
+  );
+  const oldSources = sourcePositions(before);
+  const newSources = sourcePositions(after);
+  const sharedSteps = Math.min(before.stepCount, after.stepCount);
+
+  return Array.from({ length: sharedSteps }, (_, index) =>
+    dataflowRoles.flatMap(role => {
+      const reference = `${index + 1}:${role}`;
+      const oldSource = oldSources.get(reference);
+      const newSource = newSources.get(reference);
+      return oldSource === newSource ? [] : [{ role, oldSource, newSource }];
+    }),
+  );
 }
