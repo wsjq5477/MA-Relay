@@ -7,12 +7,20 @@ async function checkFileDigestHandoff(browser,url) {
  const d="E:\\Synthetic-Binary-Verify",member={agentId:"checksum-member",entryKey:"checksum-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
  const run={runId:"checksum-run",teamId:"checksum-team",name:"本机校验",goal:"合成目标",acceptance:"条件",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const truth=Buffer.from([0,255,34,3,27]),hash=createHash("sha256").update(truth).digest("hex");
+ const mismatchHash=(hash[0]==="0"?"1":"0")+hash.slice(1);
+ const malformed="invalid-sha256-fixture";
+ const localValues=[hash,mismatchHash,malformed,"synthetic.bin",truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
  const f=(buffer)=>({name:"synthetic.bin",mimeType:"application/octet-stream",buffer});
  try{
   page.on("pageerror",err=>errors.push(err.message));
   await page.route("**/*",async route=>{
    const req=route.request(),u=new URL(req.url());
    if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
+   const body=req.postDataBuffer();
+   const requestText=`${req.url()}\n${body?.toString("utf8")??""}`.toLowerCase();
+   if(body?.includes(truth)||localValues.some(value=>requestText.includes(value))){
+    unexpected.push("checksum fixture data in request");return route.abort();
+   }
    if(u.pathname!=="/rpc")return route.continue();
    const {method,params={}}=req.postDataJSON();let result;
    if(method==="preview.preferences")result={directory:d,platform:"win32",theme:"dark",distribution:""};
@@ -26,6 +34,12 @@ async function checkFileDigestHandoff(browser,url) {
   });
   await page.addInitScript(()=>{
    const digest=crypto.subtle.digest.bind(crypto.subtle);
+   const arrayBuffer=File.prototype.arrayBuffer;
+   window.digestFileReads=0;
+   File.prototype.arrayBuffer=function(){
+    window.digestFileReads++;
+    return arrayBuffer.call(this);
+   };
    window.testDigestHold=false;window.digestClipboard=[];window.digestClipboardFail=false;
    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{if(window.digestClipboardFail)throw Error("fixture");window.digestClipboard.push(text);}}});
    Object.defineProperty(crypto.subtle,"digest",{configurable:true,value:async (...args)=>{
@@ -40,10 +54,30 @@ async function checkFileDigestHandoff(browser,url) {
   const region=page.getByRole("region",{name:"本机文件校验",exact:true});
   const digest=region.getByRole("textbox",{name:"预期 SHA-256",exact:true});
   const file=region.getByLabel("选择本机文件",{exact:true});
+  const verify=region.getByRole("button",{name:"核对文件",exact:true});
   const compute=region.getByRole("button",{name:"计算 SHA-256",exact:true});
   const copy=region.getByRole("button",{name:"复制 SHA-256",exact:true});
   const output=region.getByRole("textbox",{name:"计算得到的 SHA-256",exact:true});
+  const result=region.getByRole("status");
   await expect(compute).toBeDisabled();
+  await file.setInputFiles(f(truth));
+  await expect(verify).toBeDisabled();
+  await digest.fill(malformed);
+  await expect(region.getByText("请输入 64 位十六进制校验值。",{exact:true})).toBeVisible();
+  await expect(verify).toBeDisabled();
+  await region.locator("form").evaluate(form=>form.requestSubmit());
+  assert.equal(await page.evaluate(()=>window.digestFileReads),0);
+  await digest.fill(` ${hash.toUpperCase()} `);
+  await verify.press("Enter");
+  await expect(result).toHaveText(/^校验值一致/);
+  await digest.fill(mismatchHash);
+  await expect(result).toBeEmpty();
+  await verify.press("Enter");
+  await expect(result).toHaveText(/^校验值不一致/);
+  assert.equal(await page.evaluate(()=>window.digestFileReads),2);
+  await file.setInputFiles([]);
+  await expect(result).toBeEmpty();
+  await digest.fill("");
   await file.setInputFiles(f(truth));
   await expect(output).toHaveCount(0);
   await compute.press("Enter");

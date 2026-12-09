@@ -20,6 +20,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
 }) {
   const listId = useId();
   const [input, setInput] = useState("");
+  const [page, setPage] = useState(0);
   const [failed, setFailed] = useState(false);
   const needle = input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
@@ -40,26 +41,41 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     });
     return { rows, unavailable };
   }, [records, adapter, needle]);
-  const shown = results.rows.slice(0, 25);
+  const pageSize = 25;
+  const lastPage = Math.max(0, Math.ceil(results.rows.length / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const start = currentPage * pageSize;
+  const shown = results.rows.slice(start, start + pageSize);
   const locateResult = (recordId: string) => setFailed(!locate(recordId));
+  const changePage = (nextPage: number) => {
+    if (nextPage < 0 || nextPage > lastPage) return;
+    setPage(nextPage);
+    setFailed(false);
+  };
 
   return <details className="conversation-turn-finder">
     <summary>查找本会话轮次</summary>
     <label htmlFor={listId}>搜索当前会话文字</label>
     <input id={listId} type="search" maxLength={120} value={input}
-      onChange={event => { setInput(event.currentTarget.value); setFailed(false); }}
+      onChange={event => { setInput(event.currentTarget.value); setPage(0); setFailed(false); }}
       placeholder="问题或回答中的词" />
-    <p role="status">{failed ? "原轮次已变化，请重新选择。" : needle
-      ? results.rows.length + " 条可定位" + (results.unavailable ? "，" + results.unavailable + " 条缺少唯一标识" : "")
-      : "仅搜索当前已显示的会话内容，不隐藏任何轮次。"}
-      {shown.length < results.rows.length && "；列表仅显示前 25 条。"}
+    <p role="status">
+      {!needle && "仅搜索当前已显示的会话内容，不隐藏任何轮次。"}
+      {needle && (results.rows.length || results.unavailable
+        ? `已加载内容中 ${results.rows.length} 条可定位`
+        : "已加载内容中没有匹配。")}
+      {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
+      {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条可定位结果。`}
+      {failed && " 原轮次已变化，请重新选择。"}
     </p>
-    {results.rows.length > 1 && <div role="group" aria-label="匹配轮次导航">
-      <button type="button" className="text-btn" onClick={() => locateResult(results.rows[0]!.id)}>
-        定位第一个匹配轮次
+    {lastPage > 0 && <div role="group" aria-label="匹配轮次分页">
+      <button type="button" className="text-btn" aria-disabled={currentPage === 0}
+        onClick={() => changePage(currentPage - 1)}>
+        上一页
       </button>
-      <button type="button" className="text-btn" onClick={() => locateResult(results.rows[results.rows.length - 1]!.id)}>
-        定位最后一个匹配轮次
+      <button type="button" className="text-btn" aria-disabled={currentPage === lastPage}
+        onClick={() => changePage(currentPage + 1)}>
+        下一页
       </button>
     </div>}
     {!!shown.length && <ul aria-label="匹配轮次">{shown.map(result => <li key={result.id}>

@@ -9,10 +9,10 @@ async function checkConversationTurnFinder(browser,url){
  const id="same-recorded-conversation";
  const build=(m,title,length)=>({machineId:m.machineId,nodeId:"agent-for-"+m.machineId,conversationId:id,
   title,updatedAt:"2031-01-01T01:00:00.000Z",turns:length,canContinue:false,items:Array.from({length},(_,index)=>{
-    const turn=index+1, taskId="fixture-task-"+turn;
-    return {taskId,requestId:"fixture-request-"+turn,executionId:"fixture-execution-"+turn,
+    const turn=index+1, taskId="fixture-task-"+turn, canLocate=turn!==26;
+    return {taskId,requestId:canLocate?"fixture-request-"+turn:"",executionId:canLocate?"fixture-execution-"+turn:"",
       conversationId:id,machineId:m.machineId,turn,status:"succeeded",
-      message:turn<=25||turn===length?"同一条关键词":"合成问题 "+turn,
+      message:turn<=26||turn>=length-1?"同一条关键词":"合成问题 "+turn,
       result:{message:"回执："+m.machineId+" / "+turn},updatedAt:"2031-01-01T01:00:00.000Z"};
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
@@ -49,13 +49,45 @@ async function checkConversationTurnFinder(browser,url){
   await input.fill(" 同一条关键词 ");
   const result=finder.getByRole("list",{name:"匹配轮次"}).getByRole("button");
   await expect(result).toHaveCount(25);
-  const navigation=finder.getByRole("group",{name:"匹配轮次导航",exact:true});
-  await navigation.getByRole("button",{name:"定位最后一个匹配轮次",exact:true}).press("Enter");
+  await expect(input).toBeFocused();
+  const status=finder.getByRole("status");
+  await expect(status).toContainText("27 条可定位，1 条匹配无法唯一定位");
+  await expect(status).toContainText("当前显示第 1 至 25 条可定位结果");
+  const navigation=finder.getByRole("group",{name:"匹配轮次分页",exact:true});
+  const previous=navigation.getByRole("button",{name:"上一页",exact:true});
+  const next=navigation.getByRole("button",{name:"下一页",exact:true});
+  await expect(previous).toHaveAttribute("aria-disabled","true");
+  await next.press("Enter");
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute("aria-disabled","true");
+  await expect(result).toHaveText(["第 117 轮 · 记录 117 · 问题","第 118 轮 · 记录 118 · 问题"]);
+  await expect(status).toContainText("当前显示第 26 至 27 条可定位结果");
+  for(const control of [previous,next,result.first(),result.last()]){
+   const bounds=await control.evaluate(element=>{
+    const {left,right}=element.getBoundingClientRect();
+    return {left,right,width:window.innerWidth};
+   });
+   assert.equal(bounds.width,390);
+   assert.ok(bounds.left>=0&&bounds.right<=bounds.width,JSON.stringify(bounds));
+  }
+  await page.keyboard.press("Tab");
+  await expect(result.first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(turns.nth(116)).toBeFocused();
+  await expect(turns.nth(116)).toContainText("回执：turn-finder-a / 117");
+  await result.last().press("Enter");
   await expect(turns.nth(117)).toBeFocused();
   await expect(turns.nth(117)).toContainText("回执：turn-finder-a / 118");
-  await navigation.getByRole("button",{name:"定位第一个匹配轮次",exact:true}).press("Enter");
+  await previous.press("Enter");
+  await expect(result).toHaveCount(25);
+  await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
   await expect(turns.first()).toContainText("回执：turn-finder-a / 1");
+  await input.fill("turn-finder-a / 26");
+  await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
+  await expect(result).toHaveCount(0);
+  await input.fill("不存在的关键词");
+  await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);
   assert.deepEqual(reads.slice(0,readsBeforeSearch.length),readsBeforeSearch);
   assert.ok(reads.slice(readsBeforeSearch.length).every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id)); // The mounted conversation may poll its existing source.
@@ -64,6 +96,7 @@ async function checkConversationTurnFinder(browser,url){
   await finder.locator("summary").press("Enter");
   await expect(input).toHaveValue("");
   await input.fill("同一条关键词");
+  await expect(navigation).toHaveCount(0);
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
   await expect(turns.first()).toContainText("回执：turn-finder-b / 1");
