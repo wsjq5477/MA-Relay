@@ -308,6 +308,65 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(changedSteps.getByRole("listitem")).toHaveText([
     "第 5 步 核对结果引用（第 3 步 → 未声明）",
   ]);
+  const conditionInputs = [
+    { id: "fixture-mode", name: "SECRET-MODE", choices: ["alpha", "beta"] },
+    { id: "fixture-detail", name: "SECRET-DETAIL", choices: ["alpha", "beta"] },
+  ];
+  const conditionStep = {
+    ...draft.steps[4],
+    when: { input: "fixture-mode", equals: "alpha" },
+  };
+  const conditionRecipe = (step, inputs = conditionInputs) => JSON.stringify({
+    ...draft,
+    inputs,
+    steps: [...draft.steps.slice(0, -1), step],
+  });
+
+  await paste(conditionRecipe(conditionStep), input);
+  await old.getByText("预演条件分支", { exact: true }).press("Enter");
+  await expect(oldOnly).toContainText("第 5 步 · 待定");
+  await oldPicker.selectOption("1");
+  await expect(oldOnly).toContainText("第 5 步 · 条件符合");
+
+  await paste(conditionRecipe({
+    ...conditionStep,
+    when: { input: "fixture-mode", equals: "beta" },
+  }), next);
+  await expect(difference).toHaveText("1 个步骤位置有差异。");
+  await expect(changedSteps.getByRole("listitem")).toHaveText([
+    "第 5 步 条件引用（输入 1 的选项 1 → 输入 1 的选项 2）",
+  ]);
+  await newer.getByText("预演条件分支", { exact: true }).press("Enter");
+  const newRehearsal = newer.getByRole("region", { name: "新版条件预演", exact: true });
+  const newPicker = newRehearsal.getByRole("combobox", { name: "输入 1", exact: true });
+  await expect(newRehearsal).toContainText("第 5 步 · 待定");
+  await newPicker.selectOption("1");
+  await expect(newRehearsal).toContainText("第 5 步 · 条件未满足");
+  await newPicker.selectOption("2");
+  await expect(newRehearsal).toContainText("第 5 步 · 条件符合");
+
+  await paste(conditionRecipe(
+    { ...conditionStep, checkedArtifact: "second-check" },
+    [conditionInputs[1], conditionInputs[0]],
+  ), next);
+  await expect(difference).toHaveText("1 个步骤位置有差异。");
+  await expect(changedSteps.getByRole("listitem")).toHaveText([
+    "第 5 步 条件引用（输入 1 的选项 1 → 输入 2 的选项 1）、核对结果引用（第 3 步 → 第 4 步）",
+  ]);
+  await newer.getByText("预演条件分支", { exact: true }).press("Enter");
+  await expect(newRehearsal.getByRole("combobox", { name: "输入 2", exact: true })).toHaveValue("");
+  await expect(newRehearsal).toContainText("第 5 步 · 待定");
+  await expect(oldPicker).toHaveValue("1");
+  await expect(oldOnly).toContainText("第 5 步 · 条件符合");
+
+  await paste(conditionRecipe(
+    { ...conditionStep, when: { input: "fixture-renamed", equals: "gamma" } },
+    [{ id: "fixture-renamed", name: "SECRET-RENAMED", choices: ["gamma", "delta"] }, conditionInputs[1]],
+  ), next);
+  await expect(difference).toHaveText("所比较的步骤结构一致。");
+  await expect(changedSteps).toHaveCount(0);
+  await expect(box).not.toContainText(/SECRET-|fixture-|alpha|beta|gamma|delta/);
+
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");
   await box.getByRole("button",{name:"清空旧版",exact:true}).press("Enter");
   await expect(box.getByRole("status")).toHaveCount(0);

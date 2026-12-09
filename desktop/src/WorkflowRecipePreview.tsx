@@ -51,6 +51,10 @@ function displaySource(position: number | undefined) {
   return position === undefined ? "未声明" : `第 ${position} 步`;
 }
 
+function displayCondition(condition: NonNullable<Preview["stepConditions"][number]>) {
+  return `输入 ${condition.input} 的选项 ${condition.option}`;
+}
+
 function compare(before: Preview, after: Preview) {
   const dataflowChanges = compareWorkflowRecipeDataflow(before, after);
   return Array.from({ length: Math.max(before.stepCount, after.stepCount) })
@@ -63,6 +67,14 @@ function compare(before: Preview, after: Preview) {
       const changes = fields
         .filter(field => oldStep[field] !== newStep[field])
         .map(field => `${labels[field]}（${display(oldStep[field])} → ${display(newStep[field])}）`);
+      const oldCondition = before.stepConditions[index];
+      const newCondition = after.stepConditions[index];
+      if (
+        oldCondition && newCondition &&
+        (oldCondition.input !== newCondition.input || oldCondition.option !== newCondition.option)
+      ) {
+        changes.push(`条件引用（${displayCondition(oldCondition)} → ${displayCondition(newCondition)}）`);
+      }
       for (const { role, oldSource, newSource } of dataflowChanges[index] ?? []) {
         changes.push(edgeNames[role]+"（"+displaySource(oldSource)+" → "+displaySource(newSource)+"）");
       }
