@@ -277,14 +277,17 @@ export default function NetworkApp() {
     const readGeneration = syncFailureGeneration.current;
     const current = () => alive.current && selected.current === selection;
     try {
-      if(kind==='conversation'&&!source){
-        if(current())setConversationRead(previous=>shareUnchanged(previous,{
-          id,status:'error',message:'原会话未记录来源机器，只显示已保留的记录。',
-        }));
+      if (!source) {
+        if (current()) {
+          const label = kind === "conversation" ? "会话" : "任务";
+          const state: DetailRead = { id, status: "error", message: "原"+label+"未记录来源机器，只显示已保留的记录。" };
+          if (kind === "conversation") setConversationRead(previous => shareUnchanged(previous, state));
+          else setTaskRead(previous => shareUnchanged(previous, state));
+        }
         return;
       }
       const value=await invoke<Conversation|Task>(kind,{[kind==='conversation'?'conversationId':'taskId']:id,machineId:source});
-      if((kind==='conversation'?(value as Conversation)?.conversationId:(value as Task)?.taskId)!==id||(source&&value.machineId!==source))
+      if((kind==='conversation'?(value as Conversation)?.conversationId:(value as Task)?.taskId)!==id||value.machineId!==source)
         throw Object.assign(Error('原记录身份不匹配。'),{code:'RECEIPT_MISMATCH'});
       if(!current())return;
       const snapshot = latestSnapshot.current;
@@ -293,7 +296,7 @@ export default function NetworkApp() {
         setConversation(previous=>shareUnchanged(previous,{...value as Conversation,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setConversationRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
       }else{
-        const meta=snapshot.tasks.find(t=>t.taskId===id&&(!source||t.machineId===source));
+        const meta=snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source);
         setTask(previous=>shareUnchanged(previous,{...value as Task,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setTaskRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
         if (readGeneration === syncFailureGeneration.current) setTaskDetailNeedsRefresh(false);

@@ -1,5 +1,6 @@
 // Production renderer + disposable Coordinator. Synthetic history; no native/model execution.
 const { checkConversationMachineScope } = require("./check-conversation-machine-scope.cjs");
+const { checkTaskSource } = require("./check-task-source.cjs");
 const { checkOriginalDelegation } = require("./check-original-delegation.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -1019,6 +1020,8 @@ async function checkFirstUseReadiness() {
     assert.deepEqual(unexpected, []);
     report.checks.push("First delegation checks directional roles, explicit empty/disabled relations, valid legacy fallback, and saved pair");
   } finally {
+    // Snapshot polling may have an active route.fetch while this page tears down.
+    await fixture.unrouteAll({ behavior: "wait" });
     await fixture.close();
   }
 }
@@ -1494,6 +1497,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkLargeAudit();
     await checkLargeConversationAudit();
     await checkConversationMachineScope(browser, preview.url);
+    await checkTaskSource(browser, preview.url);
+    report.checks.push("Source-less retained task details stay local; explicit original-machine reads still work");
     await checkOriginalDelegation(browser, preview.url);
     report.checks.push("Recent delegation never picks an ambiguous original task; exact receipts keep the original machine");
     report.checks.push("Original conversation selection and task navigation preserve machine identity across duplicate IDs and missing original");
