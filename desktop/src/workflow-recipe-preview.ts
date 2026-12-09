@@ -96,10 +96,12 @@ export function previewWorkflowRecipe(paste: string) {
   ]);
   requireValid(steps.length > 0);
 
-  const earlier = new Map<string, { role: string; output: Output | undefined }>();
+  const earlier = new Map<string, { role: string; output: Output | undefined; position: number }>();
+  const dataflowEdges: { from: number; to: number; role: "artifactSource" | "checkedArtifact" }[] = [];
   const outputs = new Set<Output>();
   const stepShapes: { binding: "invoker" | "team"; output: Output | undefined; review: boolean; condition: boolean; exclusive: boolean }[] = [];
   for (const { key, row } of steps) {
+    const position = stepShapes.length + 1;
     const role = id(row.role);
     const binding = roles.get(role);
     requireValid(binding !== undefined);
@@ -112,11 +114,14 @@ export function previewWorkflowRecipe(paste: string) {
     const output = outputKinds.find(kind => kind === row.output);
     requireValid(row.output === undefined || output !== undefined);
     if (row.artifactSource !== undefined) {
-      requireValid(earlier.get(id(row.artifactSource))?.output === "artifact");
+      const source = earlier.get(id(row.artifactSource));
+      requireValid(source?.output === "artifact");
+      dataflowEdges.push({ from: source.position, to: position, role: "artifactSource" });
     }
     if (row.checkedArtifact !== undefined) {
       const check = earlier.get(id(row.checkedArtifact));
       requireValid(check?.output === "artifact-check" && check.role === role);
+      dataflowEdges.push({ from: check.position, to: position, role: "checkedArtifact" });
     }
     if (row.when !== undefined) {
       const when = record(row.when, ["input", "equals"]);
@@ -125,15 +130,17 @@ export function previewWorkflowRecipe(paste: string) {
     }
 
     stepShapes.push({ binding, output, review: row.reviewBefore === true, condition: row.when !== undefined, exclusive: row.exclusiveInput !== undefined });
-    earlier.set(key, { role, output });
+    earlier.set(key, { role, output, position });
     if (output !== undefined) outputs.add(output);
   }
 
+  dataflowEdges.sort((left, right) => left.to - right.to || left.from - right.from);
   return {
     roleBindings: [...roles.values()],
     inputChoiceCounts: [...inputs.values()].map(choices => choices.length),
     outputKinds: [...outputs],
     stepCount: steps.length,
     stepShapes,
+    dataflowEdges,
   };
 }

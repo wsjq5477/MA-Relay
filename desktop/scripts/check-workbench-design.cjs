@@ -39,6 +39,7 @@ const { checkTaskTimelineMilestones } = require("./check-task-timeline-milestone
 const { checkTaskTimelineObservedSpans } = require("./check-task-timeline-observed-spans.cjs");
 const { checkTaskStageReceipt } = require("./check-task-stage-receipt.cjs");
 const { checkMcpReadinessCopy } = require("./check-mcp-readiness-copy.cjs");
+const { checkMarkdownNotePreview } = require("./check-markdown-note-preview.cjs");
 const { checkMemoryManifestPreview } = require("./check-memory-manifest-preview.cjs");
 const { checkAcpBundlePeek, checkWorkflowRecipePreview } = require("./check-offline-preview-tools.cjs");
 const { checkMcpRecoveryPlan } = require("./check-mcp-recovery-plan.cjs");
@@ -1323,6 +1324,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("ACP local package preview shows file byte counts and blank content without retaining sources, rejecting duplicate keys");
     await checkWorkflowRecipePreview(browser, preview.url);
     await checkMemoryManifestPreview(browser, preview.url);
+    await checkMarkdownNotePreview(browser, preview.url);
+    report.checks.push("Portable memory Markdown checks exact framing, size and declared state without retaining content");
     report.checks.push("Offline memory provider manifest preview validates scope and duplicate keys without install or raw text");
     report.checks.push("Offline workflow preview compares only projected steps, validates both inputs and never displays raw content");
     await checkMcpRecoveryPlan(browser, preview.url);

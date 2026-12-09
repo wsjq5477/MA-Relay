@@ -76,6 +76,11 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(box).toContainText("2 项选择");
   await expect(box).toContainText("产物与 SHA-256");
   await expect(box).toContainText("核对前序产物");
+  const dataflow=box.getByRole("region",{name:"工作流数据流清单",exact:true});
+  const oldFlow=dataflow.getByRole("region",{name:"旧版数据流",exact:true});
+  await expect(oldFlow.getByRole("listitem")).toHaveText(["第 1 步 → 第 2 步 · 产物引用","第 2 步 → 第 3 步 · 核对结果引用"]);
+  await expect(dataflow).toContainText("未核验产物或核对结果");
+  await expect(dataflow).not.toContainText(/SECRET-|release-flow/);
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(input).toHaveValue("");
   await paste(valid.replace('"schemaVersion":1','"schemaVersion":1,"schemaVersion":1'));
@@ -93,6 +98,11 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(box.getByRole("list",{name:"步骤位置差异"})).toContainText("第 1 步 事前审查（无 → 有）");
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(next).toHaveValue("");
+  const wrongRole={...value,roles:[...value.roles,{id:"other",name:"SECRET-OTHER",binding:"team"}],
+    steps:value.steps.map((row,i)=>i===2?{...row,role:"other"}:row)};
+  await paste(JSON.stringify(wrongRole),next);
+  await expect(dataflow.getByRole("region",{name:"新版数据流",exact:true})).toHaveCount(0);
+  await expect(oldFlow.getByRole("listitem")).toHaveCount(2);
   await paste("not-json",next);
   await expect(newer.getByRole("status")).toContainText("无法预览");
   await expect(difference).toHaveCount(0);

@@ -18,6 +18,11 @@ const labels = {
 } satisfies Record<keyof Step, string>;
 const fields = Object.keys(labels) as (keyof Step)[];
 
+const edgeNames = {
+  artifactSource: "产物引用",
+  checkedArtifact: "核对结果引用",
+} satisfies Record<Preview["dataflowEdges"][number]["role"], string>;
+
 function display(value: Step[keyof Step]) {
   if (typeof value === "boolean") return value ? "有" : "无";
   if (value === undefined) return "未声明";
@@ -51,6 +56,10 @@ export default function WorkflowRecipePreview() {
   const diff = old && old !== "invalid" && next && next !== "invalid"
     ? compare(old, next)
     : null;
+  const dataflowPanes = sides.flatMap(side => {
+    const pane = panes[side];
+    return pane && pane !== "invalid" ? [{ side, edges: pane.dataflowEdges }] : [];
+  });
 
   return <details className="settings-local-inspection">
     <summary>预览工作流定义</summary>
@@ -89,6 +98,18 @@ export default function WorkflowRecipePreview() {
       {!!diff?.length && <ul aria-label="步骤位置差异">
         {diff.map(change => <li key={change}>{change}</li>)}
       </ul>}
+      {dataflowPanes.length > 0 && <section aria-label="工作流数据流清单">
+        <h3>工作流数据流清单</h3>
+        <p>仅供逻辑审阅，此处未核验产物或核对结果。</p>
+        {dataflowPanes.map(({ side, edges }) => <section key={side} aria-label={`${side}数据流`}>
+          <h4>{side}</h4>
+          {edges.length ? <ul>
+            {edges.map(({ from, to, role }) => <li key={`${from}-${to}-${role}`}>
+              第 {from} 步 → 第 {to} 步 · {edgeNames[role]}
+            </li>)}
+          </ul> : <p>未声明数据流引用。</p>}
+        </section>)}
+      </section>}
     </section>
   </details>;
 }

@@ -40,6 +40,12 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(status).toContainText("受阻 1 项");
     await expect(status).toContainText("状态未确认 1 项");
     await expect(status).toContainText("此处只查看任务验收记录。");
+    const followUp=status.getByRole("checkbox",{name:"只看待验收或受阻任务",exact:true});
+    await followUp.check();
+    await expect(board.getByRole("article",{name:"任务：复核测试报告",exact:true})).toBeVisible();
+    await expect(board.getByRole("article",{name:"任务：暂未拿到产物",exact:true})).toBeVisible();
+    await expect(board.getByRole("article",{name:"任务：已通过复验",exact:true})).toHaveCount(0);
+    await expect(board.getByRole("article",{name:"任务：等待前置的任务",exact:true})).toHaveCount(0);
     await expect(board.getByRole("button",{name:"验收总工作",exact:true})).toHaveCount(0);
     await locate.press("Enter");
     await expect(board.getByRole("heading",{name:"复核测试报告",exact:true})).toBeFocused();
@@ -55,6 +61,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(status).toContainText("无法确认最新验收进度");
     await expect(status.getByRole("list")).toHaveCount(0);
     await expect(locate).toHaveCount(0);
+    await expect(followUp).toHaveCount(0);
     series="all";
     await team.getByRole("button",{name:"重试读取",exact:true}).press("Enter");
     await expect(status).toContainText("所有任务均已验收，仍需人工核对总工作完成标准。");

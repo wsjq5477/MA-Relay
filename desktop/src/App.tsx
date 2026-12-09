@@ -1,7 +1,7 @@
 import TaskStageReceipt, { stageDurationReceipt } from "./TaskStageReceipt";
 import { formatExecutionAuditReceipt } from "./audit-receipt";
 import { timelineMilestones } from "./task-timeline-milestones";
-import { observedTimelineSpans, formatObservedSpan } from "./task-timeline-observed-spans";
+import { timelineIntervalCoverage, formatObservedSpan } from "./task-timeline-observed-spans";
 import {
   useState,
   useEffect,
@@ -2644,7 +2644,16 @@ function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullab
   const pendingJump = useRef<number | null>(null);
   const eventList = useRef<HTMLDivElement>(null);
   const milestones = useMemo(() => timelineMilestones(rows), [rows]);
-  const observedSpans = useMemo(() => observedTimelineSpans(events), [events]);
+  const stageCoverage = useMemo(() => timelineIntervalCoverage(events), [events]);
+  const observedSpans = stageCoverage.flatMap(row => row.kind === "observed" ? [row] : []);
+  const unresolvedSpans = stageCoverage.filter(row => row.kind !== "observed");
+  const endpointDetails = {
+    present: "存在唯一可用事件",
+    missing: "缺少记录",
+    multiple: "有多条候选记录",
+    "shared-seq": "序号与其他事件重复",
+    invalid: "序号或时间无效",
+  };
   const stageReceipt = allowStageReceipt ? stageDurationReceipt(observedSpans) : null;
   function focusEvent(seq: number) {
     const row = Array.from(eventList.current?.querySelectorAll<HTMLElement>("[data-timeline-seq]") ?? [])
@@ -2752,6 +2761,15 @@ function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullab
         <p>只计算原事件时间之间的间隔，不代表实际运行或计费时长。</p>
         <dl>{observedSpans.map(span => <div key={span.name}><dt>{span.name}</dt><dd>{formatObservedSpan(span.millis)}</dd></div>)}</dl>
         {stageReceipt && <TaskStageReceipt text={stageReceipt} />}
+      </details>}
+      {!!events.length && !!unresolvedSpans.length && <details className="task-timeline-coverage">
+        <summary>查看未计算的阶段间隔</summary>
+        <p>只解释本次显示的原事件。缺少记录不表示该阶段没有发生。</p>
+        <ul aria-label="未计算的阶段间隔">{unresolvedSpans.map(row => <li key={row.name}>
+          <strong>{row.name}</strong>{"："}{row.kind === "order"
+            ? "事件的序号或时间顺序冲突"
+            : "前序事件"+endpointDetails[row.prior]+"；后续事件"+endpointDetails[row.later]}
+        </li>)}</ul>
       </details>}
       {milestones.length > 0 && <div className="task-timeline-controls" role="group" aria-label="执行里程碑">
         {milestones.map(({ index, label, seq }) => <button type="button" key={seq} className="btn small"

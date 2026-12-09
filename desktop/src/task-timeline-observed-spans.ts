@@ -5,7 +5,18 @@ type Stage = "accepted" | "started" | "terminal";
 type Span = { name: string; millis: number };
 const terminal = new Set(["completed", "failed", "cancelled"]);
 
-export function observedTimelineSpans(events: readonly Event[]): Span[] {
+type EndpointState = "present" | "missing" | "multiple" | "shared-seq" | "invalid";
+
+type Evidence =
+  | { kind: "present"; seq: number; ms: number }
+  | { kind: Exclude<EndpointState, "present"> };
+
+type IntervalCoverage =
+  | (Span & { kind: "observed" })
+  | { name: string; kind: "endpoints"; prior: EndpointState; later: EndpointState }
+  | { name: string; kind: "order" };
+
+export function timelineIntervalCoverage(events: readonly Event[]): IntervalCoverage[] {
   const stages: Record<Stage, Event[]> = { accepted: [], started: [], terminal: [] };
   const counts = new Map<number, number>();
   for (const row of events) {
@@ -14,23 +25,42 @@ export function observedTimelineSpans(events: readonly Event[]): Span[] {
     if (kind === "accepted" || kind === "started") stages[kind].push(row);
     else if (terminal.has(kind)) stages.terminal.push(row);
   }
-  function evidence(stage: Stage) {
-    if (stages[stage].length !== 1) return null;
-    const row = stages[stage][0]!;
-    if (!Number.isSafeInteger(row.seq) || row.seq < 0 || counts.get(row.seq) !== 1) return null;
+
+  function evidence(stage: Stage): Evidence {
+    const rows = stages[stage];
+    if (rows.length === 0) return { kind: "missing" };
+    if (rows.length > 1) return { kind: "multiple" };
+    const row = rows[0]!;
+    if (!Number.isSafeInteger(row.seq) || row.seq < 0) return { kind: "invalid" };
+    if (counts.get(row.seq) !== 1) return { kind: "shared-seq" };
     const iso = formatUtcTimestamp(row.timestamp);
-    return iso ? { seq: row.seq, ms: Date.parse(iso) } : null;
+    const ms = iso ? Date.parse(iso) : NaN;
+    return Number.isFinite(ms) ? { kind: "present", seq: row.seq, ms } : { kind: "invalid" };
   }
-  const accept = evidence("accepted"), begin = evidence("started"), end = evidence("terminal");
-  function interval(name: string, start: typeof accept, stop: typeof accept): Span[] {
-    if (!start || !stop || stop.seq <= start.seq || stop.ms < start.ms) return [];
-    return [{ name, millis: stop.ms - start.ms }];
+
+  function interval(name: string, prior: Evidence, later: Evidence): IntervalCoverage {
+    if (prior.kind !== "present" || later.kind !== "present") {
+      return { name, kind: "endpoints", prior: prior.kind, later: later.kind };
+    }
+    if (later.seq <= prior.seq || later.ms < prior.ms) return { name, kind: "order" };
+    return { name, kind: "observed", millis: later.ms - prior.ms };
   }
-  return [
-    ...interval("接收到开始", accept, begin),
-    ...interval("开始到终态", begin, end),
-    ...(!stages.started.length ? interval("接收到终态", accept, end) : []),
+
+  const accept = evidence("accepted");
+  const begin = evidence("started");
+  const end = evidence("terminal");
+  const rows = [
+    interval("接收到开始", accept, begin),
+    interval("开始到终态", begin, end),
   ];
+  if (begin.kind === "missing") rows.push(interval("接收到终态", accept, end));
+  return rows;
+}
+
+export function observedTimelineSpans(events: readonly Event[]): Span[] {
+  return timelineIntervalCoverage(events).flatMap(row =>
+    row.kind === "observed" ? [{ name: row.name, millis: row.millis }] : []
+  );
 }
 
 export function formatObservedSpan(millis: number) {

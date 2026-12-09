@@ -1,6 +1,6 @@
 import TeamDependencyPath from "./TeamDependencyPath";
 import TeamAcceptanceReceipt, { teamAcceptanceReceipt } from "./TeamAcceptanceReceipt";
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { TeamContext, TeamWorkItem } from './team-types';
 
@@ -30,6 +30,12 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const [owner, setOwner] = useState({ runId: context.run.runId, id: "" });
   const ownerId = owner.runId === context.run.runId ? owner.id : "";
   if (owner.runId !== context.run.runId) setOwner({ runId: context.run.runId, id: "" });
+  const [followUp, setFollowUp] = useState<string | null>(null);
+  const canFilterFollowUp = !stale && !context.acceptance &&
+    context.run.state === "active" && Array.isArray(context.workItems) &&
+    context.workItems.some(item => item.state === "review" || item.state === "blocked");
+  const followUpOnly = canFilterFollowUp && followUp === context.run.runId;
+  useEffect(() => { if (followUp && !followUpOnly) setFollowUp(null); }, [followUp, followUpOnly]);
   const taskHeadings = useRef(new Map<TeamWorkItem, HTMLHeadingElement>());
   const reviewHint = useId();
   const [search, setSearch] = useState(() => ({ runId: context.run.runId, query: "" }));
@@ -45,7 +51,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const owners = new Map<string, TeamContext["members"][number] | null>();
   for (const member of context.members) if (member.agentId) owners.set(member.agentId, owners.has(member.agentId) ? null : member);
   const relevant = (item: TeamWorkItem) => item.state === "review" || item.state === "blocked";
-  const inOwner = !ownerId ? items : stale || !owners.get(ownerId) ? [] : items.filter(item => item.ownerId === ownerId && relevant(item));
+  const inOwner = !ownerId ? followUpOnly ? items.filter(relevant) : items : stale || !owners.get(ownerId) ? [] : items.filter(item => item.ownerId === ownerId && relevant(item));
   const scopedExact = query ? inOwner.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
   const searched = !query ? inOwner : scopedExact.length ? scopedExact : inOwner.filter(item =>
     [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
@@ -88,6 +94,11 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           const count = stateCounts.get(id);
           return id !== "completed" && count ? <li key={id}>{label} {count} 项</li> : null;
         })}{otherCount > 0 && <li>状态未确认 {otherCount} 项</li>}</ul>}
+        {canFilterFollowUp && <label>
+          <input type="checkbox" checked={followUpOnly}
+            onChange={event => setFollowUp(event.currentTarget.checked ? runId : null)} />
+          只看待验收或受阻任务
+        </label>}
         {reviewCount > 0 && !context.acceptance && <>
           <button type="button" className="text-btn" aria-describedby={!firstVisibleReview ? reviewHint : undefined} onClick={() => {
             const heading = firstVisibleReview && taskHeadings.current.get(firstVisibleReview);
@@ -116,7 +127,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       </label>
       {ownerId ? <p role="status">{stale ? "工作记录未刷新，暂不确认负责人范围。" : !owners.get(ownerId)
         ? "所选负责人不可确认，未展示对应记录。" : "显示 " + visibleItems.length + " / " + inOwner.length + " 项待验收或受阻任务。"}</p>
-      : query && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + items.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
+      : (query || followUpOnly) && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + inOwner.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
     </div>}
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);

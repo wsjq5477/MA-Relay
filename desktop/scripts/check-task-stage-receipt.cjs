@@ -69,14 +69,21 @@ async function checkTaskStageReceipt(browser,url){
   await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
   await close();
   await open(1);
+  const coverage=timeline.getByRole("list",{name:"未计算的阶段间隔",exact:true});
+  async function expandCoverage(){await timeline.getByText("查看未计算的阶段间隔",{exact:true}).press("Enter");}
+  await expandCoverage();
+  await expect(coverage).toContainText("序号与其他事件重复");
+  await expect(coverage).toContainText("有多条候选记录");
   await expect(spans).toHaveCount(0);
   await expect(copy).toHaveCount(0);
   await close();
   await open(2);
+  await expandCoverage();await expect(coverage).toContainText("序号或时间无效");
   await expect(spans).toHaveCount(0);
   await expect(copy).toHaveCount(0);
   await close();
   await open(3);
+  await expandCoverage();await expect(coverage).toContainText("缺少记录");
   await spans.locator("summary").press("Enter");
   await expect(spans.locator("dt")).toHaveText(["接收到终态"]);
   await expect(spans.locator("dd")).toHaveText(["1 分 2 秒"]);
