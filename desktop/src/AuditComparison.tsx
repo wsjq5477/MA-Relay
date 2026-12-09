@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { labels } from "./api";
 import type { Task } from "./types";
 import { formatUtcTimestamp } from "./UtcTimestamp";
@@ -9,6 +9,7 @@ type Fact = {
   machineId: string;
   taskId: string;
   updatedAt: string | null;
+  sourceUpdatedAt: Task["updatedAt"];
   status: Task["status"];
   historical: boolean;
 };
@@ -23,6 +24,7 @@ function facts(task: Task, key: string): Fact {
     machineId: task.machineId!,
     taskId: task.taskId,
     updatedAt: formatUtcTimestamp(task.updatedAt),
+    sourceUpdatedAt: task.updatedAt,
     status: task.status,
     historical: !!task.historical,
   };
@@ -36,7 +38,51 @@ type Choice = { scope: string; open: boolean; selected: Fact[] };
 const emptySelection: Fact[] = [];
 const idle = (scope: string): Choice => ({ scope, open: false, selected: emptySelection });
 
-export function useAuditComparison(scope: string, tasks: Task[], filtered: readonly { task: Task }[]) {
+type ComparisonReceipt = { key: string; text: string };
+
+export function buildAuditComparisonReceipt(
+  scope: string,
+  current: boolean,
+  tasks: readonly Task[],
+  filtered: readonly { task: Task }[],
+  choice: Choice,
+): ComparisonReceipt | null {
+  if (!current || choice.scope !== scope || !choice.open || choice.selected.length !== 2) {
+    return null;
+  }
+
+  const [a, b] = choice.selected;
+  if (!a || !b || a.key === b.key) return null;
+
+  for (const item of [a, b]) {
+    if (item.historical) return null;
+
+    const source = tasks.filter(task => identity(task) === item.key);
+    const visible = filtered.filter(({ task }) => identity(task) === item.key);
+    if (source.length !== 1 || visible.length !== 1) return null;
+
+    for (const task of [source[0]!, visible[0]!.task]) {
+      if (task.updatedAt !== item.sourceUpdatedAt || !same(facts(task, item.key), item)) {
+        return null;
+      }
+    }
+  }
+
+  const differences: string[] = [];
+  if (Object.hasOwn(labels,a.status) && Object.hasOwn(labels,b.status) && a.status !== b.status) differences.push("状态");
+  if (a.updatedAt !== null && b.updatedAt !== null && a.updatedAt !== b.updatedAt) differences.push("更新（UTC）");
+
+  return {
+    key: JSON.stringify([scope, a.key, b.key]),
+    text: [
+      "执行记录对比收据",
+      "新鲜度：已核对两条当前记录",
+      `差异字段：${differences.join("、") || "无"}`,
+    ].join("\n"),
+  };
+}
+
+export function useAuditComparison(scope: string, tasks: Task[], filtered: readonly { task: Task }[], current: boolean) {
   const [state, setState] = useState<Choice>(() => idle(scope));
   const view = state.scope === scope ? state : idle(scope);
   const { open } = view;
@@ -98,7 +144,15 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
     return { pressed, disabled: selected.length >= 2 && !pressed };
   }
 
-  return { open, selected, toggle, clear, select, row };
+  return {
+    open,
+    selected,
+    toggle,
+    clear,
+    select,
+    row,
+    receipt: buildAuditComparisonReceipt(scope, current, tasks, filtered, state),
+  };
 }
 
 function comparisonField<T extends string | null>(
@@ -174,7 +228,45 @@ function AuditComparisonFields({ a, b }: { a: Fact; b: Fact }) {
   </>;
 }
 
-export function AuditComparisonPanel({ selected, clear }: { selected: Fact[]; clear: () => void }) {
+function ComparisonReceiptCopy({ text }: { text: string }) {
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  const attempt = useRef(0);
+
+  return (
+    <div>
+      <button type="button" className="btn small" onClick={async event => {
+        const button = event.currentTarget;
+        const ticket = ++attempt.current;
+        setFeedback(null);
+
+        let result: "copied" | "failed" = "copied";
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          result = "failed";
+        }
+
+        if (button.isConnected && ticket === attempt.current) {
+          setFeedback(result);
+        }
+      }}>复制对比收据</button>
+      {feedback === "copied" && <p role="status">已复制对比收据。</p>}
+      {feedback === "failed" && <>
+        <p role="status">复制失败，请从下方字段手动复制。</p>
+        <label>
+          对比收据
+          <textarea rows={3} readOnly value={text} onFocus={event => event.currentTarget.select()}/>
+        </label>
+      </>}
+    </div>
+  );
+}
+
+export function AuditComparisonPanel({ selected, clear, receipt }: {
+  selected: Fact[];
+  clear: () => void;
+  receipt: ComparisonReceipt | null;
+}) {
   const [a, b] = selected;
   return (
     <section className="audit-comparison" aria-label="执行记录对比">
@@ -184,6 +276,14 @@ export function AuditComparisonPanel({ selected, clear }: { selected: Fact[]; cl
       </div>
       {selected.length === 2 && a && b && (
         <AuditComparisonFields key={JSON.stringify([a.key, b.key])} a={a} b={b} />
+      )}
+      {receipt ? (
+        <ComparisonReceiptCopy key={receipt.key} text={receipt.text}/>
+      ) : (
+        <div>
+          <button type="button" className="btn small" disabled>复制对比收据</button>
+          <p>核对当前范围内的两条当前记录后可复制。</p>
+        </div>
       )}
     </section>
   );

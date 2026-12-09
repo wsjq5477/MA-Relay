@@ -1,3 +1,4 @@
+import TeamDependencyOverview from "./TeamDependencyOverview";
 import TeamDependencyPath from "./TeamDependencyPath";
 import TeamAcceptanceReceipt, { teamAcceptanceReceipt } from "./TeamAcceptanceReceipt";
 import { useEffect, useId, useRef, useState } from 'react';
@@ -184,6 +185,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         {jumpAction.label}
       </button>
     </section>}
+    <TeamDependencyOverview items={items} byId={dependencyItems} stale={stale} onLocate={locateDependency} />
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);

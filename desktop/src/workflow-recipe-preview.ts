@@ -2,6 +2,7 @@ const identifier = /^[a-z][a-z0-9-]{0,46}$/;
 const outputKinds = ["text", "commit", "artifact", "artifact-check"] as const;
 type Output = (typeof outputKinds)[number];
 type StepCondition = { input: number; option: number };
+type RoleUsage = { position: number; binding: "invoker" | "team"; unconditionalSteps: number; conditionalSteps: number };
 
 function requireValid(test: unknown): asserts test {
   if (!test) throw new Error("Invalid workflow recipe");
@@ -86,10 +87,10 @@ export function previewWorkflowRecipe(paste: string) {
   );
 
   const roles = new Map(
-    namedRows(recipe.roles, 16, ["binding"]).map(({ key, row }) => {
+    namedRows(recipe.roles, 16, ["binding"]).map(({ key, row }, index) => {
       const binding = row.binding;
       requireValid(binding === "invoker" || binding === "team");
-      return [key, binding] as const;
+      return [key, {position:index+1,binding,unconditionalSteps:0,conditionalSteps:0} as RoleUsage] as const;
     }),
   );
   const steps = namedRows(recipe.steps, 64, [
@@ -106,8 +107,8 @@ export function previewWorkflowRecipe(paste: string) {
   for (const { key, row } of steps) {
     const position = stepShapes.length + 1;
     const role = id(row.role);
-    const binding = roles.get(role);
-    requireValid(binding !== undefined);
+    const usage = roles.get(role);
+    requireValid(usage !== undefined);
     string(row.prompt, 8192);
     if (row.exclusiveInput !== undefined) requireValid(inputs.has(id(row.exclusiveInput)));
     if (row.artifactRoot !== undefined) string(row.artifactRoot, 1024);
@@ -137,9 +138,10 @@ export function previewWorkflowRecipe(paste: string) {
       condition = { input: input.ordinal, option };
     }
 
+    if (condition === null) usage.unconditionalSteps++; else usage.conditionalSteps++;
     stepConditions.push(condition);
     stepShapes.push({
-      binding,
+      binding: usage.binding,
       output,
       review: row.reviewBefore === true,
       condition: condition !== null,
@@ -151,7 +153,8 @@ export function previewWorkflowRecipe(paste: string) {
 
   dataflowEdges.sort((left, right) => left.to - right.to || left.from - right.from);
   return {
-    roleBindings: [...roles.values()],
+    roleBindings: [...roles.values()].map(row=>row.binding),
+    roleUsage: [...roles.values()],
     inputChoiceCounts: [...inputs.values()].map(({ choices }) => choices.length),
     stepConditions,
     outputKinds: [...outputs],

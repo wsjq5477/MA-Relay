@@ -7,7 +7,7 @@ async function checkTeamDependencyPath(browser,url){
  const item=(id,title,state,dependsOn=[])=>({workItemId:id,title,state,description:"合成",ownerId:member.agentId,kind:"delivery",dependsOn,revision:1,round:1,reports:[]});
  const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done"]);
  const base=[root,item("prepare","准备阶段","waiting",["compile"]),item("compile","编译产物","blocked"),item("done","已经验收","completed",["must-not-be-visited"]),
-  item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"])];
+  item("secondary","另外一个目标","waiting",["compile"]),item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"])];
  const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -33,6 +33,12 @@ async function checkTeamDependencyPath(browser,url){
   await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
   await page.getByLabel("任务：交付目标",{exact:true}).getByText("追踪未完成的依赖路径",{exact:true}).press("Enter");
   const view=page.getByRole("region",{name:"依赖路径",exact:true});
+  await page.getByText("当前工作依赖总览",{exact:true}).press("Enter");
+  const overview=page.getByRole("region",{name:"共同阻塞任务",exact:true});
+  await expect(overview).toContainText("覆盖不完整");
+  await expect(overview).toContainText("至少 3 项未验收任务");
+  await expect(overview).not.toContainText("重复一");
+  await expect(overview.getByRole("button",{name:/定位依赖任务：编译产物/})).toHaveCount(1);
   await expect(view).toContainText("准备阶段");
   await expect(view).toContainText("编译产物");
   await expect(view).toContainText("依赖未找到");
@@ -54,6 +60,7 @@ async function checkTeamDependencyPath(browser,url){
   outage=true;
   await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
   await expect(view).toContainText("当前工作未重新核对");
+  await expect(overview).toContainText("暂不显示依赖总览");
   await expect(view).not.toContainText("编译产物");
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

@@ -313,7 +313,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const matching = matches.rows;
   const filtered = useMemo(() => filter === "all" ? matching
     : matching.filter(row => row.group === filter), [matching, filter]);
-  const comparison = useAuditComparison(auditControls?.compareScope ?? directory, tasks, filtered);
+  const comparison = useAuditComparison(auditControls?.compareScope ?? directory, tasks, filtered, auditControls?.exportCurrent === true);
   const bookmarks = useAuditBookmarks(directory);
   const canUseBookmarks = !!directory && !!auditControls?.onOpenBookmark;
   const currentBookmarks = auditControls?.exportCurrent === true;
@@ -341,7 +341,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
         {auditControls?.presets}
         <button type="button" className="text-btn audit-comparison-toggle" ref={compareToggle}
           aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
-        {comparison.open && <AuditComparisonPanel selected={comparison.selected} clear={() => {
+        {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} clear={() => {
           comparison.clear();
           compareToggle.current?.focus();
         }} />}

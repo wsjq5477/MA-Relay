@@ -26,7 +26,7 @@ async function checkAcpBundlePeek(browser,url){
    files:{"adapter.cjs":"SECRET-EMBEDDED-SOURCE","launch.example.json":"SECRET-PATH","README.md":"private note","smoke.cjs":"private smoke"}};
   await page.getByText("预览 ACP 源码包",{exact:true}).press("Enter");
   const box=page.getByRole("region",{name:"ACP 源码包离线预览",exact:true});
-  const picker=box.getByLabel("选择 ACP 源码包",{exact:true});
+  const picker=box.locator('input[aria-label="选择 ACP 源码包"]');
   const go=box.getByRole("button",{name:"预览源码包",exact:true});
   const view=async raw=>{await picker.setInputFiles({name:"acp.synthetic.json",mimeType:"application/json",buffer:Buffer.from(raw)});await go.press("Enter");};
   const valid=JSON.stringify(value,null,2);
@@ -51,6 +51,23 @@ async function checkAcpBundlePeek(browser,url){
   await expect(box).toContainText("格式或文件清单");
   await view(JSON.stringify({...value,schemaVersion:2},null,2));
   await expect(box).toContainText("当前仅预览 ACP v1");
+  await view(valid);
+  const partner=box.locator('input[aria-label="选择对比 ACP 源码包"]');
+  const compare=box.getByRole("button",{name:"预览对比包",exact:true});
+  const difference=box.getByRole("status",{name:"文件内容比较",exact:true});
+  async function useSecond(bundle){await partner.setInputFiles({name:"synthetic-second.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bundle,null,2))});await compare.press("Enter");}
+  await useSecond({...value,files:{...value.files,"README.md":"other note"}});
+  await expect(difference).toContainText("声明版本相同");
+  await expect(difference).toContainText("文件内容有差异：README.md");
+  await expect(difference).not.toContainText(/other note|private note|SECRET-|[a-z0-9]{64}/);
+  await useSecond({...value,manifest:{...value.manifest,id:"fixture.other"}});
+  await expect(difference).toContainText("插件标识不同");
+  await box.getByRole("button",{name:"清空对比包",exact:true}).press("Enter");
+  await expect(difference).toHaveCount(0);
+  await page.evaluate(()=>Object.defineProperty(crypto,"subtle",{configurable:true,value:undefined}));
+  await useSecond(value);
+  await expect(difference).toContainText("当前环境无法计算内容摘要");
+  await expect(box.getByRole("group",{name:"选择对比 ACP 源码包",exact:true})).toContainText("仅显示包内声明");
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  });
 }
@@ -59,7 +76,7 @@ async function checkWorkflowRecipePreview(browser,url){
  await settingsFixture(browser,url,async page=>{
   const value={schemaVersion:1,id:"release-flow",version:"1.0.0",name:"SECRET-FLOW",
     inputs:[{id:"mode",name:"SECRET-INPUT",choices:["alpha","beta"]}],
-    roles:[{id:"runner",name:"SECRET-ROLE",binding:"team"}],
+    roles:[{id:"runner",name:"SECRET-ROLE",binding:"team"},{id:"unused",name:"SECRET-UNUSED",binding:"invoker"}],
     steps:[
       {id:"build",role:"runner",name:"SECRET-BUILD",prompt:"SECRET-PROMPT",output:"artifact"},
       {id:"check",role:"runner",name:"SECRET-CHECK",prompt:"SECRET-PROMPT",output:"artifact-check",artifactSource:"build"},
@@ -83,6 +100,11 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(dataflow).not.toContainText(/SECRET-|release-flow/);
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(input).toHaveValue("");
+  await box.getByText("核对工作流角色",{exact:true}).press("Enter");
+  const roles=box.getByRole("region",{name:"旧版角色绑定清单",exact:true});
+  await expect(roles).toContainText("角色 1 · 小队 · 无条件 2 步 · 有条件 1 步");
+  await expect(roles).toContainText("角色 2（调用方）未被步骤引用");
+  await expect(roles).not.toContainText(/SECRET-/);
   await box.getByText("预演条件分支",{exact:true}).press("Enter");
   const oldOnly=box.getByRole("region",{name:"旧版条件预演",exact:true});
   const oldPicker=oldOnly.getByRole("combobox",{name:"输入 1"});

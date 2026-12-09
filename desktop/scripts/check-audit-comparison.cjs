@@ -13,7 +13,7 @@ async function checkAuditComparison(browser, url) {
   const first = row(a.machineId,"equal-task","succeeded");
   const second = row(b.machineId,"equal-task","failed",{historical:true});
   const missing = row(undefined,"no-source","succeeded");
-  const other = row(a.machineId,"another-task","succeeded");
+  const other = row(a.machineId,"another-task","succeeded",{updatedAt:"2031-01-10T08:00:01.000Z"});
   const repeated = row(a.machineId,"ambiguous-task","succeeded");
   const errors=[], unexpected=[];
   let change=false, snapshotReads=0;
@@ -25,14 +25,20 @@ async function checkAuditComparison(browser, url) {
       if(u.pathname!=="/rpc")return route.continue();
       const {method,params={}}=request.postDataJSON();
       let result;
-      if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
+      if(method==="preview.preferences")result={directory:"E:/Synthetic-Audit-Comparison",platform:"win32",theme:"dark",distribution:""};
       if(method==="snapshot"){
         snapshotReads++;
-        result={directory:"",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
+        result={directory:"E:/Synthetic-Audit-Comparison",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
           tasks:[first,change?{...second,status:"cancelled"}:second,missing,other,repeated,{...repeated}],conversations:[]};
       }
+      if(method==="graphPending")result=[];
+      if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
       if(result)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method+(params.op?": "+params.op:""));return route.abort();
+    });
+    await page.addInitScript(()=>{
+      window.auditComparisonCopies=[];
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>window.auditComparisonCopies.push(text)}});
     });
     await page.goto(url);
     await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).press("Enter");
@@ -66,6 +72,16 @@ async function checkAuditComparison(browser, url) {
     await expect(panel).toContainText("没有符合此筛选的字段");
     await filters.getByRole("button",{name:"全部",exact:true}).press("Enter");
     await expect(choose(a.machineId,"another-task")).toBeDisabled();
+    const copy=panel.getByRole("button",{name:"复制对比收据",exact:true});
+    await expect(copy).toBeDisabled();
+    await choose(b.machineId,"equal-task").press("Enter");
+    await choose(a.machineId,"another-task").press("Enter");
+    await expect(copy).toBeEnabled();await copy.press("Enter");
+    assert.deepEqual(await page.evaluate(()=>window.auditComparisonCopies),
+      ["执行记录对比收据\n新鲜度：已核对两条当前记录\n差异字段：更新（UTC）"]);
+    await choose(a.machineId,"another-task").press("Enter");
+    await choose(b.machineId,"equal-task").press("Enter");
+    await expect(copy).toBeDisabled();
     assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     const count=snapshotReads;
     change=true;

@@ -5,6 +5,11 @@ const maxBundle = 4 * 1024 * 1024;
 const maxSource = 128 * 1024;
 type ArtifactOverview = { name: (typeof expectedFiles)[number]; bytes: number; missingContent: boolean };
 type Overview = { id: string; version: string; files: readonly ArtifactOverview[] };
+type ParsedBundle = {
+  overview: Overview;
+  contents: readonly Uint8Array[];
+};
+type DigestBundle = { overview: Overview; digests: readonly string[] | null };
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 function boundedDepth(text: string): boolean {
@@ -21,7 +26,7 @@ function boundedDepth(text: string): boolean {
   return !quoted && depth === 0;
 }
 
-export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" | null {
+function parseAcpBundle(source: Uint8Array): ParsedBundle | "incompatible" | null {
   if (!source.length || source.length > maxBundle) return null;
   try {
     const raw = new TextDecoder("utf-8", { fatal: true }).decode(source).replace(/\r\n/g, "\n").trim();
@@ -45,59 +50,159 @@ export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" 
     if (names.length !== expectedFiles.length || !names.every(name => (expectedFiles as readonly string[]).includes(name))) return null;
     const utf8 = new TextEncoder();
     const artifacts: ArtifactOverview[] = [];
+    const contents: Uint8Array[] = [];
     for (const name of expectedFiles) {
       const entry = files[name];
       if (typeof entry !== "string" || entry.length > maxSource) return null;
       const bytes = utf8.encode(entry).byteLength;
       if (bytes > maxSource) return null;
       artifacts.push({ name, bytes, missingContent: entry.trim().length === 0 });
+      contents.push(utf8.encode(JSON.stringify(entry)));
     }
-    return { id: meta.id, version: meta.version, files: artifacts };
+    return { overview: { id: meta.id, version: meta.version, files: artifacts }, contents };
   } catch {
     return null;
   }
 }
 
-export default function AcpBundlePeek() {
+export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" | null {
+  const bundle = parseAcpBundle(source);
+  return bundle === "incompatible" ? bundle : bundle?.overview ?? null;
+}
+
+type SlotState = Overview | "invalid" | "oversize" | "incompatible" | null;
+
+function BundlePicker({ label, action, clearLabel, onResult }: {
+  label: string;
+  action: string;
+  clearLabel: string;
+  onResult: (bundle: DigestBundle | null) => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
-  const [state, setState] = useState<Overview | "invalid" | "oversize" | "incompatible" | null>(null);
+  const [state, setState] = useState<SlotState>(null);
   const [busy, setBusy] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
-  const flight = useRef(false);
+
+  function select(next: File | null) {
+    generation.current++;
+    setFile(next);
+    setState(null);
+    setBusy(false);
+    onResult(null);
+  }
+
+  return <div role="group" aria-label={label}>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      if (!file || busy) return;
+      const form = event.currentTarget;
+      const ticket = ++generation.current;
+      const isCurrent = () => form.isConnected && generation.current === ticket;
+      setState(null);
+      onResult(null);
+      if (file.size > maxBundle) {
+        setState("oversize");
+        return;
+      }
+
+      setBusy(true);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!isCurrent()) return;
+        const bundle = parseAcpBundle(bytes);
+        if (!bundle || bundle === "incompatible") {
+          setState(bundle ?? "invalid");
+          return;
+        }
+        const digests = await Promise.all(bundle.contents.map(async entry => {
+          const bytes = new Uint8Array(entry.length);
+          bytes.set(entry);
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+          return Array.from(digest, x => x.toString(16).padStart(2,"0")).join("");
+        })).catch(() => null);
+        if (!isCurrent()) return;
+        setState(bundle.overview);
+        onResult({overview:bundle.overview,digests});
+      } catch {
+        if (isCurrent()) setState("invalid");
+      } finally {
+        if (isCurrent()) setBusy(false);
+      }
+    }}>
+      <input hidden ref={picker} aria-label={label} type="file"
+        accept=".json,application/json"
+        onChange={event => select(event.currentTarget.files?.[0] ?? null)} />
+      <button type="button" className="btn small" onClick={() => picker.current?.click()}>
+        {label}
+      </button>
+      <button type="submit" className="btn small" disabled={!file || busy}>
+        {action}
+      </button>
+      {file && <button type="button" className="btn small" onClick={() => {
+        if (picker.current) picker.current.value = "";
+        select(null);
+      }}>{clearLabel}</button>}
+    </form>
+    {busy ? <p role="status">正在读取源码包。</p>
+      : state === "invalid" ? <p role="status">无法预览：格式或文件清单不符合当前支持范围。</p>
+      : state === "incompatible" ? <p role="status">当前仅预览 ACP v1 源码包。</p>
+      : state === "oversize" ? <p role="status">文件超过 4 MiB，没有读取内容。</p>
+      : state ? <>
+        <p role="status">仅显示包内声明，来源未验证。</p>
+        <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
+        <ul aria-label="包内声明的文件">
+          {state.files.map(({ name, bytes, missingContent }) =>
+            <li key={name}>{name} · {bytes} 字节{missingContent ? "（缺少内容）" : ""}</li>)}
+        </ul>
+      </> : file && <p role="status">已选择源码包。</p>}
+  </div>;
+}
+
+type Comparison = "different-id" | "unavailable" | {
+  sameVersion: boolean;
+  changed: readonly ArtifactOverview["name"][];
+} | null;
+
+export default function AcpBundlePeek() {
+  const packages = useRef<[DigestBundle | null, DigestBundle | null]>([null, null]);
+  const [comparison, setComparison] = useState<Comparison>(null);
+
+  function updatePackage(slot: 0 | 1, bundle: DigestBundle | null) {
+    packages.current[slot] = bundle;
+    const [first, second] = packages.current;
+    if (!first || !second) {
+      setComparison(null);
+      return;
+    }
+    if (first.overview.id !== second.overview.id) {
+      setComparison("different-id");
+      return;
+    }
+
+    const before = first.digests, after = second.digests;
+    if (!before || !after) { setComparison("unavailable"); return; }
+    const changed = expectedFiles.filter((_, index) => before[index] !== after[index]);
+    setComparison({ sameVersion: first.overview.version === second.overview.version, changed });
+  }
+
   return <details className="settings-local-inspection">
     <summary>预览 ACP 源码包</summary>
     <section aria-label="ACP 源码包离线预览">
-      <p>选择由 AgentBridge 导出的规范格式 JSON。只显示声明的插件标识、版本与文件清单。不联网、不解包、不安装、不运行代码，也不验证发布者。</p>
-      <form onSubmit={async event => {
-        event.preventDefault();
-        if (!file || flight.current) return;
-        if (file.size > maxBundle) { setState("oversize"); return; }
-        const element = event.currentTarget, ticket = ++generation.current;
-        setState(null); setBusy(true); flight.current = true;
-        try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          if (!element.isConnected || ticket !== generation.current) return;
-          setState(previewAcpBundle(bytes) ?? "invalid");
-        } catch {
-          if (element.isConnected && ticket === generation.current) setState("invalid");
-        } finally {
-          flight.current = false;
-          if (element.isConnected) setBusy(false);
-        }
-      }}>
-        <label>选择 ACP 源码包<input type="file" accept=".json,application/json" onChange={event => {
-          generation.current++; setFile(event.currentTarget.files?.[0] ?? null); setState(null);
-        }}/></label>
-        <button type="submit" className="btn small" disabled={!file || busy}>预览源码包</button>
-      </form>
-      {state === "invalid" ? <p role="status">无法预览：格式或文件清单不符合当前支持范围。</p>
-        : state === "incompatible" ? <p role="status">当前仅预览 ACP v1 源码包。</p>
-        : state === "oversize" ? <p role="status">文件超过 4 MiB，没有读取内容。</p>
-        : state && <>
-          <p role="status">仅显示包内声明，来源未验证。</p>
-          <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
-          <ul aria-label="包内声明的文件">{state.files.map(({ name, bytes, missingContent }) => <li key={name}>{name} · {bytes} 字节{missingContent ? "（缺少内容）" : ""}</li>)}</ul>
-        </>}
+      <p>选择由 AgentBridge 导出的规范格式 JSON。可选第二个包，比较同一插件的四个声明文件。不联网、不安装、不运行代码，也不验证发布者。</p>
+      <BundlePicker label="选择 ACP 源码包" action="预览源码包" clearLabel="清空源码包"
+        onResult={bundle => updatePackage(0, bundle)} />
+      <BundlePicker label="选择对比 ACP 源码包" action="预览对比包" clearLabel="清空对比包"
+        onResult={bundle => updatePackage(1, bundle)} />
+      {comparison && <p role="status" aria-label="文件内容比较">
+        {comparison === "different-id" ? "插件标识不同，无法比较文件内容。"
+          : comparison === "unavailable" ? "当前环境无法计算内容摘要，仍可查看两份包的声明。"
+          : `${comparison.sameVersion ? "声明版本相同。" : "声明版本不同。"}${
+            comparison.changed.length
+              ? `文件内容有差异：${comparison.changed.join("、")}。`
+              : "四个声明文件的内容一致。"
+          }`}
+      </p>}
     </section>
   </details>;
 }

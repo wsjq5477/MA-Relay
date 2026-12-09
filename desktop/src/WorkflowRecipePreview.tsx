@@ -45,6 +45,21 @@ function compare(before: Preview, after: Preview) {
     });
 }
 
+function RoleBindingChecklist({ side, preview }: { side: Side; preview: Preview }) {
+  const used = preview.roleUsage.filter(role => role.unconditionalSteps + role.conditionalSteps > 0);
+  const unused = preview.roleUsage.filter(role => role.unconditionalSteps + role.conditionalSteps === 0);
+  return <details>
+    <summary>核对工作流角色</summary>
+    <section aria-label={side+"角色绑定清单"}>
+      <p>按声明顺序编号。实际身份、部署和可运行性未核验。</p>
+      <ul aria-label="步骤引用的角色">{used.map(role => <li key={role.position}>
+        角色 {role.position} · {bindingNames[role.binding]} · 无条件 {role.unconditionalSteps} 步 · 有条件 {role.conditionalSteps} 步
+      </li>)}</ul>
+      {unused.length>0 && <p>{unused.map(role => "角色 "+role.position+"（"+bindingNames[role.binding]+"）").join("、")}未被步骤引用。</p>}
+    </section>
+  </details>;
+}
+
 type Selection = Partial<Record<number, number>>;
 
 function rehearsalStatus(
@@ -169,6 +184,7 @@ export default function WorkflowRecipePreview() {
             <dt>输入形式</dt><dd>{result.inputChoiceCounts.map(count => count ? `${count} 项选择` : "自由文本").join("、") || "未声明"}</dd>
             <dt>声明产物</dt><dd>{result.outputKinds.map(kind => outputNames[kind]).join("、") || "未声明"}</dd>
           </dl>}
+          {result && <RoleBindingChecklist side={side} preview={result} />}
           {result?.stepConditions.some(Boolean) && <ConditionRehearsal key={revision} side={side} preview={result} />}
         </fieldset>;
       })}
