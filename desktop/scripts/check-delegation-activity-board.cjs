@@ -68,6 +68,49 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     mode="normal";await refresh();
     await expect(direction).toHaveValue("");
     assert.deepEqual(reads,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+
+    const sidebar=page.locator(".sidebar");
+    const machineView=sidebar.getByRole("button",{name:"接入配置",exact:true});
+    const graphView=sidebar.getByRole("button",{name:"关系与授权",exact:true});
+    const summary=page.locator(".delegation-activity-board > summary:visible");
+    const drawer=page.getByRole("dialog",{name:"任务详情",exact:true});
+    const activate=(control,input)=>
+      input==="keyboard" ? control.press("Enter") : control.click();
+    for(const [input,value,task] of [
+      ["keyboard","2",additional],
+      ["pointer","1",task2],
+      ["pointer","2",additional],
+      ["keyboard","1",task2],
+    ]){
+      await expect(drawer).toHaveCount(0);
+      await direction.selectOption(value);
+      await expect(board.getByRole("listitem")).toHaveCount(value==="2" ? 1 : 3);
+      const beforeOpen=reads.length;
+      const openOriginal=board.getByRole("button",{name:"打开委派原执行："+task.taskId,exact:true});
+      await activate(openOriginal,input);
+      await expect(drawer).toHaveCount(1);
+      await expect(drawer).toContainText(task.message);
+      await expect.poll(()=>reads.length).toBeGreaterThan(beforeOpen);
+      assert.ok(reads.slice(beforeOpen).every(([machineId,taskId])=>
+        machineId===task.machineId&&taskId===task.taskId));
+
+      await activate(drawer.getByRole("button",{name:"关闭任务详情",exact:true}),input);
+      await expect(drawer).toHaveCount(0);
+      const beforeSwitch=reads.length;
+      await activate(machineView,input);
+      await expect(summary).toHaveCount(0);
+      await expect(drawer).toHaveCount(0);
+      await activate(graphView,input);
+      await expect(summary).toHaveCount(1);
+      await activate(summary,input);
+      await expect(board).toHaveCount(1);
+      await expect(board.locator("ul:visible")).toHaveCount(2);
+      await expect(board.getByRole("listitem")).toHaveCount(4);
+      await expect(drawer).toHaveCount(0);
+      assert.deepEqual(reads.slice(beforeSwitch),[]);
+    }
+    assert.deepEqual(unexpected,[]);
+    assert.deepEqual(errors,[]);
     return;
   }
   await expect(board.getByRole("heading")).toHaveText("发送端 / 调用者 → 执行端 / 执行者");

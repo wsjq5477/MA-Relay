@@ -4,6 +4,63 @@ type Output = (typeof outputKinds)[number];
 type StepCondition = { input: number; option: number };
 type RoleUsage = { position: number; binding: "invoker" | "team"; unconditionalSteps: number; conditionalSteps: number };
 
+const starterArtifact = {
+  id: "collect", name: "整理示例条目", role: "author",
+  prompt: "汇总虚构条目，形成供核对的材料。", output: "artifact",
+};
+
+const starterRecipes = {
+  text: {
+    name: "按详略整理文本",
+    inputs: [{ id: "detail", name: "详略", choices: ["简要", "详细"] }],
+    steps: [
+      { id: "outline", name: "写摘要", role: "author", prompt: "概括虚构主题。", output: "text" },
+      {
+        id: "expand", name: "补充细节", role: "author", prompt: "补充虚构主题的背景。",
+        output: "text", when: { input: "detail", equals: "详细" },
+      },
+    ],
+  },
+  commit: {
+    name: "审查后声明 Git 提交",
+    inputs: [],
+    steps: [{
+      id: "revise", name: "审查示例变更", role: "author",
+      prompt: "说明设想中的变更目的和审查要点。", output: "commit", reviewBefore: true,
+    }],
+  },
+  artifact: {
+    name: "声明产物与摘要",
+    inputs: [],
+    steps: [starterArtifact],
+  },
+  "artifact-check": {
+    name: "核对前序产物并记录结果",
+    inputs: [],
+    steps: [
+      starterArtifact,
+      {
+        id: "verify", name: "核对材料", role: "author", prompt: "描述对示例材料的完整性核对。",
+        output: "artifact-check", artifactSource: "collect",
+      },
+      {
+        id: "summarize", name: "写核对摘要", role: "author", prompt: "记录示例核对结论。",
+        output: "text", checkedArtifact: "verify",
+      },
+    ],
+  },
+} satisfies Record<Output, { name: string; inputs: unknown[]; steps: unknown[] }>;
+
+export function workflowRecipeStarterJson(kind: Output) {
+  return JSON.stringify({
+    schemaVersion: 1,
+    id: `starter-${kind}`,
+    version: "1.0.0",
+    roles: [{ id: "author", name: "示例编写者", binding: "invoker" }],
+    ...starterRecipes[kind],
+  }, null, 2);
+}
+
 function requireValid(test: unknown): asserts test {
   if (!test) throw new Error("Invalid workflow recipe");
 }

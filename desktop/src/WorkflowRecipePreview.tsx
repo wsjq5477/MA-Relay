@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
-import { previewWorkflowRecipe } from "./workflow-recipe-preview";
+import { previewWorkflowRecipe, workflowRecipeStarterJson } from "./workflow-recipe-preview";
 
 const outputNames = { text: "文本", commit: "Git 提交", artifact: "产物与 SHA-256", "artifact-check": "核对前序产物" } as const;
 const bindingNames = { invoker: "调用方", team: "小队" } as const;
 const sides = ["旧版", "新版"] as const;
 type Side = (typeof sides)[number];
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
+type StarterKind = keyof typeof outputNames;
+const starterKinds = Object.keys(outputNames) as StarterKind[];
 type Pane = Preview | "invalid" | "reading" | "oversize" | null;
 type Step = Preview["stepShapes"][number];
 
@@ -113,13 +115,13 @@ function resultOf(pane: Pane) {
 export default function WorkflowRecipePreview() {
   const generations = useRef<Record<Side, number>>({ 旧版: 0, 新版: 0 });
   const pickers = useRef<Record<Side, HTMLInputElement | null>>({ 旧版: null, 新版: null });
-  const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number }>>({
+  const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number; starter?: StarterKind }>>({
     旧版: { pane: null, revision: 0 },
     新版: { pane: null, revision: 0 },
   });
-  function setPane(side: Side, pane: Pane, revision = ++generations.current[side]) {
+  function setPane(side: Side, pane: Pane, revision = ++generations.current[side], starter?: StarterKind) {
     if (generations.current[side] !== revision) return revision;
-    setPanes(current => ({ ...current, [side]: { pane, revision } }));
+    setPanes(current => ({ ...current, [side]: { pane, revision, starter } }));
     return revision;
   }
   async function openFile(side: Side, picker: HTMLInputElement, file: File) {
@@ -148,7 +150,7 @@ export default function WorkflowRecipePreview() {
     <section aria-label="工作流离线预览">
       <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较对应步骤。不保存原文，不导入或执行。</p>
       {sides.map(side => {
-        const { pane, revision } = panes[side];
+        const { pane, revision, starter } = panes[side];
         const result = resultOf(pane);
         return <fieldset key={side} style={{ minInlineSize: 0 }}>
           <legend>{side}</legend>
@@ -173,6 +175,23 @@ export default function WorkflowRecipePreview() {
           <button className="btn small" type="button" onClick={()=>pickers.current[side]?.click()}>
             选择{side} JSON 文件
           </button>
+          <details>
+            <summary>{side}离线入门示例</summary>
+            <p>只预览虚构的示例，不创建或运行工作流。</p>
+            <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+              {starterKinds.map(kind=><button key={kind} className="btn small" type="button"
+                style={{maxInlineSize:"100%",whiteSpace:"normal",overflowWrap:"anywhere"}}
+                onClick={()=>{
+                  try { setPane(side,previewWorkflowRecipe(workflowRecipeStarterJson(kind)),undefined,kind); }
+                  catch { setPane(side,"invalid"); }
+                }}>
+                {pane ? `用 ${outputNames[kind]} 示例替换${side}预览` : `预览 ${outputNames[kind]} 示例`}
+              </button>)}
+            </div>
+          </details>
+          {starter && <details><summary>查看示例 JSON</summary>
+            <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{workflowRecipeStarterJson(starter)}</pre>
+          </details>}
           {pane && <button className="btn small" type="button"
             onClick={() => setPane(side, null)}>清空{side}</button>}
           {pane && <p role="status">{pane === "reading" ? "正在读取"+side+"。" : pane === "oversize" ? side+"文件超过 64 KiB。" : pane === "invalid"

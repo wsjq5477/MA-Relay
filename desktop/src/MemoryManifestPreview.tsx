@@ -5,18 +5,36 @@ const fields = new Set(["schemaVersion", "kind", "id", "name", "version", "proto
 
 type Protocol = "basic-memory-v1" | "agentbridge-memory-v1";
 type Preview = { id: string; version: string; protocol: Protocol };
-type State = Preview | "reading" | "oversize" | "invalid" | null;
+type State = (Preview & { selection: number }) | "reading" | "oversize" | "invalid" | null;
+
+const useCases = [
+  ["lookup", "查找（搜索和读取）"],
+  ["contribution", "贡献（写入）"],
+  ["removal", "移除（删除）"],
+] as const;
+type UseCase = (typeof useCases)[number][0];
 
 const preparation = {
   "basic-memory-v1": {
     fields: "本地程序、专用配置目录和项目名称",
-    tools: ["bm_read", "bm_write", "bm_search", "bm_delete"],
+    tools: {
+      lookup: ["bm_search", "bm_read"],
+      contribution: ["bm_write"],
+      removal: ["bm_delete"],
+    },
   },
   "agentbridge-memory-v1": {
     fields: "本地程序和参数列表（最多 16 项）",
-    tools: ["note_read", "note_write", "note_search", "note_delete"],
+    tools: {
+      lookup: ["note_search", "note_read"],
+      contribution: ["note_write"],
+      removal: ["note_delete"],
+    },
   },
-} satisfies Record<Protocol, { fields: string; tools: string[] }>;
+} satisfies Record<
+  Protocol,
+  { fields: string; tools: Record<UseCase, readonly string[]> }
+>;
 
 function parseManifest(bytes: ArrayBuffer): Preview | "oversize" | "invalid" {
   if (bytes.byteLength > maxBytes) return "oversize";
@@ -109,7 +127,7 @@ export default function MemoryManifestPreview() {
             }
 
             if (input.isConnected && ticket === generation.current) {
-              setState(next);
+              setState(typeof next === "object" ? { ...next, selection: ticket } : next);
             }
           }}
         />
@@ -117,12 +135,25 @@ export default function MemoryManifestPreview() {
           选择清单并预览
         </button>
         <div role="status">{status && <p>{status}</p>}</div>
-        {preview && <details>
-          <summary>查看提供方接入前准备</summary>
+        {preview && <details key={preview.selection}>
+          <summary>查看接入准备与最少工具</summary>
           <section aria-label="提供方接入前准备">
             <p>所声明的契约要求本地 MCP stdio；此处不检测程序、安装或运行状态。</p>
             <p>未来登记时需准备：{preparation[preview.protocol].fields}。</p>
-            <p>需核对的工具：{preparation[preview.protocol].tools.join("、")}。</p>
+            <p>工具要求来自清单声明的协议。工具的实际可用性与授权状态未知。</p>
+            <table>
+              <thead>
+                <tr><th scope="col">用途</th><th scope="col">最少工具</th></tr>
+              </thead>
+              <tbody>
+                {useCases.map(([key, label]) => (
+                  <tr key={key}>
+                    <th scope="row">{label}</th>
+                    <td>{preparation[preview.protocol].tools[key].join("、")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
         </details>}
         {preview && (
