@@ -58,7 +58,9 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
 }) {
   const id = useId();
   const routeId = `${id}-route`;
+  const requestIdInput = `${id}-request-id`;
   const [filter, setFilter] = useState<Filter>("all");
+  const [requestIdQuery, setRequestIdQuery] = useState("");
   const [opened, setOpened] = useState(false);
   const [focus, setFocus] = useState<RouteFocus | null>(null);
   const grouped = useMemo(
@@ -96,7 +98,8 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
   const visibleLanes = [...lanes].flatMap(([route, lane]) => {
     if (focusedRoute !== null && route !== focusedRoute) return [];
     const rows = lane.rows.filter(run =>
-      filter === "all" || isTerminal(run.task) === (filter === "terminal"));
+      (filter === "all" || isTerminal(run.task) === (filter === "terminal")) &&
+      (requestIdQuery === "" || run.task.requestId === requestIdQuery));
     return rows.length ? [{ route, lane, rows }] : [];
   });
   return <details className="delegation-activity-board" onToggle={event=>setOpened(event.currentTarget.open)}>
@@ -141,6 +144,15 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
           </select>
         </>
       )}
+      <label htmlFor={requestIdInput}>原请求 ID</label>
+      <input
+        id={requestIdInput}
+        type="search"
+        value={requestIdQuery}
+        aria-describedby={`${requestIdInput}-scope`}
+        onChange={event => setRequestIdQuery(event.currentTarget.value)}
+      />
+      <p id={`${requestIdInput}-scope`}>仅在看板记录中精确匹配，沿用当前委派方向和执行阶段。</p>
       {visibleLanes.map(({ route, lane, rows }) => {
         const { label, live } = lane;
         return <article className="delegation-activity-lane" key={route}>
@@ -157,7 +169,9 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
           })}</ul>
         </article>;
       })}
-      {!visibleLanes.length && <p>当前没有可在此范围内显示的执行。</p>}
+      {!visibleLanes.length && <p>{requestIdQuery === ""
+        ? "当前没有可在此范围内显示的执行。"
+        : "当前范围内没有匹配的原请求 ID。"}</p>}
     </section>
   </details>;
 }

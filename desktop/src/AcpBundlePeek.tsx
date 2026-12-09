@@ -4,6 +4,12 @@ const expectedFiles = ["adapter.cjs", "launch.example.json", "README.md", "smoke
 const maxBundle = 4 * 1024 * 1024;
 const maxSource = 128 * 1024;
 type ArtifactOverview = { name: (typeof expectedFiles)[number]; bytes: number; missingContent: boolean };
+const reviewSteps: Record<ArtifactOverview["name"], string> = {
+  "adapter.cjs": "核对适配器会启动什么程序、访问哪些资源。",
+  "launch.example.json": "核对启动命令、参数和环境变量，确认示例里没有真实凭据。",
+  "README.md": "核对依赖和使用说明是否适合你的环境。",
+  "smoke.cjs": "核对自检脚本会检查什么，以及是否会修改文件。",
+};
 type Overview = { id: string; version: string; files: readonly ArtifactOverview[] };
 type ParsedBundle = {
   overview: Overview;
@@ -151,9 +157,12 @@ function BundlePicker({ label, action, clearLabel, onResult }: {
       : state ? <>
         <p role="status">仅显示包内声明，来源未验证。</p>
         <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
-        <ul aria-label="包内声明的文件">
+        <ul aria-label="源码包核对清单">
           {state.files.map(({ name, bytes, missingContent }) =>
-            <li key={name}>{name} · {bytes} 字节{missingContent ? "（缺少内容）" : ""}</li>)}
+            <li key={name}>
+              {name} · {bytes} 字节{missingContent ? "（缺少内容）" : ""}
+              {" · "}{missingContent ? "请向提供方索取完整文件。" : reviewSteps[name]}
+            </li>)}
         </ul>
       </> : file && <p role="status">已选择源码包。</p>}
   </div>;

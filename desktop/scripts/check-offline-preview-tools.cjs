@@ -22,31 +22,40 @@ async function settingsFixture(browser,url,run) {
 
 async function checkAcpBundlePeek(browser,url){
  await settingsFixture(browser,url,async page=>{
-  const value={schemaVersion:1,kind:"agentbridge.acp-source",manifest:{schemaVersion:1,id:"fixture.acp",version:"1.2.3",adapter:"acp",name:"私有名字"},
+  const value={schemaVersion:1,kind:"agentbridge.acp-source",manifest:{schemaVersion:1,id:"fixture.acp",version:"1.2.3",adapter:"acp",name:"私有名字",description:"SECRET-DESCRIPTION"},
    files:{"adapter.cjs":"SECRET-EMBEDDED-SOURCE","launch.example.json":"SECRET-PATH","README.md":"private note","smoke.cjs":"private smoke"}};
   await page.getByText("预览 ACP 源码包",{exact:true}).press("Enter");
   const box=page.getByRole("region",{name:"ACP 源码包离线预览",exact:true});
   const picker=box.locator('input[aria-label="选择 ACP 源码包"]');
   const go=box.getByRole("button",{name:"预览源码包",exact:true});
-  const view=async raw=>{await picker.setInputFiles({name:"acp.synthetic.json",mimeType:"application/json",buffer:Buffer.from(raw)});await go.press("Enter");};
+  const view=async raw=>{await picker.setInputFiles({name:"SECRET-FILENAME.json",mimeType:"application/json",buffer:Buffer.from(raw)});await go.press("Enter");};
   const valid=JSON.stringify(value,null,2);
+  const checklist = box.getByRole("list", {name:"源码包核对清单",exact:true});
+  const items = checklist.getByRole("listitem");
   await view(valid);
   await expect(box).toContainText("仅显示包内声明，来源未验证");
   await expect(box).toContainText("fixture.acp");
-  await expect(box.getByRole("listitem")).toHaveCount(4);
-  await expect(box).not.toContainText(/SECRET-|私有名字|private smoke/);
+  await expect(items).toHaveText([
+    "adapter.cjs · 22 字节 · 核对适配器会启动什么程序、访问哪些资源。",
+    "launch.example.json · 11 字节 · 核对启动命令、参数和环境变量，确认示例里没有真实凭据。",
+    "README.md · 12 字节 · 核对依赖和使用说明是否适合你的环境。",
+    "smoke.cjs · 13 字节 · 核对自检脚本会检查什么，以及是否会修改文件。",
+  ]);
+  await expect(box).not.toContainText(/SECRET-|私有名字|private note|private smoke/);
   await view(JSON.stringify({...value,files:{...value.files,"README.md":"中🙂","adapter.cjs":"","smoke.cjs":" \t\n"}},null,2));
-  await expect(box.getByRole("listitem")).toHaveCount(4);
-  await expect(box.getByRole("listitem").filter({hasText:"README.md"})).toHaveText("README.md · 7 字节");
-  await expect(box.getByRole("listitem").filter({hasText:"adapter.cjs"})).toHaveText("adapter.cjs · 0 字节（缺少内容）");
-  await expect(box.getByRole("listitem").filter({hasText:"smoke.cjs"})).toHaveText("smoke.cjs · 3 字节（缺少内容）");
+  await expect(items).toHaveText([
+    "adapter.cjs · 0 字节（缺少内容） · 请向提供方索取完整文件。",
+    "launch.example.json · 11 字节 · 核对启动命令、参数和环境变量，确认示例里没有真实凭据。",
+    "README.md · 7 字节 · 核对依赖和使用说明是否适合你的环境。",
+    "smoke.cjs · 3 字节（缺少内容） · 请向提供方索取完整文件。",
+  ]);
   await expect(box).not.toContainText("中🙂");
   await picker.setInputFiles([]);
-  await expect(box.getByRole("listitem")).toHaveCount(0);
+  await expect(checklist).toHaveCount(0);
   await expect(go).toBeDisabled();
   const duplicate=valid.replace('"schemaVersion": 1,','"schemaVersion": 1,\n  "schemaVersion": 1,');
   await view(duplicate);await expect(box).toContainText("格式或文件清单");
-  await expect(box.getByRole("listitem")).toHaveCount(0);
+  await expect(checklist).toHaveCount(0);
   await view(JSON.stringify({...value,files:{...value.files,"../unsafe.sh":"x"}},null,2));
   await expect(box).toContainText("格式或文件清单");
   await view(JSON.stringify({...value,schemaVersion:2},null,2));

@@ -50,6 +50,12 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     await expect(board.getByRole("listitem")).toHaveCount(1);
     await expect(board).toContainText("board-task-15");
     await expect(board).not.toContainText("board-task-13");
+    const lookup=board.getByRole("searchbox",{name:"原请求 ID",exact:true});
+    const rows=board.getByRole("listitem");
+    await lookup.fill(task3.requestId);
+    await expect(rows).toHaveCount(0);
+    await lookup.fill(additional.requestId);
+    await expect(rows).toHaveText([/board-task-15/]);
     await stage.selectOption("active");
     await expect(board.getByRole("listitem")).toHaveCount(0);
     await expect(direction).toHaveValue("2");
@@ -57,6 +63,16 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
     mode="route-removed";await refresh();
     await expect(direction).toHaveCount(0);
+    await expect(rows).toHaveCount(0);
+    for(const value of ["req-1",task1.requestId.toUpperCase(),` ${task1.requestId} `,task1.taskId,wrong.requestId]){
+      await lookup.fill(value);
+      await expect(rows).toHaveCount(0);
+    }
+    await lookup.fill(task1.requestId);
+    await expect(rows).toHaveText([/board-task-11/]);
+    await expect(page.getByRole("dialog",{name:"任务详情",exact:true})).toHaveCount(0);
+    assert.deepEqual(reads,[]);
+    await lookup.fill("");
     await expect(board.getByRole("listitem")).toHaveCount(3);
     mode="normal";await refresh();
     await expect(direction).toHaveValue("");
