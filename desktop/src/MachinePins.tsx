@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 function readMachinePins(key: string): string[] | null {
   try {
@@ -28,10 +28,28 @@ export default function MachinePins({
 }) {
   const key = "agentbridge.machine-pins.v1:" + JSON.stringify(directory);
   const [pins, setPins] = useState(() => readMachinePins(key));
-  const matches = (id: string) =>
-    machines.filter(machine => machine.machineId === id);
+  const [knownNames, setKnownNames] = useState<{
+    key: string;
+    names: ReadonlyMap<string, string>;
+  }>(() => ({ key, names: new Map() }));
+  const matches = useCallback((id: string) =>
+    machines.filter(machine => machine.machineId === id), [machines]);
   const canPin = ready && machineFilter !== "" && machineFilter !== "all" &&
     matches(machineFilter).length === 1;
+
+  useEffect(() => {
+    if (!ready || pins === null) return;
+    setKnownNames(previous => {
+      const previousNames = previous.key === key ? previous.names : undefined;
+      const names = new Map<string, string>();
+      for (const id of pins) {
+        const candidates = matches(id);
+        const name = candidates.length === 1 ? candidates[0]?.name : previousNames?.get(id);
+        if (name !== undefined) names.set(id, name);
+      }
+      return { key, names };
+    });
+  }, [key, matches, pins, ready]);
 
   function changePin(id: string, add: boolean) {
     const current = readMachinePins(key);
@@ -63,8 +81,13 @@ export default function MachinePins({
       {pins.map(id => {
         const candidates = ready ? matches(id) : [];
         const machine = candidates.length === 1 ? candidates[0] : undefined;
-        const status = !ready ? "等待机器清单"
-          : candidates.length > 1 ? "机器 ID 重复" : "已不在机器清单";
+        const knownName = knownNames.key === key ? knownNames.names.get(id) : undefined;
+        const hasNamesake = ready && candidates.length === 0 && knownName !== undefined &&
+          machines.some(candidate => candidate.name === knownName);
+        const status = !ready ? "机器清单未更新，状态未知"
+          : candidates.length > 1 ? "机器 ID 重复"
+          : hasNamesake ? "原 ID 已不在当前机器清单，发现同名机器（ID 不同）"
+          : "已不在当前机器清单";
         const label = machine ? `${machine.name} (${id})` : `${id} (${status})`;
         return (
           <span key={id}>

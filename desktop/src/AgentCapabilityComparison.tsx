@@ -82,6 +82,47 @@ function compare(machines: Machine[], nodes: AgentNode[], filter: string) {
   return { result, conflicts };
 }
 
+function CompareSelectedAgents({ groups }: { groups: ComparisonGroup[] }) {
+  const [selection, setSelection] = useState(["", ""]);
+  const options = groups.flatMap(({ machine, rows }) => rows.map(row => ({
+    key: JSON.stringify([machine.machineId, row.nodeId]),
+    name: `${machine.name} · ${row.name}`,
+    row,
+  })));
+  const selected = selection.map(key => options.find(option => option.key === key));
+  const [first, second] = selected;
+  if (options.length < 2) return null;
+
+  return (
+    <fieldset style={{ minWidth: 0 }}>
+      <legend>对比两个 Agent</legend>
+      {["Agent 1", "Agent 2"].map((name, i) => <label key={name}>
+        {name}
+        <select style={{ display: "block", maxWidth: "100%" }} value={selected[i]?.key ?? ""}
+          onChange={event => {
+            const key = event.currentTarget.value;
+            setSelection(current => current.map((value, index) => index === i ? key : value));
+          }}>
+          <option value="">选择 Agent</option>
+          {options.map(option => <option key={option.key} value={option.key}
+            disabled={option.key === selected[1 - i]?.key}>{option.name}</option>)}
+        </select>
+      </label>)}
+      {first && second && <dl>{fields.map((field, i) => {
+        const left = first.row.facts[i]!;
+        const right = second.row.facts[i]!;
+        const result = left === null || right === null ? "证据不足" : left === right ? "一致" : "不同";
+        const firstLabel = first.row.missingDeclarations[i] ? "未确认（缺少能力声明）" : label(left);
+        const secondLabel = second.row.missingDeclarations[i] ? "未确认（缺少能力声明）" : label(right);
+        return <div key={field}>
+          <dt>{field}</dt>
+          <dd>{result} · Agent 1：{firstLabel} · Agent 2：{secondLabel}</dd>
+        </div>;
+      })}</dl>}
+    </fieldset>
+  );
+}
+
 type Props = { machines: Machine[]; nodes: AgentNode[]; filter: string; unavailable?: boolean; stale?: boolean };
 export default function AgentCapabilityComparison({ machines, nodes, filter, unavailable, stale }: Props) {
   const [open, setOpen] = useState(false);
@@ -126,6 +167,7 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
             {stale && goal !== null && <p>清单未刷新，不按旧能力筛选。</p>}
           </section>
           {data?.conflicts && <p>有重复的 Agent 记录不一致。冲突项显示为未确认，身份冲突的记录不列出。</p>}
+          {!stale && data && <CompareSelectedAgents key={filter} groups={data.result} />}
           {!count && <p role="status">当前范围没有可对比的 Agent。</p>}
           {filtered?.map(({ machine, rows }) => {
             if (remaining <= 0) return null;

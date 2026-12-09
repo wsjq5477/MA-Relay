@@ -67,6 +67,27 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await page.getByRole("searchbox", { name: "搜索机器与 Agent" }).fill("没有任何结果");
     await expect(page.locator(".inventory-node")).toHaveCount(0);
     await expect(comparison.getByRole("listitem")).toHaveCount(5);
+    const pair = comparison.getByRole("group", { name: "对比两个 Agent" });
+    const first = pair.getByRole("combobox", { name: "Agent 1" });
+    const second = pair.getByRole("combobox", { name: "Agent 2" });
+    const result = pair.locator("dl");
+    const firstOption = `${a.name} · 调用不支持`;
+    await first.selectOption({ label: firstOption });
+    await expect(result).toHaveCount(0);
+    await expect(second.locator("option:disabled").filter({ hasText: firstOption })).toHaveCount(1);
+    await second.selectOption({ label: `${b.name} · 使用旧字段调用` });
+    await expect(result.locator("dt")).toHaveText(["调用 Bridge MCP", "接收 Bridge 委派", "支持会话恢复"]);
+    await expect(result.locator("dd")).toHaveText([
+      "不同 · Agent 1：已记录不支持 · Agent 2：已记录支持",
+      "不同 · Agent 1：已记录支持 · Agent 2：已记录不支持",
+      "证据不足 · Agent 1：未确认 · Agent 2：已记录支持",
+    ]);
+    await second.selectOption({ label: `${b.name} · 旧版只有执行字段` });
+    await expect(result.locator("dd")).toHaveText([
+      "证据不足 · Agent 1：已记录不支持 · Agent 2：未确认（缺少能力声明）",
+      "证据不足 · Agent 1：已记录支持 · Agent 2：未确认（缺少能力声明）",
+      "证据不足 · Agent 1：未确认 · Agent 2：未确认（缺少能力声明）",
+    ]);
     assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     if (screenshot) await comparison.screenshot({ path: screenshot });
     await toggle.press("Space");
@@ -75,6 +96,7 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await toggle.press("Enter");
     await expect(groupA).toHaveCount(0);
     await expect(groupB.getByRole("listitem")).toHaveCount(3);
+    await expect(first.locator("option").filter({ hasText: firstOption })).toHaveCount(0);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
   } finally {
