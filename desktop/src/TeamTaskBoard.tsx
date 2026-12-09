@@ -134,6 +134,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const followUpOnly = canFilterFollowUp && followUp === context.run.runId;
   useEffect(() => { if (followUp && !followUpOnly) setFollowUp(null); }, [followUp, followUpOnly]);
   const taskHeadings = useRef(new Map<TeamWorkItem, HTMLHeadingElement>());
+  const artifactParagraphs = useRef(new Map<TeamWorkItem, HTMLParagraphElement>());
   const [jumpRequest, setJumpRequest] = useState<DependencyJump | null>(null);
   const jumpControl = useRef<HTMLButtonElement>(null);
   const currentJump = jumpRequest && !stale &&
@@ -287,6 +288,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           ? currentVerificationEvidenceGaps(item, dependencyItems)
           : ["复验任务标识无法唯一对应当前任务。"];
       }
+      const evidenceSource = verificationGaps?.length === 0 && item.sourceTaskId
+        ? dependencyItems.get(item.sourceTaskId)?.[0] : undefined;
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);
       const canHandoff = target && (item.kind === 'delivery' ? item.state === 'review' && target.state === 'ready' : item.state === 'blocked');
       const native = context.members.find(a => a.agentId === item.ownerId)?.kind === 'native';
@@ -299,7 +302,10 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>
         <TeamDependencyPath root={item} items={dependencyItems} stale={stale}
           onLocate={locateDependency} />
-        {current?.artifact && <p>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
+        {current?.artifact && <p tabIndex={-1} ref={paragraph => {
+          if (paragraph) artifactParagraphs.current.set(item, paragraph);
+          else artifactParagraphs.current.delete(item);
+        }}>当前版本：<strong>{current.artifact.version}</strong><br/>产物引用：{current.artifact.reference}</p>}
         {current && <p>{outcomes[current.outcome]}{current.targetVersion ? ' · 版本 ' + current.targetVersion : ''}：{current.summary}</p>}
         {current?.evidenceReference && <p>证据引用：{current.evidenceReference} · {current.accessConfirmed ? '成员确认已取得产物' : '未确认取得产物'}</p>}
         {verificationGaps !== null && <>
@@ -309,6 +315,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           {verificationGaps.length > 0 && <ul className="team-meta" aria-label="当前复验证据缺项">
             {verificationGaps.map(gap => <li key={gap}>{gap}</li>)}
           </ul>}
+          {evidenceSource && visibleItems.includes(evidenceSource) && <button type="button" className="text-btn"
+            onClick={() => artifactParagraphs.current.get(evidenceSource)?.focus()}>定位原交付产物</button>}
         </>}
         {!policyOnly&&<div className="team-actions">
           <button className="btn small" disabled={disabled || !active || item.state !== 'review'} onClick={() => { const summary = prompt('核对当前版本、复验报告和原执行后，填写验收说明：'); if (summary?.trim()) void act('team.acceptTask', {runId,workItemId:item.workItemId,expectedRevision:item.revision,summary}); }}>验收此项</button>

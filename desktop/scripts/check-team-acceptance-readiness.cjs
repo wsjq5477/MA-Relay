@@ -30,6 +30,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
   };
   const evidenceItems={
     "evidence-ready":[delivery,verification],
+    "evidence-duplicate-source":[delivery,{...delivery,title:"重复原交付"},verification],
     "evidence-wrong-id":[delivery,{...verification,reports:[{...verificationReport,targetArtifactId:"fixture-unrelated"}]}],
     "evidence-wrong-version":[delivery,{
       ...verification,reports:[{...verificationReport,targetVersion:"fixture-v2"}],
@@ -47,7 +48,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       reports:[verificationReport,nextReport],
     }],
   };
-  const unexpected=[],errors=[];let series="normal";
+  const unexpected=[],errors=[],teamReads=[];let series="normal";
   try {
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",async route=>{
@@ -55,6 +56,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
       if(u.pathname!=="/rpc")return route.continue();
       const {method,params={}}=req.postDataJSON();let result;
+      if(method==="team.snapshot"||method==="team.refresh")teamReads.push(method);
       if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
       if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
       if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
@@ -100,6 +102,8 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     const verificationRow=board.getByRole("article",{name:"任务：独立复验当前版本",exact:true});
     const ready=verificationRow.getByText("当前版本的证据引用齐备，可供人工验收核对。",{exact:true});
     const candidate=verificationRow.getByText("候选结果，当前版本的原始证据待补齐或核对。",{exact:true});
+    const locateArtifact=verificationRow.getByRole("button",{name:"定位原交付产物",exact:true});
+    const deliveryRow=board.getByRole("article",{name:"任务：原交付",exact:true});
 
     const gaps=board.getByRole("list",{name:"当前复验证据缺项",exact:true});
 
@@ -108,8 +112,25 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(ready).toBeVisible();
     await expect(candidate).toHaveCount(0);
     await expect(gaps).toHaveCount(0);
+    await expect(deliveryRow).toHaveCount(0);
+    await expect(locateArtifact).toHaveCount(0);
+    await followUp.uncheck();
+    await search.fill(verification.workItemId);
+    await expect(verificationRow).toBeVisible();
+    await expect(deliveryRow).toHaveCount(0);
+    await expect(locateArtifact).toHaveCount(0);
+    await search.fill(member.name);
+    const artifact=deliveryRow.locator("p").filter({hasText:"产物引用：fixture:artifact"});
+    await expect(artifact).toHaveText(/^当前版本：fixture-v1\s*产物引用：fixture:artifact$/);
+    const readsBeforeJump=teamReads.length;
+    await locateArtifact.press("Enter");
+    await expect(artifact).toBeFocused();
+    await expect(search).toHaveValue(member.name);
+    assert.deepEqual(teamReads.slice(readsBeforeJump).filter(method=>method!=="team.snapshot"),[]); // Passive board polling may occur while focus moves.
+    await search.fill("");
 
     for(const [fixture,reasons] of [
+      ["evidence-duplicate-source",["原交付任务引用对应多条记录。"]],
       ["evidence-wrong-id",["复验目标产物 ID 与当前交付产物不一致。"]],
       ["evidence-wrong-version",["复验目标版本与当前交付产物版本不一致。"]],
       ["evidence-missing-fields",[
@@ -130,6 +151,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       await refresh.press("Enter");
       await expect(candidate).toBeVisible();
       await expect(ready).toHaveCount(0);
+      await expect(locateArtifact).toHaveCount(0);
       await expect(gaps.getByRole("listitem")).toHaveText(reasons);
     }
 
@@ -143,11 +165,16 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(verificationRow.getByText("证据：fixture:evidence",{exact:true})).toBeVisible();
     await expect(gaps.getByRole("listitem")).toHaveText(["复验报告缺少证据引用。"]);
     await expect(ready).toHaveCount(0);
+    await expect(locateArtifact).toHaveCount(0);
+    series="evidence-ready";
+    await refresh.press("Enter");
+    await expect(locateArtifact).toBeVisible();
     series="stale";
     await refresh.press("Enter");
     await expect(status).toContainText("无法确认最新验收进度");
     await expect(candidate).toHaveCount(0);
     await expect(gaps).toHaveCount(0);
+    await expect(locateArtifact).toHaveCount(0);
     await expect(status.getByRole("list")).toHaveCount(0);
     await expect(locate).toHaveCount(0);
     await expect(followUp).toHaveCount(0);
