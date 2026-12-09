@@ -25,6 +25,7 @@ export interface Event {
 }
 export interface DetailRead {
   id: string;
+  machineId?: string;
   status: "loading" | "ready" | "missing" | "error";
   message?: string;
 }

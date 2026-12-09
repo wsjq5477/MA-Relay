@@ -11,6 +11,7 @@ const { checkDetailFreshness } = require("./check-detail-freshness.cjs");
 const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
+const { checkAuditReceipt } = require("./check-audit-receipt.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -1224,6 +1225,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTaskDetailSync(browser, preview.url);
     await checkAuditFocus(browser, preview.url);
     await checkCopyFallback(browser, preview.url);
+    await checkAuditReceipt(browser, preview.url);
+    report.checks.push("Read-only task receipt keeps exact provenance and copies approved fields in a narrow keyboard flow");
     await checkMcpCopyIdentity(browser, preview.url);
     await checkDshRefresh(browser, preview.url);
     await checkBrowserStatusRecovery(browser, preview.url);

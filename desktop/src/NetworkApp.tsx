@@ -325,14 +325,14 @@ export default function NetworkApp() {
       }else{
         const meta=snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source);
         setTask(previous=>shareUnchanged(previous,{...value as Task,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
-        setTaskRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
+        setTaskRead(previous=>shareUnchanged(previous,{id,machineId:source,status:'ready'}));
         if (readGeneration === syncFailureGeneration.current) setTaskDetailNeedsRefresh(false);
       }
     }catch(error){
       if(!current())return;
       const missing=['NOT_FOUND','CONVERSATION_NOT_FOUND','TASK_NOT_FOUND'].includes((error as {code?:string}).code||'');
       const label=kind==='conversation'?'会话':'任务';
-      const state:DetailRead={id,status:missing?'missing':'error',message:(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
+      const state:DetailRead={id,machineId:source,status:missing?'missing':'error',message:(error as {code?:string}).code==='DAEMON_UPGRADE_REQUIRED'?'来源机器后台需要升级；请在该机器的后台维护中升级后重新读取原记录。':missing?'原后台和保留历史中未找到这条'+label+'，其他会话仍可使用。':'来源后台暂时无法读取这条'+label+'的详情；请稍后重新读取原记录。'};
       if(kind==='conversation')setConversationRead(previous=>shareUnchanged(previous,state));else setTaskRead(previous=>shareUnchanged(previous,state));
     } finally {
       detailJobs.current.delete(selection);
@@ -681,7 +681,7 @@ export default function NetworkApp() {
   async function openTask(t: Task) {
     if (data.directory !== latestSnapshot.current.directory) return;
     taskSelection.current = { id: t.taskId, machineId: t.machineId };
-    setTaskRead({id:t.taskId,status:"loading"});
+    setTaskRead({id:t.taskId,machineId:t.machineId,status:"loading"});
     setTask(t);
     await refresh();
   }

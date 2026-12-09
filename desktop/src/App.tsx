@@ -1,3 +1,4 @@
+import { formatExecutionAuditReceipt } from "./audit-receipt";
 import {
   useState,
   useEffect,
@@ -2735,6 +2736,77 @@ function TaskTimeline({ events }: { events: NonNullable<Task["events"]> }) {
   );
 }
 
+function ExecutionAuditReceipt({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<{
+    text: string;
+    result: "copied" | "failed";
+  } | null>(null);
+  const copyAttempt = useRef(0);
+  const previewRef = useRef<HTMLTextAreaElement>(null);
+  const result = copyStatus?.text === text ? copyStatus.result : null;
+
+  useEffect(() => {
+    return () => {
+      copyAttempt.current += 1;
+    };
+  }, []);
+
+  async function copyReceipt() {
+    const attempt = ++copyAttempt.current;
+    setCopyStatus(null);
+    let result: "copied" | "failed" = "copied";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      result = "failed";
+    }
+    if (attempt === copyAttempt.current) {
+      setCopyStatus({ text, result });
+    }
+  }
+
+  return (
+    <details className="task-audit-receipt" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary tabIndex={0}>审计回执</summary>
+      {open && (
+        <div>
+          <p>只包含下列字段。复制不会发送内容或重新执行任务。</p>
+          <textarea
+            ref={previewRef}
+            aria-label="审计回执内容"
+            readOnly
+            spellCheck={false}
+            rows={7}
+            wrap="soft"
+            value={text}
+          />
+          <div className="task-audit-receipt-actions">
+            <button type="button" className="btn small" onClick={() => void copyReceipt()}>
+              复制审计回执
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                const preview = previewRef.current;
+                preview?.focus();
+                preview?.select();
+              }}
+            >
+              选择回执文本
+            </button>
+          </div>
+          <p role="status">
+            {result === "copied" && "已复制审计回执。"}
+            {result === "failed" && "复制失败，请选择回执文本后手动复制。"}
+          </p>
+        </div>
+      )}
+    </details>
+  );
+}
+
 export function TaskDetail({
   task,
   auditOnly = false,
@@ -3017,6 +3089,10 @@ export function TaskDetail({
                 {copyResult === "failed" &&
                   "复制失败，请选中原请求 ID 手动复制。"}
               </p>
+              <ExecutionAuditReceipt
+                key={JSON.stringify([task.machineId, task.taskId, task.executionId, originalRequestId])}
+                text={formatExecutionAuditReceipt(task, readState, workbenchSync)}
+              />
               {recovering && <p>仅处理当前任务，不会重发。</p>}
             </section>
           )}
