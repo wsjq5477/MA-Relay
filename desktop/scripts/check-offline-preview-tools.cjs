@@ -167,7 +167,7 @@ async function checkAcpBundlePeek(browser,url){
 async function checkWorkflowRecipePreview(browser,url){
  await settingsFixture(browser,url,async page=>{
   const value={schemaVersion:1,id:"release-flow",version:"1.0.0",name:"SECRET-FLOW",
-    inputs:[{id:"mode",name:"SECRET-INPUT",choices:["alpha","beta"]}],
+    inputs:[{id:"mode",name:"SECRET-INPUT",choices:["alpha","beta"]},{id:"notes",name:"SECRET-NOTES"}],
     roles:[{id:"runner",name:"SECRET-ROLE",binding:"team"},{id:"unused",name:"SECRET-UNUSED",binding:"invoker"}],
     steps:[
       {id:"build",role:"runner",name:"SECRET-BUILD",prompt:"SECRET-PROMPT",output:"artifact"},
@@ -185,6 +185,13 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(box).toContainText("2 项选择");
   await expect(box).toContainText("产物与 SHA-256");
   await expect(box).toContainText("核对前序产物");
+  const requirementBox = side => box.getByRole("region",{name:side+"复现要求",exact:true});
+  const expectedRequirements = [
+    "输入 · 输入 1（2 项选择）、输入 2（自由文本）",
+    "产物交接 · 产物引用 1 处、核对结果引用 1 处",
+    "分支条件 · 第 3 步在输入 1 选择选项 1 时符合条件",
+  ];
+  await expect(requirementBox("旧版").getByRole("listitem")).toHaveText(expectedRequirements);
   const dataflow=box.getByRole("region",{name:"工作流数据流清单",exact:true});
   const oldFlow=dataflow.getByRole("region",{name:"旧版数据流",exact:true});
   await expect(oldFlow.getByRole("listitem")).toHaveText(["第 1 步 → 第 2 步 · 产物引用","第 2 步 → 第 3 步 · 核对结果引用"]);
@@ -207,6 +214,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste(valid.replace('"schemaVersion":1','"schemaVersion":1,"schemaVersion":1'));
   await expect(box.getByRole("status")).toContainText("JSON 格式或定义结构无效");
   await expect(box).not.toContainText("2 项选择");
+  await expect(requirementBox("旧版")).toHaveCount(0);
   await paste(JSON.stringify({...value,steps:[...value.steps,{...value.steps[0],id:"new",role:"no-such-role"}]}));
   await expect(box.getByRole("status")).toContainText("工作流引用的依赖不可用");
   await expect(box).not.toContainText("no-such-role");
@@ -242,6 +250,7 @@ async function checkWorkflowRecipePreview(browser,url){
   const file=newer.locator("input[type=file]");
   const chooseFile=bytes=>file.setInputFiles({name:"PRIVATE-FILENAME.json",mimeType:"application/json",buffer:Buffer.from(bytes)});
   await chooseFile(valid);
+  await expect(requirementBox("新版").getByRole("listitem")).toHaveText(expectedRequirements);
   await expect(newer.getByRole("status")).toContainText("结构已预览");
   await expect(difference).toContainText("所比较的步骤结构一致");
   await expect(newer).not.toContainText("PRIVATE-FILENAME");
@@ -574,19 +583,23 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const textbox = name => draft.getByRole("textbox", {name, exact:true});
   const output = textbox("草稿 JSON（只读）");
   const show = draft.getByRole("button", {name:"查看草稿 JSON", exact:true});
+  const status = draft.getByRole("status");
   const workflow = textbox("工作流名称");
   const second = textbox("第二步名称");
   const workflowName = '交接 "稿" <b>🧪</b>';
   const secondName = "核".repeat(160);
   await expect(show).toBeDisabled();
+  await expect(status).toHaveText("请填写工作流名称、负责人角色名称、第一步名称、第二步名称。");
   await expect(output).toHaveCount(0);
   await textbox("负责人角色名称").fill(" 材料负责人 ");
   await textbox("第一步名称").fill("整理材料");
   await second.fill(secondName);
   await workflow.fill("   ");
   await expect(show).toBeDisabled();
+  await expect(status).toHaveText("请填写工作流名称。");
   await workflow.fill(workflowName);
   await expect(show).toBeEnabled();
+  await expect(status).toHaveText("");
   await expect(output).toHaveCount(0);
 
   await show.press("Enter");
@@ -609,6 +622,7 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const handoff = draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true});
   await handoff.press("Space");
   await expect(handoff).toBeChecked();
+  await expect(status).toHaveText("第二步依赖第一步的产物，草稿会自动添加引用。");
   await show.press("Space");
   assert.deepEqual(JSON.parse(await output.inputValue()), {
    ...textDraft,
@@ -631,6 +645,7 @@ async function checkWorkflowDraftBuilder(browser, url) {
   assert.equal(JSON.parse(await output.inputValue()).steps[1].name, "核对并记录");
   await handoff.press("Space");
   await expect(handoff).not.toBeChecked();
+  await expect(status).toHaveText("");
   await expect(output).toHaveCount(0);
   await expect(changes.getByRole("listitem")).toHaveText("第 1 步 事前审查（无 → 有）");
   await expect(changes).toHaveText(beforeComparison);
@@ -681,6 +696,7 @@ async function checkWorkflowDraftPrompts(browser, url) {
   await expect(show).toBeDisabled();
   await first.fill(" \t\n");
   await expect(show).toBeDisabled();
+  await expect(box.getByRole("status")).toHaveText("第一步提示词须填写非空白内容，最多 4096 个字符。");
   await first.fill(firstPrompt);
   await expect(json).toHaveCount(0);
   await show.press("Enter");
@@ -692,6 +708,7 @@ async function checkWorkflowDraftPrompts(browser, url) {
   await secondToggle.check();
   await expect(json).toHaveCount(0);
   await expect(show).toBeDisabled();
+  await expect(box.getByRole("status")).toHaveText("第二步提示词须填写非空白内容，最多 4096 个字符。");
   await second.fill(secondPrompt);
   await handoff.check();
   await expect(json).toHaveCount(0);

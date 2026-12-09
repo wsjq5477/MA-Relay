@@ -42,12 +42,12 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
     binding: "invoker",
     handoff: false,
   });
-  const hasMissingName = nameFields.some(({ key }) => !draft.names[key].trim());
-  const hasInvalidPrompt = promptFields.some(({ key }) => {
+  const missingNames = nameFields.filter(({ key }) => !draft.names[key].trim());
+  const invalidPrompts = promptFields.filter(({ key }) => {
     const prompt = draft.prompts[key];
     return prompt !== null && (!prompt.trim() || prompt.length > maxPromptLength);
   });
-  const canShowJson = !hasMissingName && !hasInvalidPrompt;
+  const canShowJson = missingNames.length === 0 && invalidPrompts.length === 0;
   const json = result && "json" in result ? result.json : undefined;
 
   function edit(update: Partial<Draft>) {
@@ -152,6 +152,13 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
         </button>
       </div>
       <div role="status">
+        {missingNames.length > 0 && (
+          <div>请填写{missingNames.map(({ label }) => label).join("、")}。</div>
+        )}
+        {invalidPrompts.length > 0 && (
+          <div>{invalidPrompts.map(({ label }) => label).join("、")}须填写非空白内容，最多 {maxPromptLength} 个字符。</div>
+        )}
+        {draft.handoff && <div>第二步依赖第一步的产物，草稿会自动添加引用。</div>}
         {result && ("error" in result ? result.error : "草稿 JSON 已就绪。")}
       </div>
       {json !== undefined && <label>

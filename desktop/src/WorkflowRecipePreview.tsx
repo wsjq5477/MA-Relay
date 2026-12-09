@@ -82,6 +82,28 @@ function compare(before: Preview, after: Preview) {
     });
 }
 
+function ReproducibilityRequirements({ side, preview }: { side: Side; preview: Preview }) {
+  const inputs = preview.inputChoiceCounts.map((count, index) =>
+    `输入 ${index + 1}（${count ? `${count} 项选择` : "自由文本"}）`,
+  );
+  const artifactSources = preview.dataflowEdges.filter(({ role }) => role === "artifactSource").length;
+  const checkedArtifacts = preview.dataflowEdges.filter(({ role }) => role === "checkedArtifact").length;
+  const conditions = preview.stepConditions.flatMap((condition, index) => condition === null ? [] : [
+    `第 ${index + 1} 步在输入 ${condition.input} 选择选项 ${condition.option} 时符合条件`,
+  ]);
+
+  return <section aria-label={`${side}复现要求`}>
+    <h3>复现要求</h3>
+    <ul>
+      <li>输入 · {inputs.join("、") || "未声明"}</li>
+      <li>产物交接 · {preview.dataflowEdges.length
+        ? `${edgeNames.artifactSource} ${artifactSources} 处、${edgeNames.checkedArtifact} ${checkedArtifacts} 处`
+        : "未声明"}</li>
+      <li>分支条件 · {conditions.join("、") || "未声明"}</li>
+    </ul>
+  </section>;
+}
+
 function RoleBindingChecklist({ side, preview }: { side: Side; preview: Preview }) {
   const used = preview.roleUsage.filter(role => role.unconditionalSteps + role.conditionalSteps > 0);
   const unused = preview.roleUsage.filter(role => role.unconditionalSteps + role.conditionalSteps === 0);
@@ -281,9 +303,9 @@ export default function WorkflowRecipePreview() {
           {result && <dl>
             <dt>声明步骤</dt><dd>{result.stepCount}</dd>
             <dt>角色绑定</dt><dd>{result.roleBindings.map(role => bindingNames[role]).join("、") || "未声明"}</dd>
-            <dt>输入形式</dt><dd>{result.inputChoiceCounts.map(count => count ? `${count} 项选择` : "自由文本").join("、") || "未声明"}</dd>
             <dt>声明产物</dt><dd>{result.outputKinds.map(kind => outputNames[kind]).join("、") || "未声明"}</dd>
           </dl>}
+          {result && <ReproducibilityRequirements side={side} preview={result} />}
           {result && <RoleBindingChecklist side={side} preview={result} />}
           {result?.stepConditions.some(Boolean) && <ConditionRehearsal key={revision} side={side} preview={result} />}
         </fieldset>;
