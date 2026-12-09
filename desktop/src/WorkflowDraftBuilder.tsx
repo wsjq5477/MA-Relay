@@ -21,21 +21,25 @@ type Draft = {
   binding: "invoker" | "team";
   handoff: boolean;
 };
-type DraftResult = { json: string } | { error: string };
+export type DraftResult =
+  | { json: string; preview: ReturnType<typeof previewWorkflowRecipe> }
+  | { error: string };
 
-export default function WorkflowDraftBuilder() {
+export default function WorkflowDraftBuilder({ result, onResultChange }: {
+  result: DraftResult | null;
+  onResultChange: (result: DraftResult | null) => void;
+}) {
   const [draft, setDraft] = useState<Draft>({
     names: { workflow: "", owner: "", first: "", second: "" },
     binding: "invoker",
     handoff: false,
   });
-  const [result, setResult] = useState<DraftResult | null>(null);
   const hasMissingName = nameFields.some(({ key }) => !draft.names[key].trim());
   const json = result && "json" in result ? result.json : undefined;
 
   function edit(update: Partial<Draft>) {
     setDraft(current => ({ ...current, ...update }));
-    setResult(null);
+    onResultChange(null);
   }
 
   function showJson() {
@@ -72,10 +76,9 @@ export default function WorkflowDraftBuilder() {
     }, null, 2);
 
     try {
-      previewWorkflowRecipe(source);
-      setResult({ json: source });
+      onResultChange({ json: source, preview: previewWorkflowRecipe(source) });
     } catch {
-      setResult({ error: "草稿未通过工作流格式检查。" });
+      onResultChange({ error: "草稿未通过工作流格式检查。" });
     }
   }
 

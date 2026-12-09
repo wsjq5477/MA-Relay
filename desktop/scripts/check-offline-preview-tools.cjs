@@ -390,6 +390,101 @@ async function checkWorkflowFilePreview(browser,url) {
   await expect(box).not.toContainText(/PRIVATE-|OLD-PENDING|invalid delayed/);
  });
 }
+async function checkWorkflowDraftPanePreview(browser, url) {
+ await settingsFixture(browser, url, async page => {
+  assert.equal(page.viewportSize().width, 390);
+  await page.getByText("预览工作流定义", {exact:true}).press("Enter");
+  await page.getByText("编写两步工作流草稿", {exact:true}).press("Enter");
+  const preview = page.getByRole("region", {name:"工作流离线预览", exact:true});
+  const draft = page.getByRole("region", {name:"离线工作流草稿", exact:true});
+  const pane = side => preview.getByRole("group", {name:side, exact:true});
+  const button = (side, name) => pane(side).getByRole("button", {name, exact:true});
+  const routeDraft = side => button(side, `预览草稿到${side}`).press("Enter");
+  const textbox = name => draft.getByRole("textbox", {name, exact:true});
+
+  await textbox("负责人角色名称").fill("虚构负责人");
+  await textbox("第一步名称").fill("整理条目");
+  await textbox("第二步名称").fill("核对条目");
+  async function build(name, handoff) {
+   await textbox("工作流名称").fill(name);
+   await draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true}).setChecked(handoff);
+   await expect(button("旧版", "预览草稿到旧版")).toHaveCount(0);
+   await expect(button("新版", "预览草稿到新版")).toHaveCount(0);
+   await draft.getByRole("button", {name:"查看草稿 JSON", exact:true}).press("Enter");
+   assert.equal(JSON.parse(await textbox("草稿 JSON（只读）").inputValue()).name, name);
+  }
+  async function expectDraftIn(side, handoff) {
+   await expect(pane(side).getByRole("status")).toHaveText(`${side}结构已预览，未验证可运行性。`);
+   await expect(pane(side).locator("dd").first()).toHaveText("2");
+   const outputs = pane(side).locator("dd").last();
+   if (handoff) await expect(outputs).toContainText("核对前序产物");
+   else await expect(outputs).toHaveText("文本");
+   await expect(pane(side).getByRole("textbox", {name:`${side} JSON`, exact:true})).toHaveValue("");
+  }
+
+  await build("旧版虚构摘要", false);
+  await routeDraft("旧版");
+  await expectDraftIn("旧版", false);
+  await expect(pane("新版").getByRole("status")).toHaveCount(0);
+  await build("新版虚构核对", true);
+  await routeDraft("新版");
+  await expectDraftIn("新版", true);
+
+  await routeDraft("旧版");
+  await expect(button("旧版", "替换旧版")).toBeVisible();
+  await expect(button("新版", "替换新版")).toHaveCount(0);
+  await expectDraftIn("旧版", false);
+  await button("旧版", "取消替换旧版").press("Enter");
+  await expect(button("旧版", "替换旧版")).toHaveCount(0);
+  await expectDraftIn("旧版", false);
+  await expectDraftIn("新版", true);
+  await routeDraft("旧版");
+  await button("旧版", "替换旧版").press("Enter");
+  await expectDraftIn("旧版", true);
+
+  const staleRecipe = {
+   schemaVersion:1, id:"stale-fixture", name:"延迟文件用例", version:"1.0.0",
+   inputs:[], roles:[{id:"author", name:"虚构编写者", binding:"team"}],
+   steps:[{id:"write", name:"摘要", role:"author", prompt:"概括条目。", output:"text"}],
+  };
+  for (const [side, other, handoff] of [["旧版", "新版", false], ["新版", "旧版", true]]) {
+   await build(`${side}延迟读取用例`, handoff);
+   await page.evaluate(() => {
+    const original = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+     if (this.name !== "stale-draft-preview.json") return original.call(this);
+     File.prototype.arrayBuffer = original;
+     let release;
+     const gate = new Promise(resolve => { release = resolve; });
+     const read = gate.then(() => original.call(this));
+     window.workflowDraftFileGate = {release, read};
+     return read;
+    };
+   });
+   await pane(side).locator("input[type=file]").setInputFiles({
+    name:"stale-draft-preview.json", mimeType:"application/json",
+    buffer:Buffer.from(JSON.stringify(staleRecipe)),
+   });
+   await expect.poll(() => page.evaluate(() => Boolean(window.workflowDraftFileGate))).toBe(true);
+   await expect(pane(side).getByRole("status")).toHaveText(`正在读取${side}。`);
+   await routeDraft(side);
+   await expect(pane(side).getByRole("status")).toHaveText(`正在读取${side}。`);
+   await button(side, `替换${side}`).press("Enter");
+   await expectDraftIn(side, handoff);
+   await page.evaluate(async () => {
+    const {release, read} = window.workflowDraftFileGate;
+    release();
+    await read;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    delete window.workflowDraftFileGate;
+   });
+   await expectDraftIn(side, handoff);
+   await expectDraftIn(other, !handoff);
+  }
+  assert.ok(await preview.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+ });
+}
+
 async function checkWorkflowDraftBuilder(browser, url) {
  await settingsFixture(browser, url, async page => {
   assert.equal(page.viewportSize().width, 390);
@@ -485,4 +580,4 @@ async function checkWorkflowDraftBuilder(browser, url) {
  });
 }
 
-module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview,checkWorkflowDraftBuilder};
+module.exports={checkAcpBundlePeek,checkWorkflowRecipePreview,checkWorkflowFilePreview,checkWorkflowDraftBuilder,checkWorkflowDraftPanePreview};

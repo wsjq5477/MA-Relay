@@ -1,4 +1,4 @@
-import WorkflowDraftBuilder from "./WorkflowDraftBuilder";
+import WorkflowDraftBuilder, { type DraftResult } from "./WorkflowDraftBuilder";
 import { useRef, useState } from "react";
 import {
   previewWorkflowRecipe,
@@ -146,6 +146,19 @@ export default function WorkflowRecipePreview() {
     旧版: { pane: null, revision: 0 },
     新版: { pane: null, revision: 0 },
   });
+  const [draftResult, setDraftResult] = useState<DraftResult | null>(null);
+  const [draftReplacement, setDraftReplacement] = useState<{
+    side: Side;
+    revision: number;
+    pane: Pane;
+  } | null>(null);
+  const draftPreview = draftResult && "preview" in draftResult ? draftResult.preview : null;
+
+  function updateDraftResult(result: DraftResult | null) {
+    setDraftResult(result);
+    setDraftReplacement(null);
+  }
+
   function setPane(side: Side, pane: Pane, revision = ++generations.current[side], starter?: StarterKind) {
     if (generations.current[side] !== revision) return revision;
     setPanes(current => ({ ...current, [side]: { pane, revision, starter } }));
@@ -181,6 +194,7 @@ export default function WorkflowRecipePreview() {
 
   return <details className="settings-local-inspection">
     <summary>预览工作流定义</summary>
+    <WorkflowDraftBuilder result={draftResult} onResultChange={updateDraftResult} />
     <section aria-label="工作流离线预览">
       <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较对应步骤。不保存原文，不导入或执行。</p>
       {sides.map(side => {
@@ -209,6 +223,24 @@ export default function WorkflowRecipePreview() {
           <button className="btn small" type="button" onClick={()=>pickers.current[side]?.click()}>
             选择{side} JSON 文件
           </button>
+          {draftPreview && <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button className="btn small" type="button" onClick={() => {
+              if (pane === null) {
+                setDraftReplacement(null);
+                setPane(side, draftPreview);
+              } else {
+                setDraftReplacement({ side, revision, pane });
+              }
+            }}>预览草稿到{side}</button>
+            {draftReplacement?.side === side && draftReplacement.revision === revision && draftReplacement.pane === pane && <>
+              <button className="btn small" type="button" onClick={() => {
+                setDraftReplacement(null);
+                if (generations.current[side] === revision) setPane(side, draftPreview);
+              }}>替换{side}</button>
+              <button className="btn small" type="button"
+                onClick={() => setDraftReplacement(null)}>取消替换{side}</button>
+            </>}
+          </div>}
           <details>
             <summary>{side}离线入门示例</summary>
             <p>只预览虚构的示例，不创建或运行工作流。</p>
@@ -262,6 +294,5 @@ export default function WorkflowRecipePreview() {
         </section>)}
       </section>}
     </section>
-    <WorkflowDraftBuilder />
   </details>;
 }
