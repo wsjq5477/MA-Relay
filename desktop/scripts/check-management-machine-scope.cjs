@@ -12,6 +12,10 @@ async function checkManagementMachineScope(browser, origin, { baseline=false }={
       message:"Fixture task for "+m.name,status:"succeeded",updatedAt:"2030-03-01T00:00:00Z"}));
     let snapshotState="live", finalReceipt;
     const writes=[], unexpected=[],errors=[];
+    let releaseReceipt, releaseSnapshot;
+    let awaitingSnapshot=false;
+    const receiptGate=new Promise(resolve=>{releaseReceipt=resolve;});
+    const snapshotGate=new Promise(resolve=>{releaseSnapshot=resolve;});
     try{
       page.on("pageerror",e=>errors.push(e.message));
       await page.route("**/*",async route=>{
@@ -20,14 +24,18 @@ async function checkManagementMachineScope(browser, origin, { baseline=false }={
         if(url.pathname!=="/rpc")return route.continue();
         const {method,params={}}=req.postDataJSON();let result;
         if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
-        if(method==="snapshot")result={directory,configured:true,machineManagement:true,agents:{revision:1,connected:true,items:[]},
-          machines:[snapshotState==="removed"?{...a,removed:true,online:false}:snapshotState==="offline"?{...a,online:false,connectionState:"disconnected_manual"}:a,b],nodes:[],tasks,conversations:[]};
+        if(method==="snapshot"){
+          if(!baseline&&snapshotState==="removed"){awaitingSnapshot=true;await snapshotGate;}
+          result={directory,configured:true,machineManagement:true,agents:{revision:1,connected:true,items:[]},
+            machines:[snapshotState==="removed"?{...a,removed:true,online:false}:snapshotState==="offline"?{...a,online:false,connectionState:"disconnected_manual"}:a,b],nodes:[],tasks,conversations:[]};
+        }
         if(method==="graphPending")result=[];
         if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
         if(method==="machine.operation"&&params.operationId===finalReceipt?.operationId)result=finalReceipt;
         if(method==="machine."+(scenario==="rejected"?"disconnect":scenario)){
           writes.push({method,params});assert.equal(params.machineId,a.machineId);assert.equal(params.connectionId,a.connectionId);
           assert.equal(params.expectedRevision,3);assert.ok(params.operationId);
+          if(!baseline)await receiptGate;
           if(scenario==="remove")snapshotState="removed";if(scenario==="disconnect")snapshotState="offline";
           result=finalReceipt={operationId:params.operationId,state:scenario==="rejected"?"rejected":"confirmed",
             data:{machineId:a.machineId,connectionId:a.connectionId},
@@ -45,19 +53,68 @@ async function checkManagementMachineScope(browser, origin, { baseline=false }={
       await filter().click();await expect(filter()).toHaveAttribute("aria-pressed","true");
       const section=page.getByRole("region",{name:a.name,exact:true});
       const menu=section.locator("details.inventory-menu");
+      const summary=menu.locator("summary");
+      const back=dialog.getByRole("button",{name:"返回",exact:true});
+      const close=dialog.getByRole("button",{name:"关闭机器操作确认",exact:true});
+      const confirm=dialog.getByRole("button",{name:scenario==="remove"?"确认移除机器":"确认断开机器",exact:true});
       async function showOperation(){
-        if(!(await menu.evaluate(e=>e.open)))await menu.locator("summary").press("Enter");
-        await section.getByRole("button",{name:scenario==="remove"?"移除机器":"断开连接",exact:true}).press("Enter");
+        await summary.focus();
+        await page.keyboard.press("Enter");
+        await expect(menu).toHaveAttribute("open","");
+        const action=section.getByRole("button",{name:scenario==="remove"?"移除机器":"断开连接",exact:true});
+        if(baseline)await action.press("Enter");
+        else{
+          for(let i=0;i<5 && !(await action.evaluate(e=>e===document.activeElement));i++)await page.keyboard.press("Tab");
+          await expect(action).toBeFocused();
+          await page.keyboard.press("Enter");
+        }
         await expect(dialog).toBeVisible();
       }
       await showOperation();
       if(baseline)console.log("focus-in-dialog",scenario,await dialog.evaluate(el=>el.contains(document.activeElement)));
-      await dialog.getByRole("button",{name:"返回",exact:true}).click();
+      if(baseline)await back.click();
+      else{
+        await expect(back).toBeFocused();
+        await page.keyboard.press("Shift+Tab");await expect(close).toBeFocused();
+        await page.keyboard.press("Shift+Tab");await expect(confirm).toBeFocused();
+        await page.keyboard.press("Tab");await expect(close).toBeFocused();
+        await page.keyboard.press("Tab");await expect(back).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
       await expect(dialog).toHaveCount(0);assert.deepEqual(writes,[]);
       if(baseline)console.log("focus-after-cancel",scenario,await menu.locator("summary").evaluate(el=>el===document.activeElement));
+      if(!baseline){
+        await expect(summary).toBeFocused();
+        assert.equal(await menu.evaluate(e=>e.open),false);
+        await showOperation();
+        await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);
+        await expect(summary).toBeFocused();assert.deepEqual(writes,[]);
+      }
       await showOperation();
-      await dialog.getByRole("button",{name:scenario==="remove"?"确认移除机器":"确认断开机器",exact:true}).click();
+      if(baseline)await confirm.click();
+      else{
+        await expect(back).toBeFocused();await page.keyboard.press("Tab");
+        await expect(confirm).toBeFocused();await page.keyboard.press("Enter");
+        await expect.poll(()=>writes.length).toBe(1);
+        await expect(back).toBeDisabled();await expect(close).toBeDisabled();await expect(confirm).toBeDisabled();
+        await expect(dialog).toBeFocused();
+        for(const key of ["Escape","Tab","Shift+Tab","Enter"]){
+          await page.keyboard.press(key);
+          await expect(dialog).toBeVisible();await expect(dialog).toBeFocused();
+        }
+        assert.equal(writes.length,1); releaseReceipt();
+        if(scenario==="remove"){
+          await expect.poll(()=>awaitingSnapshot).toBe(true);
+          await expect(dialog).toBeVisible();await expect(dialog).toBeFocused();
+          await expect(confirm).toBeDisabled();await expect(summary).toBeVisible();
+          releaseSnapshot();
+        }
+      }
       await expect(dialog).toHaveCount(0);
+      if(!baseline){
+        if(scenario==="remove")await expect(inventory.getByRole("searchbox",{name:"搜索机器与 Agent"})).toBeFocused();
+        else await expect(summary).toBeFocused();
+      }
       assert.equal(writes.length,1);
       if(scenario==="remove")await expect(filter()).toHaveCount(0);
       if(scenario==="disconnect")await expect(section.locator(".inventory-machine-name .ui-status")).toHaveText("已断开");
@@ -77,7 +134,7 @@ async function checkManagementMachineScope(browser, origin, { baseline=false }={
         await expect(items).toHaveCount(2);
       }
       assert.equal(writes.length,1);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);console.log("scope",scenario,actual);
-    }finally{await page.close();}
+    }finally{releaseReceipt();releaseSnapshot();await page.close();}
   }
 }
 module.exports={checkManagementMachineScope};

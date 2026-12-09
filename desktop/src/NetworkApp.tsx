@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shareUnchanged } from "./poll-state";
 import {
   Monitor,
@@ -131,6 +131,18 @@ function initialWorkspaceView(directory: string): WorkspaceView {
     conversationQuery: "",
     showChecks: false,
   };
+}
+
+function isVisibleControl(element: HTMLElement | undefined | null): element is HTMLElement {
+  return !!element?.isConnected && element.getClientRects().length > 0
+    && getComputedStyle(element).visibility === "visible";
+}
+
+function visibleModal() {
+  const focused = document.activeElement?.closest<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  if (isVisibleControl(focused)) return focused;
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'))
+    .filter(isVisibleControl).at(-1);
 }
 
 export default function NetworkApp() {
@@ -508,7 +520,74 @@ export default function NetworkApp() {
   const [machineDialog, setMachineDialog] = useState<{
     machine: Machine;
     action: MachineAction;
+    returnFocus?: HTMLElement;
   } | null>(null);
+  const machineModal = useRef<HTMLElement>(null);
+  const machineReturn = useRef<HTMLButtonElement>(null);
+  const machineFocus = useRef<{
+    dialog: NonNullable<typeof machineDialog>;
+    page: Page;
+    directory: string;
+    moved: boolean;
+    ownsFocus: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const previous = machineFocus.current;
+    if (machineDialog) {
+      if (previous?.dialog !== machineDialog) {
+        machineFocus.current = { dialog: machineDialog, page, directory: data.directory, moved: false, ownsFocus: false };
+        if (visibleModal() === machineModal.current) machineReturn.current?.focus();
+      } else if (previous.page !== page || previous.directory !== data.directory) {
+        previous.moved = true;
+      }
+      if (machineModal.current?.contains(document.activeElement)) machineFocus.current!.ownsFocus = true;
+      return;
+    }
+    machineFocus.current = null;
+    if (!previous?.ownsFocus || previous.moved || previous.page !== page || previous.directory !== data.directory
+      || visibleModal() || document.activeElement !== document.body) return;
+    const destinations = [
+      previous.dialog.returnFocus, machineSearch.current,
+      document.querySelector<HTMLElement>('.nav-item[aria-current="page"]'),
+    ];
+    for (const target of destinations) {
+      if (!isVisibleControl(target)) continue;
+      target.focus();
+      if (document.activeElement === target) break;
+    }
+  }, [machineDialog, page, data.directory]);
+  useLayoutEffect(() => {
+    const modal = machineModal.current;
+    if (!machineDialog || !modal) return;
+    if (machineManagement.working && visibleModal() === modal) modal.focus();
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || visibleModal() !== modal) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!machineManagement.working) setMachineDialog(null);
+      } else if (event.key === "Tab" && modal) {
+        const controls = Array.from(modal.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"))
+          .filter(isVisibleControl);
+        const index = controls.indexOf(document.activeElement as HTMLButtonElement);
+        if (index < 0 || index === (event.shiftKey ? 0 : controls.length - 1)) {
+          event.preventDefault();
+          (controls[event.shiftKey ? controls.length - 1 : 0] ?? modal).focus();
+        }
+      }
+    }
+    function onFocus(event: FocusEvent) {
+      if (event.target === document.body || !(event.target instanceof Node)) return;
+      const current = machineFocus.current;
+      if (current?.dialog === machineDialog) current.ownsFocus = !!modal?.contains(event.target);
+    }
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocus, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocus, true);
+    };
+  }, [machineDialog, machineManagement.working]);
   const managementLocked =
     busy ||
     management.working ||
@@ -668,13 +747,14 @@ export default function NetworkApp() {
       | "edit"
       | "remove"
       | "daemon",
+    returnFocus?: HTMLElement,
   ) {
     if (action === "reconnect") void reconnectMachine(m);
     else if (action === "details") setSshDialog({ machine: m });
     else if (action === "daemon") setDaemonDialog(m);
     else if (action === "edit") setSshDialog({ machine: m, editing: true });
     else if (action === "remove" || action === "disconnect")
-      setMachineDialog({ machine: m, action });
+      setMachineDialog({ machine: m, action, returnFocus });
     else if (action === "scan")
       void act(
         "scan",
@@ -1257,6 +1337,8 @@ export default function NetworkApp() {
             role="dialog"
             aria-modal="true"
             aria-label="机器操作确认"
+            ref={machineModal}
+            tabIndex={-1}
           >
             <div className="modal-head">
               <h2>
@@ -1286,6 +1368,7 @@ export default function NetworkApp() {
               )}
               <button
                 className="btn"
+                ref={machineReturn}
                 disabled={machineManagement.working}
                 onClick={() => setMachineDialog(null)}
               >
@@ -1293,7 +1376,7 @@ export default function NetworkApp() {
               </button>{" "}
               <button
                 className="btn primary"
-                disabled={busy || !!managementReason(machineDialog.machine.machineId) || !data.machineManagement}
+                disabled={machineManagement.working || busy || !!managementReason(machineDialog.machine.machineId) || !data.machineManagement}
                 onClick={() =>
                   void machineManagement
                     .run(
@@ -1304,7 +1387,7 @@ export default function NetworkApp() {
                     )
                     .then((ok) => {
                       if (ok) {
-                        setMachineDialog(null);
+                        setMachineDialog(current => current === machineDialog ? null : current);
                       }
                     })
                 }

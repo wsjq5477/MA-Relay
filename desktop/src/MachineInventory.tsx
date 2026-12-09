@@ -61,7 +61,7 @@ interface Props {
   attach: (id: string) => void;
   nodeAction: (node: AgentNode, action: NodeAction) => void;
   addAgent: (machine: Machine) => void;
-  machineAction: (machine: Machine, action: MachineAction) => void;
+  machineAction: (machine: Machine, action: MachineAction, returnFocus?: HTMLElement) => void;
   openSettings?: () => void;
   configure?: (node: AgentNode) => void;
 }
@@ -408,10 +408,11 @@ export default function MachineInventory(props: Props) {
                             !!metadataReason ||
                             (machine.online && !!machine.busy)
                           }
-                          onClick={() =>
+                          onClick={(event) =>
                             props.machineAction(
                               machine,
                               machine.online ? "disconnect" : "reconnect",
+                              event.currentTarget.closest("details")?.querySelector("summary") ?? undefined,
                             )
                           }
                         >
@@ -438,7 +439,10 @@ export default function MachineInventory(props: Props) {
                           className="inventory-danger"
                           title={metadataReason || (machineEditLocked?"来源机器仍有未结束或待核对的原执行。":"")}
                           disabled={machineEditLocked}
-                          onClick={() => props.machineAction(machine, "remove")}
+                          onClick={(event) => props.machineAction(
+                            machine, "remove",
+                            event.currentTarget.closest("details")?.querySelector("summary") ?? undefined,
+                          )}
                         >
                           移除机器
                         </button>
