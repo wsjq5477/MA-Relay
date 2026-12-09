@@ -1621,16 +1621,63 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await navigate("接入配置");
     const guide = page.getByRole("region", { name: "首次委派" });
     await expect(guide.locator("[aria-current=step]")).toContainText("配置关系");
+    await expect(guide.locator(".access-guide-example")).toHaveCount(0);
     guideFixture = "mismatch";
     await page.getByRole("button", { name: "刷新数据" }).click();
     await expect(guide.locator("[aria-current=step]")).toContainText("从原生会话委派");
     await expect(guide.getByText("已记录一条成功的委派。")).toHaveCount(0);
+    const example = guide.locator(".access-guide-example");
+    const summary = example.locator("summary");
+    const promptBox = example.getByRole("textbox", { name: "只读委派提示词", exact: true });
+    const copy = example.getByRole("button", { name: "复制只读委派提示词", exact: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await summary.press("Enter");
+    await expect(promptBox).toBeVisible();
+    await expect(promptBox).toHaveAttribute("readonly", "");
+    assert.ok(await example.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    auditCalls = [];
+    await page.evaluate(() => {
+      window.__firstUseClipboard = { calls: [], deny: false, original: Object.getOwnPropertyDescriptor(navigator, "clipboard") };
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async text => {
+          window.__firstUseClipboard.calls.push(text);
+          if (window.__firstUseClipboard.deny) throw new Error("fixture denied");
+        }
+      } });
+    });
+    try {
+      const proposed = await promptBox.inputValue();
+      assert.equal(proposed, "请通过 Bridge MCP，向已授权的子 Agent 委派一次只读连通测试：只让它回复「委派已收到」，请勿读取或修改文件。接收方不明确时请先问我；授权或连接失败时请说明原因，不要换接收方。结果未知时只查询原请求，不要重新提交。");
+      await copy.press("Enter");
+      await expect(example.getByRole("status")).toHaveText("已复制提示词，尚未发起委派。");
+      await page.evaluate(() => { window.__firstUseClipboard.deny = true; });
+      await copy.press("Enter");
+      await expect(example.getByRole("status")).toHaveText("复制失败，可在提示词框中手动复制。");
+      await expect(copy).toBeFocused();
+      await promptBox.focus();
+      await page.keyboard.press("Control+a");
+      assert.equal(await promptBox.evaluate(el => el.selectionEnd - el.selectionStart), proposed.length);
+      assert.deepEqual(await page.evaluate(() => window.__firstUseClipboard.calls), [proposed, proposed]);
+      assert.deepEqual(auditCalls.filter(({method,params}) => !["snapshot", "graphPending", "graphLayout", "preview.preferences"].includes(method)), []);
+      await expect(guide.locator("[aria-current=step]")).toContainText("从原生会话委派");
+    } finally {
+      auditCalls = null;
+      await page.evaluate(() => {
+        const original = window.__firstUseClipboard.original;
+        if (original) Object.defineProperty(navigator, "clipboard", original);
+        else delete navigator.clipboard;
+        delete window.__firstUseClipboard;
+      });
+      await page.setViewportSize({ width: 1440, height: 960 });
+    }
+    report.checks.push("First-use read-only prompt copies only text and remains keyboard-selectable if clipboard is denied");
     await guide.getByRole("button", { name: "查看执行审计" }).click();
     await expect(page.getByRole("heading", { name: "执行审计" })).toBeVisible();
     guideFixture = "success";
     await navigate("接入配置");
     await page.getByRole("button", { name: "刷新数据" }).click();
     await expect(guide.getByText("已记录一条成功的委派。")).toBeVisible();
+    await expect(example).toHaveCount(0);
     await guide.getByRole("button", { name: "查看原任务" }).click();
     const delegated = page.getByRole("dialog", { name: "任务详情" });
     await expect(delegated.locator(".task-audit-origin dd")).toHaveText("preview-request-2");

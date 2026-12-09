@@ -562,6 +562,37 @@
   color: var(--secondary);
   font-size: 13px;
 }
+.access-guide-example {
+  margin-top: 10px;
+  max-width: 64ch;
+  color: var(--text);
+  font-size: 13px;
+}
+.access-guide-example summary {
+  cursor: pointer;
+  width: fit-content;
+  max-width: 100%;
+}
+.access-guide-example label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+.access-guide-example textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.access-guide-example [role="status"]:empty {
+  margin: 0;
+}
 .access-guide > button {
   flex: none;
 }

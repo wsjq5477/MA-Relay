@@ -153,6 +153,33 @@ function visibleModal() {
     .filter(isVisibleControl).at(-1);
 }
 
+const firstDelegationExample = "请通过 Bridge MCP，向已授权的子 Agent 委派一次只读连通测试：只让它回复「委派已收到」，请勿读取或修改文件。接收方不明确时请先问我；授权或连接失败时请说明原因，不要换接收方。结果未知时只查询原请求，不要重新提交。";
+function FirstDelegationExample() {
+  const [feedback, setFeedback] = useState<"" | "copied" | "failed">("");
+  async function copy() {
+    try {
+      if (!navigator.clipboard?.writeText) { setFeedback("failed"); return; }
+      await navigator.clipboard.writeText(firstDelegationExample);
+      setFeedback("copied");
+    } catch {
+      setFeedback("failed");
+    }
+  }
+  return (
+    <details className="access-guide-example">
+      <summary>查看只读委派示例</summary>
+      <p>请在已加载 Bridge MCP 的主 Agent 原生会话中粘贴并发送。复制不会发起任务。</p>
+      <label>
+        只读委派提示词
+        <textarea readOnly rows={4} value={firstDelegationExample} />
+      </label>
+      <button type="button" className="btn small" onClick={() => void copy()}>复制只读委派提示词</button>
+      <p role="status">{feedback === "copied" ? "已复制提示词，尚未发起委派。"
+        : feedback === "failed" ? "复制失败，可在提示词框中手动复制。" : ""}</p>
+    </details>
+  );
+}
+
 export default function NetworkApp() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
     [page, setPage] = useState<Page>("machines"),
@@ -916,9 +943,10 @@ export default function NetworkApp() {
                 <p>{[
                   firstUseConnectionHint,
                   "为能调用 Bridge MCP 的主 Agent 与能接收委派的子 Agent 保存授权，再检查主 Agent 的 MCP 加载。",
-                  "在主 Agent 的原生会话中，委派一个只读任务，例如列出项目顶层文件。回到执行审计查看原任务。",
+                  "在主 Agent 的原生会话中发起一次只读连通测试，再到执行审计查看原任务。",
                   "已记录一条成功的委派。",
                 ][firstUse]}</p>
+                {firstUse === 2 && <FirstDelegationExample />}
               </div>
               {firstUse === 1 && <button className="btn small" onClick={() => setPage("relations")}>
                 设置授权 <ArrowRight size={14} />
