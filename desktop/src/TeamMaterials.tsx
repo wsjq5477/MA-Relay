@@ -1,9 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { call, time } from './api';
-import type { PinnedTeamDocument, TeamMaterials as Materials } from './team-types';
+import type { PinnedTeamDocument, TeamContext, TeamWorkItem, TeamWorkReport, TeamMaterials as Materials } from './team-types';
 import { documentMarkdown, downloadMarkdown, materialFilename, verifyPinnedDocument } from './team-material-transfer';
 
-export default function TeamMaterials({ runId }: { runId: string }) {
+type ArtifactRow = Materials['artifacts'][number];
+const hasText = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+function artifactOrigin(items: TeamWorkItem[], row: ArtifactRow): { item: TeamWorkItem; report?: TeamWorkReport } | null {
+  if (!hasText(row.workItemId)) return null;
+  const matches = items.filter(item => item.workItemId === row.workItemId);
+  const item = matches.length === 1 ? matches[0] : undefined;
+  if (!item) return null;
+  if (!hasText(row.artifactId) || !hasText(row.version) || !hasText(row.reference) || !Array.isArray(item.reports)) return { item };
+  const reports = item.reports.filter(report => report.artifact && report.artifact.artifactId === row.artifactId && report.artifact.version === row.version);
+  const report = reports.length === 1 ? reports[0] : undefined;
+  return { item, report: report && hasText(report.reportId) && item.reports.filter(r => r.reportId === report.reportId).length === 1
+    && report.artifact?.reference === row.reference ? report : undefined };
+}
+
+export default function TeamMaterials({ runId, workContext }: { runId: string; workContext?: TeamContext }) {
   const [open, setOpen] = useState(false), [index, setIndex] = useState<Materials | null>(null);
   const [busy, setBusy] = useState(false), [reading, setReading] = useState(false);
   const [notice, setNotice] = useState(''), [error, setError] = useState(''), [readAt, setReadAt] = useState('');
@@ -47,6 +61,8 @@ export default function TeamMaterials({ runId }: { runId: string }) {
     try { downloadMarkdown(content, filename); setNotice('已发起 MD 下载，请在本机下载记录中确认文件。'); }
     catch { setNotice('下载未发起，请复制下方 Markdown 文本。'); }
   }
+  const source = workContext?.run.runId === runId && index?.run.runId === runId &&
+    Array.isArray(workContext.workItems) ? workContext.workItems : null;
   return <section className="team-card team-materials" aria-label="公共材料阅读">
     <div className="team-row"><div><h2>公共材料</h2><p className="team-meta">按需读取工作索引和指定文档版本，复制或下载为 Markdown。</p></div>
       <button className="btn small" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !index && !busy) void load(); }}>{open ? '收起材料索引' : '打开材料索引'}</button></div>
@@ -62,7 +78,24 @@ export default function TeamMaterials({ runId }: { runId: string }) {
         <div className="team-material-documents">{index.documents.items.map(d => <article key={d.documentId}><h3>{d.title}</h3><span className="team-meta">索引指定第 {d.revision} 版</span><button className="btn small" disabled={busy || reading} onClick={() => void read(d, d.revision)} aria-label={'阅读文档：' + d.title}>阅读此版本</button></article>)}</div>
         {!index.documents.items.length && <p>本页没有共享文档。</p>}
         <nav className="team-actions" aria-label="材料文档分页"><button className="btn small" disabled={busy || !back.length} onClick={() => void load(back.at(-1), back.slice(0, -1))}>上一页文档</button><button className="btn small" disabled={busy || !index.documents.hasMore || !index.documents.next} onClick={() => void load(index.documents.next!, [...back, cursor])}>下一页文档</button></nav>
-        {!!index.artifacts.length && <details><summary>当前产物引用（未检查可达性）</summary>{index.artifacts.map(a => <p key={a.workItemId + ':' + a.artifactId}>{a.version} · {a.reference}</p>)}</details>}
+        {!!index.artifacts.length && <details>
+          <summary>当前产物引用（未检查可达性）</summary>
+          {!source && <p role="status">当前工作记录未确认，暂无法核对产物来源。</p>}
+          <ul className="team-artifact-sources">{index.artifacts.map((row, position) => {
+            const origin = source ? artifactOrigin(source, row) : null;
+            return <li key={JSON.stringify([row.workItemId, row.artifactId, row.version, position])}>
+              <p>{row.version} · {row.reference}</p>
+              {origin ? <details key={origin.report?.reportId ?? "task-only"}>
+                <summary>{origin.report ? "查看来源" : "查看关联任务"} · {origin.item.title}</summary>
+                <p>原任务 ID：{origin.item.workItemId}</p>
+                {origin.report ? <>
+                  <p>报告 ID：{origin.report.reportId} · 第 {origin.report.round} 轮</p>
+                  <p className="team-artifact-report">{origin.report.summary}</p>
+                </> : <p>当前记录无法确认产出报告。</p>}
+              </details> : source && <p>当前记录无法确认关联任务。</p>}
+            </li>;
+          })}</ul>
+        </details>}
         <details><summary>当前页索引 Markdown</summary><label>索引 Markdown<textarea aria-label="索引 Markdown" readOnly rows={12} value={index.markdown}/></label></details>
       </>}
       {chosen && <article className="team-material-reader" aria-label="文档版本阅读">
