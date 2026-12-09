@@ -2630,7 +2630,9 @@ function timelineRows(
 
 const TIMELINE_PAGE_SIZE = 200;
 
-function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullable<Task["events"]>; allowStageReceipt?: boolean }) {
+function TaskTimeline({ events, allowStageReceipt = false, terminalRecord = false }: {
+  events: NonNullable<Task["events"]>; allowStageReceipt?: boolean; terminalRecord?: boolean;
+}) {
   const [filter, setFilter] = useState<TimelineFilter>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -2645,6 +2647,9 @@ function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullab
   const eventList = useRef<HTMLDivElement>(null);
   const milestones = useMemo(() => timelineMilestones(rows), [rows]);
   const stageCoverage = useMemo(() => timelineIntervalCoverage(events), [events]);
+  const missingTerminalEvidence = allowStageReceipt && terminalRecord && stageCoverage.some(
+    row => row.name === "开始到终态" && row.kind === "endpoints" && row.later === "missing",
+  );
   const observedSpans = stageCoverage.flatMap(row => row.kind === "observed" ? [row] : []);
   const unresolvedSpans = stageCoverage.filter(row => row.kind !== "observed");
   const endpointDetails = {
@@ -2759,6 +2764,7 @@ function TaskTimeline({ events, allowStageReceipt = false }: { events: NonNullab
           </button>
         </div>
       )}
+      {missingTerminalEvidence && <p>当前任务记录为终态，执行记录中缺少终态事件。</p>}
       {!!observedSpans.length && <details className="task-timeline-spans">
         <summary>已记录的阶段间隔</summary>
         <p>只计算原事件时间之间的间隔，不代表实际运行或计费时长。</p>
@@ -3317,6 +3323,7 @@ export function TaskDetail({
             <TaskTimeline
               key={JSON.stringify([task.machineId, task.taskId, task.executionId, task.requestId])}
               events={events}
+              terminalRecord={isTerminal(task)}
               allowStageReceipt={!!auditOnly && !retained && !task.historical && !!task.machineId && !!task.executionId && !!originalRequestId
                 && readState?.status === "ready" && readState.id === task.taskId && readState.machineId === task.machineId}
             />

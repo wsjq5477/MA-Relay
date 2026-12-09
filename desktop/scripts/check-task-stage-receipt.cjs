@@ -12,9 +12,11 @@ async function checkTaskStageReceipt(browser,url){
    ["重复序号与终态",[accepted,begun,row(2,"progress",start),terminal,row(5,"failed",end)]],
    ["倒退且开始时间无效",[accepted,row(2,"started","2031-02-30T10:00:00.000Z"),row(4,"completed","2030-01-01T10:00:00.000Z")]],
    ["没有开始事件",[accepted,terminal]],
+   ["任务记录为终态且缺少终态事件",[accepted],"succeeded",accepted.seq],
+   ["任务记录为运行中且缺少终态事件",[accepted],"running",accepted.seq],
  ];
- const tasks=fixtures.map(([message,events],i)=>({taskId:"observed-fixture-task-"+i,requestId:"observed-fixture-req-"+i,executionId:"fixture-exec-"+i,
-   machineId:machine.machineId,message,events,status:"succeeded",updatedAt:end,createdAt:zero,lastSeq:5}));
+ const tasks=fixtures.map(([message,events,status="succeeded",lastSeq=5],i)=>({taskId:"observed-fixture-task-"+i,requestId:"observed-fixture-req-"+i,executionId:"fixture-exec-"+i,
+   machineId:machine.machineId,message,events,status,updatedAt:end,createdAt:zero,lastSeq}));
  const errors=[],unexpected=[];let outage=false;
  try{
   await page.addInitScript(()=>{window.stageCopies=[];window.stageClipboardBad=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{if(window.stageClipboardBad)throw Error("fixture error");window.stageCopies.push(value);}}});});
@@ -95,6 +97,27 @@ async function checkTaskStageReceipt(browser,url){
   await spans.locator("summary").press("Enter");
   await expect(spans.locator("dt")).toHaveText(["接收到终态"]);
   await expect(spans.locator("dd")).toHaveText(["1 分 2 秒"]);
+  const missingTerminalEvidence=timeline.getByText(
+    "当前任务记录为终态，执行记录中缺少终态事件。",
+    {exact:true}
+  );
+  await expect(missingTerminalEvidence).toHaveCount(0);
+  await close();
+
+  await open(4);
+  await expect(missingTerminalEvidence).toBeVisible();
+  await expect(timeline.locator('.event[data-timeline-seq="1"]')).toHaveCount(1);
+  await expect(spans).toHaveCount(0);
+  outage=true;
+  await expect(missingTerminalEvidence).toHaveCount(0);
+  outage=false;
+  await expect(missingTerminalEvidence).toBeVisible();
+  await close();
+
+  await open(5);
+  await expect(missingTerminalEvidence).toHaveCount(0);
+  await expect(timeline.locator('.event[data-timeline-seq="1"]')).toHaveCount(1);
+  await expect(spans).toHaveCount(0);
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

@@ -1,5 +1,10 @@
 import { useRef, useState } from "react";
-import { previewWorkflowRecipe, workflowRecipeStarterJson } from "./workflow-recipe-preview";
+import {
+  previewWorkflowRecipe,
+  workflowRecipeStarterJson,
+  WorkflowRecipeValidationError,
+  type WorkflowRecipeInvalidReason,
+} from "./workflow-recipe-preview";
 
 const outputNames = { text: "文本", commit: "Git 提交", artifact: "产物与 SHA-256", "artifact-check": "核对前序产物" } as const;
 const bindingNames = { invoker: "调用方", team: "小队" } as const;
@@ -8,8 +13,16 @@ type Side = (typeof sides)[number];
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
 type StarterKind = keyof typeof outputNames;
 const starterKinds = Object.keys(outputNames) as StarterKind[];
-type Pane = Preview | "invalid" | "reading" | "oversize" | null;
+type InvalidPane = WorkflowRecipeInvalidReason | "invalid";
+type Pane = Preview | InvalidPane | "reading" | "oversize" | null;
 type Step = Preview["stepShapes"][number];
+
+const errorLabels = {
+  malformed: "JSON 格式或定义结构无效。",
+  unsupported: "工作流版本或定义用法不受支持。",
+  "unknown-dependency": "工作流引用的依赖不可用。",
+  invalid: "无法读取或预览。",
+} satisfies Record<InvalidPane, string>;
 
 const labels = {
   binding: "角色绑定",
@@ -108,6 +121,10 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
   </section></details>;
 }
 
+function invalidPane(error: unknown): InvalidPane {
+  return error instanceof WorkflowRecipeValidationError ? error.reason : "invalid";
+}
+
 function resultOf(pane: Pane) {
   return typeof pane === "object" ? pane : null;
 }
@@ -131,10 +148,17 @@ export default function WorkflowRecipePreview() {
       const bytes = await file.arrayBuffer();
       if (!picker.isConnected || generations.current[side] !== revision) return;
       if (bytes.byteLength > 64 * 1024) { setPane(side, "oversize", revision); return; }
-      const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let source: string;
+      try {
+        source = decoder.decode(bytes);
+      } catch {
+        setPane(side, "malformed", revision);
+        return;
+      }
       setPane(side, previewWorkflowRecipe(source), revision);
-    } catch {
-      if (picker.isConnected) setPane(side, "invalid", revision);
+    } catch (error) {
+      if (picker.isConnected) setPane(side, invalidPane(error), revision);
     }
   }
   const old = resultOf(panes.旧版.pane);
@@ -160,8 +184,8 @@ export default function WorkflowRecipePreview() {
               event.preventDefault();
               try {
                 setPane(side, previewWorkflowRecipe(event.clipboardData.getData("text/plain")));
-              } catch {
-                setPane(side, "invalid");
+              } catch (error) {
+                setPane(side, invalidPane(error));
               }
             }}/></label>
           <input hidden type="file" accept=".json,application/json"
@@ -183,7 +207,7 @@ export default function WorkflowRecipePreview() {
                 style={{maxInlineSize:"100%",whiteSpace:"normal",overflowWrap:"anywhere"}}
                 onClick={()=>{
                   try { setPane(side,previewWorkflowRecipe(workflowRecipeStarterJson(kind)),undefined,kind); }
-                  catch { setPane(side,"invalid"); }
+                  catch (error) { setPane(side,invalidPane(error)); }
                 }}>
                 {pane ? `用 ${outputNames[kind]} 示例替换${side}预览` : `预览 ${outputNames[kind]} 示例`}
               </button>)}
@@ -194,9 +218,12 @@ export default function WorkflowRecipePreview() {
           </details>}
           {pane && <button className="btn small" type="button"
             onClick={() => setPane(side, null)}>清空{side}</button>}
-          {pane && <p role="status">{pane === "reading" ? "正在读取"+side+"。" : pane === "oversize" ? side+"文件超过 64 KiB。" : pane === "invalid"
-            ? `${side}无法预览，格式不支持或引用无效。`
-            : result ? `${side}结构已预览，未验证可运行性。` : ""}</p>}
+          {pane && <p role="status">{
+            pane === "reading" ? `正在读取${side}。`
+              : pane === "oversize" ? `${side}文件超过 64 KiB。`
+              : typeof pane === "string" ? `${side}无法预览：${pane === 'invalid' ? '无法读取文件或解析定义。' : errorLabels[pane]}`
+              : `${side}结构已预览，未验证可运行性。`
+          }</p>}
           {result && <dl>
             <dt>声明步骤</dt><dd>{result.stepCount}</dd>
             <dt>角色绑定</dt><dd>{result.roleBindings.map(role => bindingNames[role]).join("、") || "未声明"}</dd>

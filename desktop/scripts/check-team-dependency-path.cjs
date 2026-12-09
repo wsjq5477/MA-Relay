@@ -8,7 +8,8 @@ async function checkTeamDependencyPath(browser,url){
  const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done"]);
  const base=[root,item("prepare","准备阶段","waiting",["compile"]),item("compile","编译产物","blocked"),item("done","已经验收","completed",["must-not-be-visited"]),
   item("secondary","另外一个目标","waiting",["compile"]),item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"])];
- const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false;
+ const refreshedTitle="刷新后的编译产物";
+ const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,renameTargetOnRefresh=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -22,7 +23,10 @@ async function checkTeamDependencyPath(browser,url){
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
    if(method==="team.refresh"&&params.runId===run.runId){
     if(outage)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
-    result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:base,handoffGrants:[],handoffs:[],acceptance:null};
+    const workItems=renameTargetOnRefresh
+     ? base.map(row=>row.workItemId==="compile"?{...row,title:refreshedTitle,revision:row.revision+1}:row)
+     : base;
+    result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems,handoffGrants:[],handoffs:[],acceptance:null};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unexpected.push(method+":"+params.op);return route.abort();
@@ -52,9 +56,18 @@ async function checkTeamDependencyPath(browser,url){
   const jump=page.getByRole("region",{name:"依赖任务定位",exact:true});
   const clear=jump.getByRole("button",{name:"清除搜索",exact:true});
   await expect(clear).toBeFocused();
+  renameTargetOnRefresh=true;
+  await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
+  await expect(view.getByRole("button",{name:`定位依赖任务：${refreshedTitle} · compile`,exact:true})).toBeVisible();
+  await expect(page.getByRole("searchbox",{name:"搜索小队任务",exact:true})).toHaveValue("交付目标");
+  const refreshedHeading=page.getByRole("heading",{name:refreshedTitle,exact:true});
+  await expect(refreshedHeading).toHaveCount(0);
+  await expect(jump).toHaveCount(0);
+  await view.getByRole("button",{name:`定位依赖任务：${refreshedTitle} · compile`,exact:true}).press("Enter");
+  await expect(clear).toBeFocused();
   await clear.press("Enter");
   await jump.getByRole("button",{name:"定位依赖任务",exact:true}).press("Enter");
-  await expect(page.getByRole("heading",{name:"编译产物",exact:true})).toBeFocused();
+  await expect(refreshedHeading).toBeFocused();
   await expect(jump).toHaveCount(0);
   await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
   outage=true;

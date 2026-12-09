@@ -61,14 +61,25 @@ export function workflowRecipeStarterJson(kind: Output) {
   }, null, 2);
 }
 
-function requireValid(test: unknown): asserts test {
-  if (!test) throw new Error("Invalid workflow recipe");
+export type WorkflowRecipeInvalidReason = "malformed" | "unsupported" | "unknown-dependency";
+
+export class WorkflowRecipeValidationError extends Error {
+  readonly reason: WorkflowRecipeInvalidReason;
+
+  constructor(reason: WorkflowRecipeInvalidReason) {
+    super("Invalid workflow recipe");
+    this.reason = reason;
+  }
+}
+
+function requireValid(test: unknown, reason: WorkflowRecipeInvalidReason = "malformed"): asserts test {
+  if (!test) throw new WorkflowRecipeValidationError(reason);
 }
 
 function record(value: unknown, keys: readonly string[]) {
   requireValid(value !== null && typeof value === "object" && !Array.isArray(value));
   const row = value as Record<string, unknown>;
-  requireValid(Object.keys(row).every(key => keys.includes(key)));
+  requireValid(Object.keys(row).every(key => keys.includes(key)), "unsupported");
   return row;
 }
 
@@ -117,7 +128,13 @@ function strictPortableJson(paste: string): unknown {
     }
   }
   requireValid(!quoted && depth === 0);
-  const value: unknown = JSON.parse(paste);
+  let value: unknown;
+  try {
+    value = JSON.parse(paste);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new WorkflowRecipeValidationError("malformed");
+    throw error;
+  }
   // The projected recipe accepts exported JSON, without duplicate or ambiguous keys.
   requireValid(JSON.stringify(value) === compact);
   return value;
@@ -128,7 +145,8 @@ export function previewWorkflowRecipe(paste: string) {
   const recipe = record(strictPortableJson(paste), [
     "schemaVersion", "id", "name", "version", "inputs", "roles", "steps",
   ]);
-  requireValid(recipe.schemaVersion === 1);
+  requireValid(typeof recipe.schemaVersion === "number" && Number.isInteger(recipe.schemaVersion));
+  requireValid(recipe.schemaVersion === 1, "unsupported");
   id(recipe.id);
   string(recipe.name, 160);
   requireValid(string(recipe.version, 64).trim().length > 0);
@@ -146,7 +164,8 @@ export function previewWorkflowRecipe(paste: string) {
   const roles = new Map(
     namedRows(recipe.roles, 16, ["binding"]).map(({ key, row }, index) => {
       const binding = row.binding;
-      requireValid(binding === "invoker" || binding === "team");
+      requireValid(typeof binding === "string");
+      requireValid(binding === "invoker" || binding === "team", "unsupported");
       return [key, {position:index+1,binding,unconditionalSteps:0,conditionalSteps:0} as RoleUsage] as const;
     }),
   );
@@ -165,23 +184,26 @@ export function previewWorkflowRecipe(paste: string) {
     const position = stepShapes.length + 1;
     const role = id(row.role);
     const usage = roles.get(role);
-    requireValid(usage !== undefined);
+    requireValid(usage !== undefined, "unknown-dependency");
     string(row.prompt, 8192);
-    if (row.exclusiveInput !== undefined) requireValid(inputs.has(id(row.exclusiveInput)));
+    if (row.exclusiveInput !== undefined) requireValid(inputs.has(id(row.exclusiveInput)), "unknown-dependency");
     if (row.artifactRoot !== undefined) string(row.artifactRoot, 1024);
     requireValid(row.reviewBefore === undefined || row.reviewBefore === true);
     requireValid(row.reportFailure === undefined || row.reportFailure === true);
 
+    requireValid(row.output === undefined || typeof row.output === "string");
     const output = outputKinds.find(kind => kind === row.output);
-    requireValid(row.output === undefined || output !== undefined);
+    requireValid(row.output === undefined || output !== undefined, "unsupported");
     if (row.artifactSource !== undefined) {
       const source = earlier.get(id(row.artifactSource));
-      requireValid(source?.output === "artifact");
+      requireValid(source !== undefined, "unknown-dependency");
+      requireValid(source.output === "artifact", "unsupported");
       dataflowEdges.push({ from: source.position, to: position, role: "artifactSource" });
     }
     if (row.checkedArtifact !== undefined) {
       const check = earlier.get(id(row.checkedArtifact));
-      requireValid(check?.output === "artifact-check" && check.role === role);
+      requireValid(check !== undefined, "unknown-dependency");
+      requireValid(check.output === "artifact-check" && check.role === role, "unsupported");
       dataflowEdges.push({ from: check.position, to: position, role: "checkedArtifact" });
     }
     let condition: StepCondition | null = null;
@@ -189,9 +211,9 @@ export function previewWorkflowRecipe(paste: string) {
       const when = record(row.when, ["input", "equals"]);
       const equals = string(when.equals, 160);
       const input = inputs.get(id(when.input));
-      requireValid(input !== undefined);
+      requireValid(input !== undefined, "unknown-dependency");
       const option = input.choices.indexOf(equals) + 1;
-      requireValid(option > 0);
+      requireValid(option > 0, "unknown-dependency");
       condition = { input: input.ordinal, option };
     }
 
