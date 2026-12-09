@@ -255,23 +255,30 @@ export default function NetworkApp() {
     const selected = kind === "conversation" ? conversationSelection : taskSelection;
     const selection = selected.current;
     if (!selection?.id || detailJobs.current.has(selection)) return;
-    const { id, machineId: source } = selection;
+    const { id } = selection;
+    const source = selection.machineId || undefined;
     detailJobs.current.add(selection);
     const readGeneration = syncFailureGeneration.current;
     const current = () => alive.current && selected.current === selection;
     try {
+      if(kind==='conversation'&&!source){
+        if(current())setConversationRead(previous=>shareUnchanged(previous,{
+          id,status:'error',message:'原会话未记录来源机器，只显示已保留的记录。',
+        }));
+        return;
+      }
       const value=await invoke<Conversation|Task>(kind,{[kind==='conversation'?'conversationId':'taskId']:id,machineId:source});
-      if((kind==='conversation'?(value as Conversation)?.conversationId:(value as Task)?.taskId)!==id||(source&&value.machineId&&value.machineId!==source))
+      if((kind==='conversation'?(value as Conversation)?.conversationId:(value as Task)?.taskId)!==id||(source&&value.machineId!==source))
         throw Object.assign(Error('原记录身份不匹配。'),{code:'RECEIPT_MISMATCH'});
       if(!current())return;
       const snapshot = latestSnapshot.current;
       if(kind==='conversation'){
-        const meta=snapshot.conversations.find(c=>c.conversationId===id&&(!source||c.machineId===source));
-        setConversation(previous=>shareUnchanged(previous,{...value as Conversation,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
+        const meta=snapshot.conversations.find(c=>c.conversationId===id&&c.machineId===source);
+        setConversation(previous=>shareUnchanged(previous,{...value as Conversation,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setConversationRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
       }else{
         const meta=snapshot.tasks.find(t=>t.taskId===id&&(!source||t.machineId===source));
-        setTask(previous=>shareUnchanged(previous,{...value as Task,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
+        setTask(previous=>shareUnchanged(previous,{...value as Task,machineId:source,nodeId:meta?.nodeId??value.nodeId,workspace:meta?.workspace??value.workspace}));
         setTaskRead(previous=>shareUnchanged(previous,{id,status:'ready'}));
         if (readGeneration === syncFailureGeneration.current) setTaskDetailNeedsRefresh(false);
       }
@@ -640,6 +647,18 @@ export default function NetworkApp() {
           ? "已接入的 Agent 没有确认能接收委派的节点。接入或核对一个可作为子 Agent 的节点。"
           : "当前只有同一个节点可以担任这两个角色。请再接入一个可调用 Bridge MCP 或可接收委派的 Agent。";
   const source = task && data.delegations?.find(delegation => matchesDelegation(task, delegation));
+  const originalConversations = task?.conversationId ? data.conversations.filter(c =>
+    c.conversationId === task.conversationId && (c.machineId || undefined) === (task.machineId || undefined),
+  ) : [];
+  const originalConversation = originalConversations.length === 1
+    && (!!task?.machineId || data.conversations.filter(c=>c.conversationId===task?.conversationId).length === 1)
+      ? originalConversations[0] : undefined;
+  const originalConversationUnavailable = !originalConversation ? "当前快照中没有可确认归属的原会话。"
+    : machineFilter !== "all" && originalConversation.machineId !== machineFilter
+      ? "原会话不在当前机器范围内。"
+      : !showChecks && isVerificationConversation(originalConversation)
+        ? "原会话属于隐藏的连接验证记录。"
+        : undefined;
   function machineAction(
     m: Machine,
     action:
@@ -1452,13 +1471,12 @@ export default function NetworkApp() {
           }}
           act={act}
           notify={(text) => setNotice(text)}
+          conversationUnavailable={originalConversationUnavailable}
           onConversation={() => {
-            const c = data.conversations.find(
-              (c) => c.conversationId === task.conversationId,
-            );
+            if (!originalConversation || originalConversationUnavailable) return;
             taskSelection.current = null;
             setTask(null);
-            if (c) void openConversation(c, true);
+            void openConversation(originalConversation, true);
           }}
         />
       )}

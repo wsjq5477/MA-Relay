@@ -1,4 +1,5 @@
 // Production renderer + disposable Coordinator. Synthetic history; no native/model execution.
+const { checkConversationMachineScope } = require("./check-conversation-machine-scope.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -1485,6 +1486,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Audit Escape restores the connected row or the selected status filter after an original task refresh, with no execution writes");
     await checkLargeAudit();
     await checkLargeConversationAudit();
+    await checkConversationMachineScope(browser, preview.url);
+    report.checks.push("Original conversation selection and task navigation preserve machine identity across duplicate IDs and missing original");
   }
   await navigate("会话审计");
   await page

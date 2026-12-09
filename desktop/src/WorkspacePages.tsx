@@ -601,7 +601,8 @@ export function ConversationsPage({
     (showChecks || !isVerificationConversation(requested)) &&
     normal.some(
       (conversation) =>
-        conversation.conversationId === requested.conversationId,
+        conversation.conversationId === requested.conversationId
+          && (conversation.machineId || undefined) === (requested.machineId || undefined),
     )
       ? requested
       : null;
@@ -749,16 +750,16 @@ export function ConversationsPage({
                 ref={auditOnly && index === limit - auditPageSize ? firstNewRow : undefined}
                 className={
                   "workspace-conversation-choice conversation-choice" +
-                  (selected?.conversationId === conversation.conversationId
+                  (selected?.conversationId === conversation.conversationId && (selected.machineId || undefined) === (conversation.machineId || undefined)
                     ? " chosen"
                     : "")
                 }
                 aria-current={
-                  selected?.conversationId === conversation.conversationId
+                  selected?.conversationId === conversation.conversationId && (selected.machineId || undefined) === (conversation.machineId || undefined)
                     ? "true"
                     : undefined
                 }
-                key={conversation.conversationId}
+                key={JSON.stringify([conversation.machineId || null, conversation.conversationId])}
                 onClick={() => onOpen(conversation)}
               >
                 <div className="workspace-conversation-choice-icon">

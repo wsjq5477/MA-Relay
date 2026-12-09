@@ -2749,6 +2749,7 @@ export function TaskDetail({
   act,
   notify,
   onConversation,
+  conversationUnavailable,
 }: {
   task: Task;
   auditOnly?: boolean;
@@ -2767,6 +2768,7 @@ export function TaskDetail({
   ) => Promise<boolean>;
   notify: (text: string, error?: boolean) => void;
   onConversation: () => void;
+  conversationUnavailable?: string;
 }) {
   const [recovering,setRecovering]=useState(false);
   const canControl = (!auditOnly || recovering) && task.status !== "unknown";
@@ -3197,10 +3199,14 @@ export function TaskDetail({
           </details>
         </div>
         <div className="drawer-footer">
-          <button className="btn" onClick={onConversation}>
-            <MessageSquare size={16} />
-            {auditOnly?"查看原会话审计":isVerificationTask(task) ? "查看验证记录" : isTerminal(task) ? "进入会话 / 继续追问" : "进入会话"}
-          </button>
+          {auditOnly && conversationUnavailable ? (
+            <p role="status">{conversationUnavailable}</p>
+          ) : (
+            <button className="btn" onClick={onConversation}>
+              <MessageSquare size={16} />
+              {auditOnly?"查看原会话审计":isVerificationTask(task) ? "查看验证记录" : isTerminal(task) ? "进入会话 / 继续追问" : "进入会话"}
+            </button>
+          )}
           {canControl && !isTerminal(task) && task.status !== "unknown" && (
             <button
               className="btn danger-outline"
