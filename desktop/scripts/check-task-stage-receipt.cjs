@@ -4,7 +4,7 @@ async function checkTaskStageReceipt(browser,url){
  const origin=new URL(url).origin;
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const machine={machineId:"observed-time-fixture",name:"时间合成机器",kind:"windows",platform:"win32",online:true};
- const zero="2031-01-09T10:00:00.000Z",start="2031-01-09T10:00:01.250Z",end="2031-01-09T10:01:02.250Z";
+ const zero="2031-01-09T10:00:00.000Z",start="2031-01-09T10:00:01.250Z",end="2031-01-09T10:01:02.257Z";
  const row=(seq,kind,timestamp)=>({seq,timestamp,event:{kind,text:"合成 "+kind}});
  const accepted=row(1,"accepted",zero),begun=row(2,"started",start),terminal=row(4,"completed",end);
  const fixtures=[
@@ -17,7 +17,7 @@ async function checkTaskStageReceipt(browser,url){
  ];
  const tasks=fixtures.map(([message,events,status="succeeded",lastSeq=5],i)=>({taskId:"observed-fixture-task-"+i,requestId:"observed-fixture-req-"+i,executionId:"fixture-exec-"+i,
    machineId:machine.machineId,message,events,status,updatedAt:end,createdAt:zero,lastSeq}));
- const errors=[],unexpected=[];let outage=false;
+ const errors=[],unexpected=[],taskReads=[];let outage=false;
  try{
   await page.addInitScript(()=>{window.stageCopies=[];window.stageClipboardBad=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{if(window.stageClipboardBad)throw Error("fixture error");window.stageCopies.push(value);}}});});
   page.on("pageerror",e=>errors.push(e.message));
@@ -29,7 +29,10 @@ async function checkTaskStageReceipt(browser,url){
    if(method==="snapshot"&&outage)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture"}}});
    if(method==="snapshot")result={directory:"",configured:true,machines:[machine],nodes:[],tasks,conversations:[],agents:{revision:1,connected:true,items:[]}};
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
-   if(method==="ipc"&&params.op==="task"&&params.machineId===machine.machineId)result=tasks.find(task=>task.taskId===params.taskId);
+   if(method==="ipc"&&params.op==="task"&&params.machineId===machine.machineId){
+    taskReads.push(params.taskId);
+    result=tasks.find(task=>task.taskId===params.taskId);
+   }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unexpected.push(method);return route.abort();
   });
@@ -48,6 +51,7 @@ async function checkTaskStageReceipt(browser,url){
     await expect(dialog).toHaveCount(0);
   }
   await open(0);
+  const comparisonReadStart=taskReads.length;
   await spans.locator("summary").press("Enter");
   await expect(spans.locator("dt")).toHaveText(["接收到开始","开始到终态"]);
   await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
@@ -59,8 +63,14 @@ async function checkTaskStageReceipt(browser,url){
   await expect(timeline.locator('[data-timeline-seq="1"]')).toBeFocused();
   await jump.getByRole("button",{name:"定位开始到终态终点",exact:true}).press("Enter");
   await expect(timeline.locator('[data-timeline-seq="4"]')).toBeFocused();
+  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61007 毫秒","仅根据已记录事件计算，不代表实际运行或计费时长。"].join("\n");
+  const preview=spans.getByRole("button",{name:"查看可复制的阶段间隔",exact:true});
+  await preview.press("Enter");
+  await expect(field).toHaveValue(expected);
+  assert.deepEqual(await page.evaluate(()=>window.stageCopies),[]);
+  await preview.press("Enter");
+  await expect(field).toHaveCount(0);
   await copy.press("Enter");
-  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61000 毫秒","仅根据已记录事件计算，不代表实际运行或计费时长。"].join("\n");
   assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected]);
   await page.evaluate(()=>{window.stageClipboardBad=true});
   await copy.press("Enter");
@@ -77,6 +87,10 @@ async function checkTaskStageReceipt(browser,url){
   await expect(jump).toHaveCount(0);
   await expect(spans).toContainText("部分端点不在当前筛选或页内");
   await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
+  await preview.press("Enter");
+  await expect(field).toHaveValue(expected);
+  assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected]);
+  assert.ok(taskReads.slice(comparisonReadStart).every(taskId=>taskId===tasks[0].taskId), "Stage review requested an unrelated task");
   await close();
   await open(1);
   const coverage=timeline.getByRole("list",{name:"未计算的阶段间隔",exact:true});

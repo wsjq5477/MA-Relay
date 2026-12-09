@@ -262,6 +262,52 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(old.getByRole("status")).toContainText("结构已预览");
   await paste(JSON.stringify({...value,steps:value.steps.map(row=>({...row,prompt:"SECRET-CHANGED-PROMPT"}))}),next);
   await expect(difference).toContainText("所比较的步骤结构一致");
+  const fictionalStep = (id, output) => ({
+    id, output, name: "虚构步骤", role: "author", prompt: "整理虚构材料。",
+  });
+  const draft = {
+    schemaVersion: 1,
+    id: "fictional-artifact-draft",
+    version: "1.0.0",
+    name: "虚构材料核对",
+    inputs: [],
+    roles: [{ id: "author", name: "示例编写者", binding: "invoker" }],
+    steps: [
+      fictionalStep("first", "artifact"),
+      fictionalStep("second", "artifact"),
+      { ...fictionalStep("first-check", "artifact-check"), artifactSource: "first" },
+      { ...fictionalStep("second-check", "artifact-check"), artifactSource: "second" },
+      { ...fictionalStep("summary", "text"), checkedArtifact: "first-check" },
+    ],
+  };
+  const changedSteps = box.getByRole("list", { name: "步骤位置差异", exact: true });
+  const draftJson = JSON.stringify(draft);
+
+  await paste(draftJson);
+  await paste(draftJson, next);
+  await expect(difference).toHaveText("所比较的步骤结构一致。");
+  await expect(changedSteps).toHaveCount(0);
+
+  const rewired = draft.steps.map((step, index) => {
+    if (index === 2) return { ...step, artifactSource: "second" };
+    if (index === 4) return { ...step, checkedArtifact: "second-check" };
+    return step;
+  });
+  await paste(JSON.stringify({ ...draft, steps: rewired }), next);
+  await expect(difference).toHaveText("2 个步骤位置有差异。");
+  await expect(changedSteps.getByRole("listitem")).toHaveText([
+    "第 3 步 产物引用（第 1 步 → 第 2 步）",
+    "第 5 步 核对结果引用（第 3 步 → 第 4 步）",
+  ]);
+
+  const removed = draft.steps.map((step, index) =>
+    index === 4 ? { ...step, checkedArtifact: undefined } : step,
+  );
+  await paste(JSON.stringify({ ...draft, steps: removed }), next);
+  await expect(difference).toHaveText("1 个步骤位置有差异。");
+  await expect(changedSteps.getByRole("listitem")).toHaveText([
+    "第 5 步 核对结果引用（第 3 步 → 未声明）",
+  ]);
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");
   await box.getByRole("button",{name:"清空旧版",exact:true}).press("Enter");
   await expect(box.getByRole("status")).toHaveCount(0);

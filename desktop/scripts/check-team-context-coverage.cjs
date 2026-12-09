@@ -43,6 +43,23 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
   await expect(grouped).toContainText("仅统计已核对的页，不代表业务验收");
   const filtered=panel.getByRole("region",{name:"筛选后的传递明细",exact:true});
+  const reference=filtered.getByRole("searchbox",{name:"精确查找已核对记录",exact:true});
+  const kind=filtered.getByRole("combobox",{name:"原传递引用类型",exact:true});
+  const articles=filtered.getByRole("article");
+  const initialReads=receiptReads.length;
+  await reference.fill("x");
+  await expect(articles).toHaveCount(0);
+  await reference.fill("x3");
+  await expect(articles).toHaveCount(1);
+  await articles.getByText("原传递引用",{exact:true}).press("Enter");
+  await expect(articles.getByText("x3",{exact:true})).toBeVisible();
+  await kind.selectOption("packetId");
+  await expect(reference).toHaveValue("");
+  await reference.fill("A".repeat(64));
+  await expect(articles).toHaveCount(0);
+  await reference.fill("a".repeat(64));
+  await expect(articles).toHaveCount(3);
+  assert.equal(receiptReads.length,initialReads);
   const mode=filtered.getByRole("combobox",{name:"接收状态",exact:true});
   await mode.selectOption("pending_receipt");
   await expect(filtered.getByRole("article")).toHaveCount(1);
@@ -55,7 +72,13 @@ async function checkTeamContextCoverage(browser,url) {
   assert.ok(await grouped.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await selected.selectOption(other.runId);
   await expect(grouped).toHaveCount(0);
-  assert.deepEqual(receiptReads,[[run.runId,undefined],[run.runId,"x2"]]);
+  await expect(reference).toHaveCount(0);
+  await selected.selectOption(run.runId);
+  await panel.locator("summary").first().press("Enter");
+  await panel.getByRole("button",{name:"读取传递审计",exact:true}).press("Enter");
+  await expect(reference).toHaveValue("");
+  await expect(kind).toHaveValue("transferId");
+  assert.deepEqual(receiptReads,[[run.runId,undefined],[run.runId,"x2"],[run.runId,undefined]]);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

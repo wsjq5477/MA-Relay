@@ -12,6 +12,8 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const [more, setMore] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [stage, setStage] = useState<'all' | ContextReceipt['stage']>('all');
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
+  const [referenceType, setReferenceType] = useState<'transferId' | 'packetId'>('transferId');
+  const [reference, setReference] = useState('');
   const generation = useRef(0), mounted = useRef(false), lock = useRef(false);
   useEffect(() => {
     mounted.current = true; generation.current++; lock.current = false;
@@ -43,7 +45,8 @@ function RunContextReceipts({ runId }: { runId: string }) {
   for (const [, row] of receivers) repeatedNames.set(row.name, (repeatedNames.get(row.name) ?? 0) + 1);
   const visible = (items ?? []).filter(receipt =>
     (stage === 'all' || receipt.stage === stage) &&
-    (!accessRemovedOnly || receipt.recipientAuthorized === false),
+    (!accessRemovedOnly || receipt.recipientAuthorized === false) &&
+    (!reference || receipt[referenceType] === reference),
   );
   return <details className="team-card team-context-receipts"><summary>选材传递与接收审计</summary>
     <p className="team-meta">查看成员通过工作 MCP 保存的原包及接收收据。待确认仅表示尚无接收收据；接收确认不代表业务验收、模型理解或产物可达，也不会启动执行。</p>
@@ -76,6 +79,21 @@ function RunContextReceipts({ runId }: { runId: string }) {
           onChange={event => setAccessRemovedOnly(event.currentTarget.checked)} />
         仅看记录中已无访问权的传递
       </label>
+      <label>原传递引用类型
+        <select value={referenceType} onChange={event => {
+          setReferenceType(event.currentTarget.value === 'packetId' ? 'packetId' : 'transferId');
+          setReference('');
+        }}>
+          <option value="transferId">传递 ID</option>
+          <option value="packetId">原包摘要</option>
+        </select>
+      </label>
+      <label>精确查找已核对记录
+        <input type="search" autoComplete="off" spellCheck={false} maxLength={256}
+          style={{maxInlineSize:"100%",minInlineSize:0}} value={reference}
+          onChange={event => setReference(event.currentTarget.value)} />
+      </label>
+      <p>仅筛选已核对的记录，不会读取未打开的页面。</p>
       <p role="status">显示 {visible.length} / {items.length} 条已核对记录。</p>
       {!visible.length && <p>已核对的记录中没有符合筛选条件的传递。</p>}
       {visible.map(x => <article className="team-document" key={x.transferId}><h3>{x.senderName} → {x.targetName}</h3>
