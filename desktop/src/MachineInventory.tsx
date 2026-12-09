@@ -17,6 +17,7 @@ import {
 import { sshStageLabel, sshTransferSize } from "./AddMachineDialog";
 import { time } from "./api";
 import AgentIcon from "./AgentIcon";
+import AgentCapabilityComparison from "./AgentCapabilityComparison";
 import {sshNodeState} from './ssh-node-state';
 import { toolLabel } from "./agent-tools";
 import {canExecuteNode,connectionCapabilitySummary,dshServicePendingLabel} from "./connection-capabilities";
@@ -392,6 +393,7 @@ export default function MachineInventory(props: Props) {
           {props.stale && "依据上次读取的清单，当前状态可能已变化。"}
         </p>
       </div>
+      <AgentCapabilityComparison key={JSON.stringify([props.directory, props.filter])} machines={props.machines} nodes={props.nodes} filter={props.filter} unavailable={props.machineScopeUnavailable} stale={props.stale} />
       {!props.machineScopeUnavailable && adapterEmpty && (
         <p className="inventory-status-source" role="status">当前类型筛选没有匹配的 Agent。选择「全部适配器」可查看其他类型。</p>
       )}
