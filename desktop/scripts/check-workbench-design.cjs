@@ -12,6 +12,7 @@ const { checkTaskDetailSync } = require("./check-task-detail-sync.cjs");
 const { checkAuditFocus } = require("./check-audit-focus.cjs");
 const { checkCopyFallback } = require("./check-copy-id-fallback.cjs");
 const { checkAuditReceipt } = require("./check-audit-receipt.cjs");
+const { checkDelegationPreflight } = require("./check-delegation-preflight.cjs");
 const { checkMcpCopyIdentity } = require("./check-mcp-copy-identity.cjs");
 const { checkDshRefresh } = require("./check-dsh-refresh.cjs");
 const { checkBrowserStatusRecovery } = require("./check-browser-status-recovery.cjs");
@@ -1210,6 +1211,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     report.checks.push("Large inventory progressively reveals ordinary cards and retains operational exceptions and complete search");
     report.checks.push("Inventory and audit retain a missing machine scope and allow an explicit reset");
     await checkFirstUseReadiness();
+    await checkDelegationPreflight(browser, preview.url);
+    report.checks.push("Directed delegation preflight uses saved evidence and fails closed across wire, identity and capability changes");
     await checkAuditNavigation();
     await checkGraphDrag(browser, preview.url);
     await checkGraphFilterViewport(browser, preview.url);

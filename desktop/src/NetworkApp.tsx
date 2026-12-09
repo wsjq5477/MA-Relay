@@ -1,3 +1,4 @@
+import { DelegationPreflight } from "./DelegationPreflight";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shareUnchanged } from "./poll-state";
 import {
@@ -959,6 +960,20 @@ export default function NetworkApp() {
                 void openTask(successfulDelegation);
               }}>查看原任务 <ArrowRight size={14} /></button>}
             </section>
+          )}
+          {snapshotReady && (
+            <DelegationPreflight
+              key={JSON.stringify([data.directory, machineFilter])}
+              nodes={nodes}
+              allNodes={allNodes}
+              machines={allMachines}
+              machineFilter={machineFilter}
+              relations={data.relations}
+              readState={error || loading ? "stale"
+                : graphExecutionLocked || relationReason ? "authorization-unresolved" : "current"}
+              blocked={node => node.busy || !!executionReason(node.machineId, node.nodeId)
+                || !!managementReason(node.machineId, node.nodeId)}
+            />
           )}
           {!snapshotReady ? (
             <div className="ui-empty" role="status">

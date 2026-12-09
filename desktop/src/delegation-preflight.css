@@ -1,0 +1,37 @@
+.delegation-preflight {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.delegation-preflight summary {
+  cursor: pointer;
+}
+
+.delegation-preflight-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.75rem;
+  margin-block-start: 0.75rem;
+}
+
+.delegation-preflight-fields label {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.25rem;
+}
+
+.delegation-preflight-fields select {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.delegation-preflight p, .delegation-preflight ul { color: var(--secondary); margin: 8px 0 0; }
