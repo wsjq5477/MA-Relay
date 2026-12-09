@@ -76,11 +76,21 @@ export default function MachinePins({
 
   if (pins === null) return <span role="status">固定机器存储不可用</span>;
 
+  const pinEntries = pins.map(id => {
+    const candidates = ready ? matches(id) : [];
+    return { id, candidates, machine: candidates.length === 1 ? candidates[0] : undefined };
+  });
+  const selectableCount = pinEntries.filter(({ machine }) => machine !== undefined).length;
+  const unconfirmedCount = pinEntries.length - selectableCount;
+
   return (
-    <details className="machine-pins"><summary>常用机器</summary><div role="group" aria-label="固定机器">
-      {pins.map(id => {
-        const candidates = ready ? matches(id) : [];
-        const machine = candidates.length === 1 ? candidates[0] : undefined;
+    <details className="machine-pins"><summary>
+      常用机器{pins.length > 0 && `（可选 ${selectableCount}，待确认 ${unconfirmedCount}）`}
+    </summary><div role="group" aria-label="固定机器">
+      {unconfirmedCount > 0 && (
+        <p>待确认项会继续保留。如不再需要，请使用对应的「取消固定」。</p>
+      )}
+      {pinEntries.map(({ id, candidates, machine }) => {
         const knownName = knownNames.key === key ? knownNames.names.get(id) : undefined;
         const hasNamesake = ready && candidates.length === 0 && knownName !== undefined &&
           machines.some(candidate => candidate.name === knownName);
