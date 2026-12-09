@@ -10,7 +10,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     item("blocked","暂未拿到产物","blocked"),item("wait","等待前置的任务","waiting"),item("unknown","状态未识别","undefined-stage")];
   const unexpected=[],errors=[];let series="normal";
   try {
-    await page.addInitScript(()=>{ window.teamReceiptCopies=[];window.blockTeamClipboard=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText: async text=>{ if(window.blockTeamClipboard)throw Error("fixture denied");window.teamReceiptCopies.push(text);  }}}); });
+    await page.addInitScript(()=>{ window.teamReceiptCopies=[];window.blockTeamClipboard=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText: async text=>{ if(window.blockTeamClipboard)throw Error("fixture denied");
+        if(window.holdTeamClipboard)await new Promise(resolve=>{window.releaseTeamClipboard=resolve;});
+        window.teamReceiptCopies.push(text);  }}}); });
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",async route=>{
       const req=route.request(),u=new URL(req.url());
@@ -56,12 +58,22 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await refresh.press("Enter");
     await expect(copy).toHaveCount(0);
     await expect(status).toContainText("暂不能复制验收摘要");
+    series="valid";
+    await refresh.press("Enter");
+    await expect(copy).toBeVisible();
+    await page.evaluate(()=>{window.blockTeamClipboard=false;window.holdTeamClipboard=true;});
+    await copy.press("Enter");
+    await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
     series="stale";
     await refresh.press("Enter");
     await expect(status).toContainText("无法确认最新验收进度");
     await expect(copy).toHaveCount(0);
     await expect(box).toHaveCount(0);
-    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected]);
+    await page.evaluate(()=>{window.releaseTeamClipboard();window.holdTeamClipboard=false;});
+    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies.length)).toBe(2);
+    await expect(status).not.toContainText("已复制小队验收摘要");
+    await expect(box).toHaveCount(0);
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expected]);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

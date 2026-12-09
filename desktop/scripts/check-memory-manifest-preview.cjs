@@ -16,6 +16,7 @@ async function checkMemoryManifestPreview(browser,url){
   await page.locator(".sidebar").getByRole("button",{name:"设置",exact:true}).press("Enter");
   await page.getByText("预览记忆提供方清单",{exact:true}).press("Enter");
   const box=page.getByRole("region",{name:"记忆提供方清单离线预览",exact:true});
+  const picked=box.locator(":scope > dl");
   const picker=box.locator("input[type=file]"), status=box.getByRole("status");
   const load = (raw, name = "private-name.synthetic.json") => picker.setInputFiles({
    name,
@@ -24,6 +25,27 @@ async function checkMemoryManifestPreview(browser,url){
   });
   const value={schemaVersion:1,kind:"memory",id:"fixture-memory",name:'PRIVATE: "DISPLAY"',version:"1.2.3",protocol:"basic-memory-v1"};
   const raw=JSON.stringify(value);
+  await box.getByText("查看示例清单",{exact:true}).press("Enter");
+  const example=box.getByRole("region",{name:"内置示例清单",exact:true});
+  const format=example.getByRole("combobox",{name:"示例协议",exact:true});
+  const json=example.getByRole("textbox",{name:"示例 JSON",exact:true});
+  const select=example.getByRole("button",{name:"选中示例 JSON",exact:true});
+  await expect(example).toContainText("内置示例，未安装。");
+  await expect(json).toHaveJSProperty("readOnly",true);
+  await expect(format).toHaveValue("basic-memory-v1");
+  for(const protocol of ["basic-memory-v1","agentbridge-memory-v1"]){
+   await format.selectOption(protocol);
+   const expected=JSON.stringify({
+    schemaVersion:1,kind:"memory",id:"example-memory",name:"Example Memory",
+    version:"1.0.0",protocol,
+   },null,2);
+   await expect(json).toHaveValue(expected);
+   await select.press("Enter");
+   await expect(json).toBeFocused();
+   assert.deepEqual(await json.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,expected.length]);
+  }
+  await expect(status).toBeEmpty();
+  const exampleBeforeLoad=await json.inputValue();
   const disclosure = box.getByText("查看接入准备与最少工具", {exact:true});
   const readiness = box.getByRole("region", {name:"提供方接入前准备", exact:true});
   const matrix = readiness.getByRole("table");
@@ -36,7 +58,7 @@ async function checkMemoryManifestPreview(browser,url){
 
   await load(raw.padEnd(4096));
   await expect(status).toContainText("实际安装状态未知");
-  await expect(box).toContainText("basic-memory-v1");
+  await expect(picked).toContainText("basic-memory-v1");
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
   await expect(readiness).toContainText("专用配置目录和项目名称");
@@ -48,13 +70,18 @@ async function checkMemoryManifestPreview(browser,url){
   await expectTools("移除（删除）", "bm_delete");
   await expect(readiness).not.toContainText("note_");
   await expect(box).not.toContainText(/PRIVATE|private-name/);
+  await expect(json).toHaveValue(exampleBeforeLoad);
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await load(exampleBeforeLoad);
+  await expect(box).toContainText("example-memory");
+  await expect(status).toContainText("实际安装状态未知");
+  await expect(json).toHaveValue(exampleBeforeLoad);
 
   const replacement = {...value, id:"replacement-memory", protocol:"agentbridge-memory-v1"};
   await load(JSON.stringify(replacement,null,2),"new-private-name.synthetic.json");
   await expect(box).toContainText("replacement-memory");
-  await expect(box).toContainText("agentbridge-memory-v1");
-  await expect(box).not.toContainText(/fixture-memory|basic-memory-v1|PRIVATE|private-name/);
+  await expect(picked).toContainText("agentbridge-memory-v1");
+  await expect(picked).not.toContainText(/fixture-memory|basic-memory-v1/);
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
   await expect(readiness).toContainText("参数列表（最多 16 项）");
@@ -68,7 +95,7 @@ async function checkMemoryManifestPreview(browser,url){
 
   await load(raw.replace('"protocol"','"protocol":"basic-memory-v1","\\u0070rotocol"'));
   await expect(status).toContainText("无法预览");
-  await expect(box).not.toContainText(/fixture-memory|replacement-memory|agentbridge-memory-v1/);
+  await expect(picked).toHaveCount(0);
   await expect(disclosure).toHaveCount(0);
   await load(raw);
   await expect(box).toContainText("fixture-memory");

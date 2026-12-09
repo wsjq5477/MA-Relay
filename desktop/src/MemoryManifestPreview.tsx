@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 const maxBytes = 4 * 1024;
 const fields = new Set(["schemaVersion", "kind", "id", "name", "version", "protocol"]);
 
-type Protocol = "basic-memory-v1" | "agentbridge-memory-v1";
+const protocols = ["basic-memory-v1", "agentbridge-memory-v1"] as const;
+type Protocol = (typeof protocols)[number];
 type Preview = { id: string; version: string; protocol: Protocol };
 type State = (Preview & { selection: number }) | "reading" | "oversize" | "invalid" | null;
 
@@ -85,9 +86,19 @@ function parseManifest(bytes: ArrayBuffer): Preview | "oversize" | "invalid" {
 
 export default function MemoryManifestPreview() {
   const picker = useRef<HTMLInputElement>(null);
+  const example = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const [state, setState] = useState<State>(null);
 
+  const [exampleProtocol, setExampleProtocol] = useState<Protocol>(protocols[0]);
+  const exampleJson = JSON.stringify({
+    schemaVersion: 1,
+    kind: "memory",
+    id: "example-memory",
+    name: "Example Memory",
+    version: "1.0.0",
+    protocol: exampleProtocol,
+  }, null, 2);
   const preview = state && typeof state === "object" ? state : null;
   const status = state === "reading" ? "正在读取本地清单。"
     : state === "oversize" ? "文件超过 4 KiB，未读取内容。"
@@ -100,6 +111,38 @@ export default function MemoryManifestPreview() {
       <summary>预览记忆提供方清单</summary>
       <section aria-label="记忆提供方清单离线预览" style={{ overflowWrap: "anywhere" }}>
         <p>在本地离线查看清单声明的标识、版本和协议。</p>
+        <details>
+          <summary>查看示例清单</summary>
+          <section aria-label="内置示例清单">
+            <p>内置示例，未安装。选中后可用系统复制。</p>
+            <label>
+              示例协议
+              <select
+                value={exampleProtocol}
+                onChange={event => {
+                  setExampleProtocol(protocols[event.currentTarget.selectedIndex] ?? protocols[0]);
+                }}
+              >
+                {protocols.map(protocol => <option key={protocol}>{protocol}</option>)}
+              </select>
+            </label>
+            <textarea
+              ref={example}
+              aria-label="示例 JSON"
+              readOnly
+              spellCheck={false}
+              rows={8}
+              value={exampleJson}
+              style={{ display: "block", width: "100%", boxSizing: "border-box" }}
+            />
+            <button type="button" className="btn small" onClick={() => {
+              example.current?.focus();
+              example.current?.select();
+            }}>
+              选中示例 JSON
+            </button>
+          </section>
+        </details>
         <input
           ref={picker}
           hidden
