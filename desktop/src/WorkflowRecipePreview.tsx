@@ -305,6 +305,16 @@ export default function WorkflowRecipePreview() {
             <dt>角色绑定</dt><dd>{result.roleBindings.map(role => bindingNames[role]).join("、") || "未声明"}</dd>
             <dt>声明产物</dt><dd>{result.outputKinds.map(kind => outputNames[kind]).join("、") || "未声明"}</dd>
           </dl>}
+          {result && result.outputKinds.length > 0 && <details key={`outputs-${revision}`}>
+            <summary>查看产物声明步骤</summary>
+            <ul aria-label={`${side}产物声明步骤`}>
+              {result.stepShapes.map(({ output, condition }, index) => output === undefined ? null :
+                <li key={index}>
+                  {`第 ${index + 1} 步 · ${outputNames[output]}${condition ? "（有条件）" : ""}`}
+                </li>,
+              )}
+            </ul>
+          </details>}
           {result && <ReproducibilityRequirements side={side} preview={result} />}
           {result && <RoleBindingChecklist side={side} preview={result} />}
           {result?.stepConditions.some(Boolean) && <ConditionRehearsal key={revision} side={side} preview={result} />}

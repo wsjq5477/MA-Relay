@@ -208,6 +208,41 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(dataflow).not.toContainText(/SECRET-|release-flow/);
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(input).toHaveValue("");
+
+  const catalogPane = box.getByRole("group", { name: "新版", exact: true });
+  const catalogSummary = catalogPane.getByText("查看产物声明步骤", { exact: true });
+  const catalog = catalogPane.getByRole("list", { name: "新版产物声明步骤", exact: true });
+  const otherCatalog = box.getByRole("list", { name: "旧版产物声明步骤", exact: true });
+  await paste(JSON.stringify({
+    ...value,
+    steps: [...value.steps, {
+      ...value.steps[0], id: "second-build", when: { input: "mode", equals: "beta" },
+    }],
+  }), next);
+  await expect(catalog).toBeHidden();
+  await catalogSummary.press("Enter");
+  await expect(catalogSummary).toBeFocused();
+  await expect(catalog.getByRole("listitem")).toHaveText([
+    "第 1 步 · 产物与 SHA-256",
+    "第 2 步 · 核对前序产物",
+    "第 4 步 · 产物与 SHA-256（有条件）",
+  ]);
+  await expect(otherCatalog).toBeHidden();
+  await expect(box).not.toContainText(/SECRET-|second-build|release-flow|alpha|beta/);
+  await catalogSummary.press("Space");
+  await expect(catalog).toBeHidden();
+  await catalogSummary.press("Space");
+  await expect(catalog).toBeVisible();
+  await paste(valid, next);
+  await expect(catalog).toBeHidden();
+  await catalogSummary.press("Enter");
+  await expect(catalog.getByRole("listitem")).toHaveText([
+    "第 1 步 · 产物与 SHA-256",
+    "第 2 步 · 核对前序产物",
+  ]);
+  await catalogPane.getByRole("button", { name: "清空新版", exact: true }).press("Enter");
+  await expect(catalogSummary).toHaveCount(0);
+
   await box.getByText("核对工作流角色",{exact:true}).press("Enter");
   const roles=box.getByRole("region",{name:"旧版角色绑定清单",exact:true});
   await expect(roles).toContainText("角色 1 · 小队 · 无条件 2 步 · 有条件 1 步");

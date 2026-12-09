@@ -12,6 +12,7 @@ async function checkTaskTimelineObservedSpans(browser,url){
    ["重复序号与终态",[accepted,begun,row(2,"progress",start),terminal,row(5,"failed",end)]],
    ["倒退且开始时间无效",[accepted,row(2,"started","2031-02-30T10:00:00.000Z"),row(4,"completed","2030-01-01T10:00:00.000Z")]],
    ["没有开始事件",[accepted,terminal]],
+   ["开始时间晚于终态",[accepted,row(2,"started","2031-01-09T11:00:00.125Z"),terminal]],
  ];
  const tasks=fixtures.map(([message,events],i)=>({taskId:"observed-fixture-task-"+i,requestId:"observed-fixture-req-"+i,
    machineId:machine.machineId,message,events,status:"succeeded",updatedAt:end,createdAt:zero,lastSeq:5}));
@@ -45,10 +46,10 @@ async function checkTaskTimelineObservedSpans(browser,url){
   }
   await open(0);
   await spans.locator("summary").press("Enter");
-  await expect(spans.locator("dt")).toHaveText(["接收到开始","开始到终态"]);
-  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
+  await expect(spans.locator("dt")).toHaveText(["接收到开始","开始到终态","接收到终态"]);
+  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒","1 分 2.25 秒"]);
   await timeline.getByRole("combobox",{name:"筛选事件类型",exact:true}).selectOption("activity");
-  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
+  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒","1 分 2.25 秒"]);
   await close();
   await open(1);
   await expect(spans).toHaveCount(0);
@@ -59,7 +60,12 @@ async function checkTaskTimelineObservedSpans(browser,url){
   await open(3);
   await spans.locator("summary").press("Enter");
   await expect(spans.locator("dt")).toHaveText(["接收到终态"]);
-  await expect(spans.locator("dd")).toHaveText(["1 分 2 秒"]);
+  await expect(spans.locator("dd")).toHaveText(["1 分 2.25 秒"]);
+  await close();
+  await open(4);
+  await spans.locator("summary").press("Enter");
+  await expect(spans.locator("dt")).toHaveText(["接收到开始"]);
+  await expect(spans.locator("dd")).toHaveText(["1 小时 0 分 0.125 秒"]);
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

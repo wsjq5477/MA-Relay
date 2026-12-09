@@ -53,8 +53,8 @@ async function checkTaskStageReceipt(browser,url){
   await open(0);
   const comparisonReadStart=taskReads.length;
   await spans.locator("summary").press("Enter");
-  await expect(spans.locator("dt")).toHaveText(["接收到开始","开始到终态"]);
-  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
+  await expect(spans.locator("dt")).toHaveText(["接收到开始","开始到终态","接收到终态"]);
+  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1.007 秒","1 分 2.257 秒"]);
   const copy=spans.getByRole("button",{name:"复制阶段间隔",exact:true});
   const field=spans.getByRole("textbox",{name:"阶段间隔摘要",exact:true});
   await expect(copy).toBeVisible();
@@ -63,7 +63,7 @@ async function checkTaskStageReceipt(browser,url){
   await expect(timeline.locator('[data-timeline-seq="1"]')).toBeFocused();
   await jump.getByRole("button",{name:"定位开始到终态终点",exact:true}).press("Enter");
   await expect(timeline.locator('[data-timeline-seq="4"]')).toBeFocused();
-  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61007 毫秒","仅根据已记录事件计算，不代表实际运行或计费时长。"].join("\n");
+  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61007 毫秒","接收到终态：62257 毫秒","仅根据已记录事件计算，不代表实际运行或计费时长。"].join("\n");
   const preview=spans.getByRole("button",{name:"查看可复制的阶段间隔",exact:true});
   await preview.press("Enter");
   await expect(field).toHaveValue(expected);
@@ -86,7 +86,7 @@ async function checkTaskStageReceipt(browser,url){
   await timeline.getByRole("combobox",{name:"筛选事件类型",exact:true}).selectOption("outcomes");
   await expect(jump).toHaveCount(0);
   await expect(spans).toContainText("部分端点不在当前筛选或页内");
-  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1 秒"]);
+  await expect(spans.locator("dd")).toHaveText(["1.25 秒","1 分 1.007 秒","1 分 2.257 秒"]);
   await preview.press("Enter");
   await expect(field).toHaveValue(expected);
   assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected]);
@@ -110,7 +110,7 @@ async function checkTaskStageReceipt(browser,url){
   await expandCoverage();await expect(coverage).toContainText("缺少记录");
   await spans.locator("summary").press("Enter");
   await expect(spans.locator("dt")).toHaveText(["接收到终态"]);
-  await expect(spans.locator("dd")).toHaveText(["1 分 2 秒"]);
+  await expect(spans.locator("dd")).toHaveText(["1 分 2.257 秒"]);
   const missingTerminalEvidence=timeline.getByText(
     "当前任务记录为终态，执行记录中缺少终态事件。",
     {exact:true}

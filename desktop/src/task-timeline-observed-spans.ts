@@ -49,11 +49,12 @@ export function timelineIntervalCoverage(events: readonly Event[]): IntervalCove
   const accept = evidence("accepted");
   const begin = evidence("started");
   const end = evidence("terminal");
-  const rows = [
-    interval("接收到开始", accept, begin),
-    interval("开始到终态", begin, end),
-  ];
-  if (begin.kind === "missing") rows.push(interval("接收到终态", accept, end));
+  const toStart = interval("接收到开始", accept, begin);
+  const toTerminal = interval("开始到终态", begin, end);
+  const rows = [toStart, toTerminal];
+  if (begin.kind === "missing" || (toStart.kind === "observed" && toTerminal.kind === "observed")) {
+    rows.push(interval("接收到终态", accept, end));
+  }
   return rows;
 }
 
@@ -65,8 +66,9 @@ export function observedTimelineSpans(events: readonly Event[]): Span[] {
 
 export function formatObservedSpan(millis: number) {
   if (millis < 1000) return millis + " 毫秒";
-  if (millis < 60_000) return (millis / 1000).toFixed(3).replace(/\.?0+$/, "") + " 秒";
-  const seconds = Math.floor(millis / 1000);
-  if (seconds < 3600) return Math.floor(seconds / 60) + " 分 " + seconds % 60 + " 秒";
-  return Math.floor(seconds / 3600) + " 小时 " + Math.floor(seconds / 60) % 60 + " 分";
+  const secondsLabel = ((millis % 60_000) / 1000).toFixed(3).replace(/\.?0+$/, "") + " 秒";
+  const minutes = Math.floor(millis / 60_000);
+  if (minutes === 0) return secondsLabel;
+  if (minutes < 60) return minutes + " 分 " + secondsLabel;
+  return Math.floor(minutes / 60) + " 小时 " + minutes % 60 + " 分 " + secondsLabel;
 }

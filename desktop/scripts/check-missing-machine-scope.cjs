@@ -53,6 +53,6 @@ async function checkMissingMachineScope(browser,origin){
   await search.fill("");
   await expect.poll(()=>page.locator(".inventory-machine").count()).toBeGreaterThan(0);
   assert.deepEqual(unexpected,[]);
- }finally{await page.close()}
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close()}
 }
 module.exports={checkMissingMachineScope};
