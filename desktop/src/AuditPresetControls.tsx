@@ -122,6 +122,7 @@ function DirectoryAuditPresetControls({directory, filters, validScope, scopeLabe
   return <details className="audit-presets" aria-label="审计筛选预设">
     <summary ref={summaryRef}>筛选预设{items.length ? " · " + items.length + " 个" : ""}</summary>
     <p>仅在这台电脑为当前目录保存机器范围和任务状态，不保存搜索内容。预设不会自动应用。</p>
+    <p>缺少可核验的 UTC 覆盖区间时，无法确认某段时间的审计记录是否齐全。空结果也可能来自当前筛选。</p>
     <div className="audit-preset-actions">
       <label>预设名称 <input value={name} maxLength={nameLimit} onChange={event => setName(event.target.value)} /></label>
       <button className="btn small" type="button" disabled={!name.trim()} onClick={save}>保存当前筛选</button>

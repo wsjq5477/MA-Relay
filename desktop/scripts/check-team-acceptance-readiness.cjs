@@ -40,6 +40,10 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       {...item("dependency-unavailable","前置不可定位","waiting"),dependsOn:["dependency-completed","dependency-missing"]},
     ],
     "evidence-ready":[delivery,verification],
+    "evidence-filter":[delivery,verification,{
+      ...verification,workItemId:"evidence-needs-review",title:`补核 ${verification.workItemId}`,
+      round:2,currentReportId:nextReport.reportId,reports:[verificationReport,nextReport],
+    }],
     "evidence-duplicate-source":[delivery,{...delivery,title:"重复原交付"},verification],
     "evidence-wrong-id":[delivery,{...verification,reports:[{...verificationReport,targetArtifactId:"fixture-unrelated"}]}],
     "evidence-wrong-version":[delivery,{
@@ -182,6 +186,31 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(gaps.getByRole("listitem")).toHaveText(["复验报告缺少证据引用。"]);
     await expect(ready).toHaveCount(0);
     await expect(locateArtifact).toHaveCount(0);
+
+    series="evidence-filter";
+    await refresh.press("Enter");
+    const evidenceFilter=board.getByRole("combobox",{name:"按当前复验证据筛选",exact:true});
+    const pendingRow=board.getByRole("article",{name:`任务：补核 ${verification.workItemId}`,exact:true});
+    await expect(pendingRow).toBeVisible();
+    const readsBeforeEvidenceFilter=teamReads.length;
+    await evidenceFilter.focus();
+    await evidenceFilter.selectOption("ready");
+    await expect(evidenceFilter).toBeFocused();
+    await expect(ready).toBeVisible();
+    await expect(pendingRow).toHaveCount(0);
+    await expect(deliveryRow).toHaveCount(0);
+    await evidenceFilter.selectOption("gaps");
+    await expect(pendingRow).toBeVisible();
+    await expect(verificationRow).toHaveCount(0);
+    await search.fill(verification.workItemId);
+    await expect(pendingRow).toHaveCount(0);
+    await locate.press("Enter");
+    await expect(evidenceFilter).toBeFocused();
+    await expect(search).toHaveValue(verification.workItemId);
+    await search.fill("");
+    await evidenceFilter.selectOption("");
+    assert.deepEqual(teamReads.slice(readsBeforeEvidenceFilter),[]);
+
     series="dependency-path";
     await refresh.press("Enter");
     await expect(locateArtifact).toBeVisible();
@@ -202,9 +231,28 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(unavailable.getByRole("button",{name:/^定位首个未验收前置任务：/})).toHaveCount(0);
     await search.fill("");
     await expect(locatePredecessor).toBeVisible();
+    const readsBeforeEvidenceJump=teamReads.length;
+    await evidenceFilter.selectOption("ready");
+    await board.getByText("当前工作依赖总览",{exact:true}).press("Enter");
+    await board.getByRole("region",{name:"共同阻塞任务",exact:true})
+      .getByRole("button",{name:"定位依赖任务：更上游任务 · dependency-leaf",exact:true}).press("Enter");
+    const jump=board.getByRole("region",{name:"依赖任务定位",exact:true});
+    const clearEvidence=jump.getByRole("button",{name:"清除复验证据筛选",exact:true});
+    await expect(clearEvidence).toBeFocused();
+    await clearEvidence.press("Enter");
+    const jumpToTask=jump.getByRole("button",{name:"定位依赖任务",exact:true});
+    await expect(jumpToTask).toBeFocused();
+    await jumpToTask.press("Enter");
+    await expect(board.getByRole("heading",{name:"更上游任务",exact:true})).toBeFocused();
+    assert.deepEqual(teamReads.slice(readsBeforeEvidenceJump),[]);
+    await evidenceFilter.selectOption("ready");
+    await evidenceFilter.focus();
     series="stale";
-    await refresh.press("Enter");
+    await refresh.evaluate(button=>button.click());
     await expect(status).toContainText("无法确认最新验收进度");
+    await expect(evidenceFilter).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await expect(dependencyRow).toBeVisible();
     await expect(locatePredecessor).toHaveCount(0);
     await expect(candidate).toHaveCount(0);
     await expect(gaps).toHaveCount(0);
@@ -212,8 +260,11 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(status.getByRole("list")).toHaveCount(0);
     await expect(locate).toHaveCount(0);
     await expect(followUp).toHaveCount(0);
-    series="all";
+    series="dependency-path";
     await team.getByRole("button",{name:"重试读取",exact:true}).press("Enter");
+    await expect(evidenceFilter).toHaveValue("");
+    series="all";
+    await refresh.press("Enter");
     await expect(status).toContainText("所有任务均已验收，仍需人工核对总工作完成标准。");
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);

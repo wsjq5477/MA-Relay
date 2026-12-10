@@ -1,7 +1,7 @@
 import TeamDependencyOverview from "./TeamDependencyOverview";
 import TeamDependencyPath from "./TeamDependencyPath";
 import TeamAcceptanceReceipt, { teamAcceptanceReceipt } from "./TeamAcceptanceReceipt";
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { TeamContext, TeamWorkItem } from './team-types';
 
@@ -124,9 +124,29 @@ function DependencyEvidence({ references, items }: { references: unknown; items:
 export default function TeamTaskBoard({ context, act, disabled, policyOnly = false, stale = false }: { context: TeamContext; act: Act; disabled: boolean; policyOnly?: boolean; stale?: boolean }) {
   const searchInput = useRef<HTMLInputElement>(null);
   const ownerInput = useRef<HTMLSelectElement>(null);
+  const boardHeading = useRef<HTMLHeadingElement>(null);
+  const evidenceInput = useRef<HTMLSelectElement | null>(null);
+  const restoreEvidenceFocus = useRef(false);
+  const setEvidenceInput = useCallback((element: HTMLSelectElement | null) => {
+    const previous = evidenceInput.current;
+    if (!element && previous && previous.ownerDocument.activeElement === previous) {
+      restoreEvidenceFocus.current = true;
+    }
+    evidenceInput.current = element;
+  }, []);
+  useLayoutEffect(() => {
+    if (!restoreEvidenceFocus.current) return;
+    restoreEvidenceFocus.current = false;
+    if (!evidenceInput.current) (searchInput.current ?? boardHeading.current)?.focus();
+  });
   const [owner, setOwner] = useState({ runId: context.run.runId, id: "" });
   const ownerId = owner.runId === context.run.runId ? owner.id : "";
   if (owner.runId !== context.run.runId) setOwner({ runId: context.run.runId, id: "" });
+  const [evidence, setEvidence] = useState<{ runId: string; value: "ready" | "gaps" } | null>(null);
+  const canReviewEvidence = !stale && !context.acceptance &&
+    context.run.state === "active" && !context.run.paused;
+  const evidenceFilter = canReviewEvidence && evidence?.runId === context.run.runId ? evidence.value : "";
+  if (evidence && !evidenceFilter) setEvidence(null);
   const [followUp, setFollowUp] = useState<string | null>(null);
   const canFilterFollowUp = !stale && !context.acceptance &&
     context.run.state === "active" && Array.isArray(context.workItems) &&
@@ -169,12 +189,10 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const scopedExact = query ? inOwner.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
   const searched = !query ? inOwner : scopedExact.length ? scopedExact : inOwner.filter(item =>
     [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
-  const visibleItems = searched;
   const stateCounts = new Map<string, number>();
   for (const item of items) stateCounts.set(item.state, (stateCounts.get(item.state) ?? 0) + 1);
   const reviewCount = stateCounts.get('review') ?? 0;
   const accepted = stateCounts.get('completed') ?? 0;
-  const firstVisibleReview = visibleItems.find(item => item.state === 'review');
   const otherCount = [...stateCounts].reduce((sum, [id, count]) => Object.hasOwn(states, id) ? sum : sum + count, 0);
   const title = (id: string) => items.find(x => x.workItemId === id)?.title || '历史任务';
   const dependencyItems = new Map<string, TeamWorkItem[]>();
@@ -189,6 +207,24 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     const matches = dependencyItems.get(target.workItemId);
     return !stale && matches?.length === 1 && matches[0] === target;
   };
+
+  const verificationGapsByItem = new Map<TeamWorkItem, string[]>();
+  if (canReviewEvidence) {
+    for (const item of items) {
+      if (item.kind !== "verification" || item.state !== "review" ||
+          item.reports.find(report => report.reportId === item.currentReportId)?.outcome !== "passed") continue;
+      verificationGapsByItem.set(item, isUniqueTarget(item)
+        ? currentVerificationEvidenceGaps(item, dependencyItems)
+        : ["复验任务标识无法唯一对应当前任务。"]);
+    }
+  }
+  const visibleItems = evidenceFilter ? searched.filter(item => {
+    const gaps = verificationGapsByItem.get(item);
+    return gaps !== undefined && (evidenceFilter === "ready" ? gaps.length === 0 : gaps.length > 0);
+  }) : searched;
+  const firstVisibleReview = visibleItems.find(item => item.state === 'review');
+  const ownerHidesReview = ownerId && !inOwner.some(item => item.state === "review");
+  const evidenceHidesReview = !firstVisibleReview && searched.some(item => item.state === "review");
 
   const locateDependency = (target: TeamWorkItem) => {
     if (!isUniqueTarget(target)) return;
@@ -210,8 +246,11 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       }
       return { label: "清除待验收或受阻筛选", run: () => setFollowUp(null) };
     }
-    if (!visibleItems.includes(target)) {
+    if (!searched.includes(target)) {
       return { label: "清除搜索", run: () => updateSearch("") };
+    }
+    if (!visibleItems.includes(target)) {
+      return { label: "清除复验证据筛选", run: () => setEvidence(null) };
     }
     return { label: "定位依赖任务", run: () => locateDependency(target) };
   };
@@ -223,7 +262,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
   const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
   return <section className="team-card team-task-board" aria-label="任务板">
-    <div className="team-row"><h2>任务板与交接</h2><span className="team-meta">{accepted} / {items.length} 项已验收</span></div>
+    <div className="team-row"><h2 ref={boardHeading} tabIndex={-1}>任务板与交接</h2><span className="team-meta">{accepted} / {items.length} 项已验收</span></div>
     <p className="team-meta">主智能体分配，负责人接手和报告；报错与交接通知主智能体。交接保存后，仅用户已授权且支持自动续接的原生成员会由事件激活；其他成员手动执行。每次工作最多 50 项，每项最多 5 轮。</p>
     <section className="team-readiness" aria-label="总工作验收进度">
       <h3>总工作验收进度</h3>
@@ -249,10 +288,14 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         {reviewCount > 0 && !context.acceptance && <>
           <button type="button" className="text-btn" aria-describedby={!firstVisibleReview ? reviewHint : undefined} onClick={() => {
             const heading = firstVisibleReview && taskHeadings.current.get(firstVisibleReview);
-            (heading || (ownerId && !inOwner.some(item => item.state === "review") ? ownerInput.current : searchInput.current))?.focus();
+            const fallback = ownerHidesReview ? ownerInput.current
+              : evidenceHidesReview ? evidenceInput.current : searchInput.current;
+            (heading || fallback)?.focus();
           }}>定位待验收任务</button>
-          {!firstVisibleReview && <p id={reviewHint}>{ownerId && !inOwner.some(item => item.state === "review")
-            ? "当前负责人范围没有待验收任务，请调整负责人筛选。" : "当前搜索隐藏了待验收任务。清除搜索后可定位。"}</p>}
+          {!firstVisibleReview && <p id={reviewHint}>{ownerHidesReview
+            ? "当前负责人范围没有待验收任务，请调整负责人筛选。"
+            : evidenceHidesReview ? "当前复验证据筛选隐藏了待验收任务。"
+            : "当前搜索隐藏了待验收任务。清除搜索后可定位。"}</p>}
         </>}
       </>}
     </section>
@@ -272,9 +315,19 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           </option>)}
         </select>
       </label>
+      {(verificationGapsByItem.size > 0 || evidenceFilter !== "") && <label>按当前复验证据筛选
+        <select ref={setEvidenceInput} value={evidenceFilter} onChange={event => {
+          const value = event.currentTarget.value;
+          setEvidence(value === "ready" || value === "gaps" ? { runId, value } : null);
+        }}>
+          <option value="">全部任务</option>
+          <option value="ready">证据引用齐备</option>
+          <option value="gaps">证据待补齐或核对</option>
+        </select>
+      </label>}
       {ownerId ? <p role="status">{stale ? "工作记录未刷新，暂不确认负责人范围。" : !owners.get(ownerId)
         ? "所选负责人不可确认，未展示对应记录。" : "显示 " + visibleItems.length + " / " + inOwner.length + " 项待验收或受阻任务。"}</p>
-      : (query || followUpOnly) && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + inOwner.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
+      : (query || followUpOnly || evidenceFilter) && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + inOwner.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
     </div>}
     {currentJump && jumpAction && <section aria-label="依赖任务定位">
       <p>{currentJump.target.title} · {currentJump.target.workItemId}
@@ -287,14 +340,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     <TeamDependencyOverview items={items} byId={dependencyItems} stale={stale} onLocate={locateDependency} />
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);
-      const showVerificationReadiness = !stale && active && !context.acceptance &&
-        item.kind === "verification" && item.state === "review" && current?.outcome === "passed";
-      let verificationGaps: string[] | null = null;
-      if (showVerificationReadiness) {
-        verificationGaps = isUniqueTarget(item)
-          ? currentVerificationEvidenceGaps(item, dependencyItems)
-          : ["复验任务标识无法唯一对应当前任务。"];
-      }
+      const verificationGaps = verificationGapsByItem.get(item) ?? null;
       const evidenceSource = verificationGaps?.length === 0 && item.sourceTaskId
         ? dependencyItems.get(item.sourceTaskId)?.[0] : undefined;
       const target = item.kind === 'verification' ? items.find(x => x.workItemId === item.sourceTaskId) : items.find(x => x.sourceTaskId === item.workItemId);

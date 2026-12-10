@@ -149,7 +149,7 @@ export function previewWorkflowRecipe(paste: string) {
   ]);
   requireValid(typeof recipe.schemaVersion === "number" && Number.isInteger(recipe.schemaVersion));
   requireValid(recipe.schemaVersion === 1, "unsupported");
-  id(recipe.id);
+  const recipeId = id(recipe.id);
   string(recipe.name, 160);
   requireValid(string(recipe.version, 64).trim().length > 0);
 
@@ -242,7 +242,7 @@ export function previewWorkflowRecipe(paste: string) {
   }
 
   dataflowEdges.sort((left, right) => left.to - right.to || left.from - right.from);
-  return {
+  const preview = {
     roleBindings: [...roles.values()].map(row=>row.binding),
     roleUsage: [...roles.values()],
     inputChoiceCounts: [...inputs.values()].map(({ choices }) => choices.length),
@@ -254,9 +254,62 @@ export function previewWorkflowRecipe(paste: string) {
     stepShapes,
     dataflowEdges,
   };
+  choiceProjections.set(preview, projectChoices(recipeId, inputs));
+  return preview;
 }
 
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
+
+type ChoiceInput = { ordinal: number; count: number };
+type ChoiceProjection = {
+  identity: string;
+  inputs: Map<string, { input: ChoiceInput; fingerprint: string }>;
+};
+const choiceProjections = new WeakMap<object, Promise<ChoiceProjection | null>>();
+
+async function choiceFingerprint(subtle: SubtleCrypto, value: string | string[]) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const digest = await subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function projectChoices(
+  recipeId: string,
+  inputs: ReadonlyMap<string, { ordinal: number; choices: string[] }>,
+): Promise<ChoiceProjection | null> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return null;
+    const [identity, rows] = await Promise.all([
+      choiceFingerprint(subtle, recipeId),
+      Promise.all(Array.from(inputs, async ([id, { ordinal, choices }]) => {
+        const [key, fingerprint] = await Promise.all([
+          choiceFingerprint(subtle, id),
+          choices.length ? choiceFingerprint(subtle, choices) : "",
+        ]);
+        return [key, { input: { ordinal, count: choices.length }, fingerprint }] as const;
+      })),
+    ]);
+    return { identity, inputs: new Map(rows) };
+  } catch {
+    return null;
+  }
+}
+
+export async function compareWorkflowRecipeChoices(before: Preview, after: Preview) {
+  const [old, next] = await Promise.all([choiceProjections.get(before), choiceProjections.get(after)]);
+  if (!old || !next) return { kind: "unavailable" } as const;
+  if (old.identity !== next.identity) return { kind: "different-definition" } as const;
+
+  const changes: { before: ChoiceInput | undefined; after: ChoiceInput | undefined }[] = [];
+  for (const key of new Set([...old.inputs.keys(), ...next.inputs.keys()])) {
+    const previous = old.inputs.get(key);
+    const current = next.inputs.get(key);
+    if ((previous?.fingerprint ?? "") === (current?.fingerprint ?? "")) continue;
+    changes.push({ before: previous?.input, after: current?.input });
+  }
+  return { kind: "compared", changes } as const;
+}
 
 export function compareWorkflowRecipeDataflow(before: Preview, after: Preview) {
   const sourcePositions = ({ dataflowEdges }: Preview) => new Map<string, number>(

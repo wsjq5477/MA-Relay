@@ -1,5 +1,4 @@
 const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
-const {localManifest}=require('../electron/ssh-install.cjs');
 const root=path.resolve(__dirname,'../..'),desktop=path.join(root,'desktop'),version=require('../package.json').version;
 function hash(file){return createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
 function verifyDesktopWebSocket({asar,app,dependencyDirectory=path.join(desktop,'node_modules/ws'),expectedVersion=require('../package.json').dependencies.ws}){
@@ -11,7 +10,28 @@ function verifyDesktopWebSocket({asar,app,dependencyDirectory=path.join(desktop,
  for(const name of files){let bytes;try{bytes=asar.extractFile(app,path.join('node_modules','ws',...name.split('/')));}catch{throw Error('桌面 WebSocket 运行依赖文件缺失。');}if(createHash('sha256').update(bytes).digest('hex')!==hash(path.join(dependencyDirectory,name)))throw Error('桌面 WebSocket 运行依赖与安装清单不一致。');}
  return {name:'ws',version:actual.version,files:files.length+1,sourceMatches:true,packageMetadataMatches:true};
 }
+async function windowsChecksum([outputDirectory, releaseVersion, target, ...extra]) {
+ const validTarget = target === 'portable' || target === 'installer';
+ if (!outputDirectory || !releaseVersion || /[^0-9A-Za-z.+-]/.test(releaseVersion) || !validTarget || extra.length) {
+  throw Error('用法：--windows-checksum <输出目录> <版本> <portable|installer>');
+ }
+ const suffix = target === 'installer' ? '-Setup' : '';
+ const file = `AgentBridge-${releaseVersion}-Windows-x64${suffix}.exe`;
+ const digest = createHash('sha256');
+ let bytes = 0;
+ for await (const chunk of fs.createReadStream(path.resolve(outputDirectory, file))) {
+  digest.update(chunk);
+  bytes += chunk.length;
+ }
+ return {version: releaseVersion, target, file, bytes, sha256: digest.digest('hex')};
+}
 async function verify(){
+ const [mode, ...args] = process.argv.slice(2);
+ if (mode === '--windows-checksum') {
+  console.log(JSON.stringify(await windowsChecksum(args), null, 2));
+  return;
+ }
+ const {localManifest}=require('../electron/ssh-install.cjs');
  const resources=path.join(desktop,'release/win-unpacked/resources'),{manifest,digest}=localManifest(path.join(resources,'linux-package'));
  const browserBundle=require('./build-browser-extension.cjs').verifyBrowserBundle({directory:path.join(resources,'browser-extension')});
  if(manifest.version!==version)throw Error('Linux 离线包与桌面版本不一致。');
@@ -44,4 +64,4 @@ async function verify(){
  const output=process.env.AGENTBRIDGE_PACKAGE_REPORT?path.resolve(process.env.AGENTBRIDGE_PACKAGE_REPORT):path.join(root,'artifacts/package-check',version,'package.json');fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
 }
 if(require.main===module)verify().catch(error=>{console.error('发布资源校验失败：'+error.message);process.exitCode=1;});
-module.exports={verifyDesktopWebSocket};
+module.exports={verifyDesktopWebSocket,windowsChecksum};

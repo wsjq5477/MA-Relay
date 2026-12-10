@@ -609,6 +609,43 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(newer).not.toContainText(/SECRET-|alpha|beta/);
   await expect(page.locator("#"+submitProbe)).toHaveAttribute("data-submissions","0");
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+
+  const choiceStatus = box.getByRole("status", { name: "选项列表比较", exact: true });
+  const choiceChanges = box.getByRole("list", { name: "选项列表差异", exact: true });
+  const choiceInput = (id, choices) => ({ id: `fixture-${id}`, name: "SECRET-CHOICES", choices });
+  const choiceRecipe = JSON.parse(conditionRecipe(conditionStep, [
+    ...conditionInputs, choiceInput("retired", ["private-old"]),
+  ]));
+  await paste(JSON.stringify(choiceRecipe));
+  await paste(conditionRecipe(conditionStep, [
+    choiceInput("detail", [" alpha ", "beta"]),
+    choiceInput("mode", ["alpha", "gamma"]),
+    choiceInput("added", ["private-new"]),
+  ]), next);
+  await expect(choiceStatus).toHaveText("3 个输入的选项列表有差异。");
+  await expect(choiceChanges.getByRole("listitem")).toHaveText([
+    "选项列表有变化 · 输入 1（2 项） → 输入 2（2 项）",
+    "移除选项列表 · 输入 3（1 项） → 未声明",
+    "新增选项列表 · 未声明 → 输入 3（1 项）",
+  ]);
+  await expect(box).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|alpha|beta|gamma|private-(old|new)/);
+
+  await paste(JSON.stringify({ ...choiceRecipe, version: "2.0.0" }), next);
+  await expect(choiceStatus).toHaveText("选项列表一致。");
+  await expect(choiceChanges).toHaveCount(0);
+  await paste(JSON.stringify({ ...choiceRecipe, id: "fixture-unrelated" }), next);
+  await expect(choiceStatus).toHaveText("工作流定义标识不同，无法比较选项列表。");
+  await expect(choiceChanges).toHaveCount(0);
+
+  await paste(JSON.stringify({
+    ...choiceRecipe, inputs: [{ ...choiceRecipe.inputs[0], default: "alpha" }, ...choiceRecipe.inputs.slice(1)],
+  }), next);
+  await expect(newer.getByRole("status")).toHaveText("新版无法预览：工作流版本或定义用法不受支持。");
+  await expect(choiceStatus).toHaveCount(0);
+  await page.evaluate(() => Object.defineProperty(crypto, "subtle", { configurable: true, value: undefined }));
+  await paste(JSON.stringify(choiceRecipe), next);
+  await expect(choiceStatus).toHaveText("无法比较选项列表。");
+  await expect(choiceChanges).toHaveCount(0);
  });
 }
 async function checkWorkflowFilePreview(browser,url) {

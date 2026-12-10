@@ -1,7 +1,8 @@
 import WorkflowDraftBuilder, { type DraftResult } from "./WorkflowDraftBuilder";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   previewWorkflowRecipe,
+  compareWorkflowRecipeChoices,
   compareWorkflowRecipeDataflow,
   workflowRecipeStarterJson,
   WorkflowRecipeValidationError,
@@ -18,6 +19,35 @@ const starterKinds = Object.keys(outputNames) as StarterKind[];
 type InvalidPane = WorkflowRecipeInvalidReason | "invalid";
 type Pane = Preview | InvalidPane | "reading" | "oversize" | null;
 type Step = Preview["stepShapes"][number];
+
+function ChoiceComparison({ before, after }: { before: Preview; after: Preview }) {
+  const [comparison, setComparison] = useState<Awaited<ReturnType<typeof compareWorkflowRecipeChoices>>>();
+  useEffect(() => {
+    let active = true;
+    void compareWorkflowRecipeChoices(before, after).then(result => {
+      if (active) setComparison(result);
+    });
+    return () => { active = false; };
+  }, [before, after]);
+
+  const changes = comparison?.kind === "compared" ? comparison.changes : [];
+  const displayInput = (input: (typeof changes)[number]["before"]) => input
+    ? `输入 ${input.ordinal}（${input.count ? `${input.count} 项` : "自由文本"}）`
+    : "未声明";
+
+  return <>
+    <p role="status" aria-label="选项列表比较">{comparison === undefined
+      ? "正在比较选项列表。"
+      : comparison.kind === "unavailable" ? "无法比较选项列表。"
+      : comparison.kind === "different-definition" ? "工作流定义标识不同，无法比较选项列表。"
+      : changes.length ? `${changes.length} 个输入的选项列表有差异。` : "选项列表一致。"}</p>
+    {changes.length > 0 && <ul aria-label="选项列表差异">
+      {changes.map(({ before, after }) => <li key={before ? `old-${before.ordinal}` : `new-${after?.ordinal}`}>
+        {`${!before?.count ? "新增选项列表" : !after?.count ? "移除选项列表" : "选项列表有变化"} · ${displayInput(before)} → ${displayInput(after)}`}
+      </li>)}
+    </ul>}
+  </>;
+}
 
 const errorLabels = {
   malformed: "JSON 格式或定义结构无效。",
@@ -299,7 +329,7 @@ export default function WorkflowRecipePreview() {
       <WorkflowDraftBuilder result={draftResult} onResultChange={updateDraftResult} />
     </section>
     <section aria-label="工作流离线预览">
-      <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较对应步骤。不保存原文，不导入或执行。</p>
+      <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较步骤与选项列表。不保存原文，不导入或执行。</p>
       {sides.map(side => {
         const { pane, revision, starter } = panes[side];
         const result = resultOf(pane);
@@ -394,6 +424,9 @@ export default function WorkflowRecipePreview() {
       {!!diff?.length && <ul aria-label="步骤位置差异">
         {diff.map(change => <li key={change}>{change}</li>)}
       </ul>}
+      {old && next && <ChoiceComparison
+        key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next}
+      />}
       {(old || next) && <details>
         <summary>工作流兼容性摘要</summary>
         <CompatibilitySummary key={`${panes.旧版.revision}:${panes.新版.revision}`} old={old} next={next} />
