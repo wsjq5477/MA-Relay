@@ -2,8 +2,7 @@ import { useRef, useState } from 'react';
 
 const maxBytes = 128 * 1024 * 1024;
 const sha = /^[0-9a-f]{64}$/i;
-type Status = 'idle' | 'checking' | 'failed' | 'match' | 'mismatch';
-const messages: Record<Status, string> = {
+const messages = {
   idle: '', checking: '正在本机读取和计算，请稍候。',
   failed: '未算出校验值，请重新选择文件。',
   match: '校验值一致：所选文件和你输入的 SHA-256 匹配。',
@@ -13,7 +12,7 @@ const messages: Record<Status, string> = {
 export default function LocalChecksumVerify() {
   const [expected, setExpected] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [status, setStatus] = useState<Status>('idle');
+  const [message, setMessage] = useState(messages.idle);
   const [busy, setBusy] = useState(false);
   const [computed, setComputed] = useState<{ generation: number; digest: string } | null>(null);
   const [copyStatus,setCopyStatus] = useState('');
@@ -29,7 +28,7 @@ export default function LocalChecksumVerify() {
   }
   function invalidate() {
     generation.current++;
-    setStatus('idle');
+    setMessage(messages.idle);
     setComputed(null);
     setCopyStatus('');
   }
@@ -38,7 +37,7 @@ export default function LocalChecksumVerify() {
       || (kind === 'verify' && !formatValid) || (kind === 'compute' && !!normalized)) return;
     const ticket = ++generation.current;
     inFlight.current = true;
-    setBusy(true);setComputed(null);setCopyStatus('');setStatus('checking');
+    setBusy(true);setComputed(null);setCopyStatus('');setMessage(messages.checking);
     try {
       const bytes = await file.arrayBuffer();
       if (!current(ticket)) return;
@@ -47,12 +46,21 @@ export default function LocalChecksumVerify() {
       const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       if (kind === 'compute') {
         setComputed({ generation: ticket, digest: actual });
-        setStatus('idle');
+        setMessage(messages.idle);
       } else {
-        setStatus(actual === normalized.toLowerCase() ? 'match' : 'mismatch');
+        const expectedDigest = normalized.toLowerCase();
+        if (actual === expectedDigest) {
+          setMessage(messages.match);
+        } else {
+          const firstDifference = [...actual].findIndex((digit, index) => digit !== expectedDigest[index]);
+          const group = Math.floor(firstDifference / 4);
+          const start = group * 4;
+          setMessage(`${messages.mismatch}首处差异在第 ${group + 1} 组（每组 4 位），`
+            + `预期 ${expectedDigest.slice(start, start + 4)}，实际 ${actual.slice(start, start + 4)}。`);
+        }
       }
     } catch {
-      if (current(ticket)) setStatus('failed');
+      if (current(ticket)) setMessage(messages.failed);
     } finally {
       inFlight.current = false;
       if (panel.current?.isConnected) setBusy(false);
@@ -79,7 +87,7 @@ export default function LocalChecksumVerify() {
             onClick={()=>void operation('compute')}>计算 SHA-256</button>}
         </div>
       </form>
-      <p role="status">{messages[status]}</p>
+      <p role="status">{message}</p>
       {computed && <div>
         <label>计算得到的 SHA-256<input ref={digestField} readOnly value={computed.digest}/></label>
         <button type="button" className="btn small" onClick={async event => {

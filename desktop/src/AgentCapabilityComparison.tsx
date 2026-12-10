@@ -132,13 +132,14 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
   const [limit, setLimit] = useState(pageSize);
   const data = useMemo(() => open && !unavailable ? compare(machines, nodes, filter) : null,
     [open, unavailable, machines, nodes, filter]);
-  const goalCounts = goal === null || stale || !data ? null : data.result.reduce<[number, number, number]>((counts, group) => {
+  const goalCounts = goal === null || stale || !data ? null : data.result.reduce<[number, number, number, number]>((counts, group) => {
     for (const row of group.rows) {
       const value = row.facts[goal];
       counts[value === true ? 0 : value === false ? 1 : 2]++;
+      if (value === null && row.missingDeclarations[goal]) counts[3]++;
     }
     return counts;
-  }, [0, 0, 0]);
+  }, [0, 0, 0, 0]);
   const filtered = data?.result.map(group => ({ ...group,
     rows: supportOnly && goal !== null && !stale ? group.rows.filter(row => row.facts[goal] === true) : group.rows
   })).filter(group=>group.rows.length);
@@ -168,7 +169,9 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
           </section>
           {data?.conflicts && <p>有重复的 Agent 记录不一致。冲突项显示为未确认，身份冲突的记录不列出。</p>}
           {!stale && data && <CompareSelectedAgents key={filter} groups={data.result} />}
-          {!count && <p role="status">当前范围没有可对比的 Agent。</p>}
+          {!count && <p role="status">{supportOnly && goalCounts && goalCounts[1] > 0 && goalCounts[3] > 0
+            ? `当前能力目标没有已记录支持的 Agent。已记录不支持 ${goalCounts[1]} · 未确认（缺少能力声明） ${goalCounts[3]}`
+            : "当前范围没有可对比的 Agent。"}</p>}
           {filtered?.map(({ machine, rows }) => {
             if (remaining <= 0) return null;
             const shown = rows.slice(0, remaining);

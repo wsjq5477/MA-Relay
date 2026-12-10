@@ -27,6 +27,8 @@ type Node = {
 type Projection = {
   blockers: { task: TeamWorkItem; affected: number }[];
   issues: ReadonlySet<Issue>;
+  hasCompletedPredecessor: boolean;
+  hasUnavailableReference: boolean;
 };
 
 const maxTasks = 50;
@@ -77,6 +79,9 @@ function project(items: readonly TeamWorkItem[], byId: TaskIndex): Projection {
     return task;
   }
 
+  let hasCompletedPredecessor = false;
+  let hasUnavailableReference = false;
+
   for (const node of nodes.values()) {
     const refs = node.task.dependsOn;
     if (!Array.isArray(refs)) {
@@ -87,8 +92,12 @@ function project(items: readonly TeamWorkItem[], byId: TaskIndex): Projection {
     if (!completed) issues.add("limit");
     for (const ref of refs.slice(0, maxReferencesPerTask)) {
       const task = resolve(ref);
-      if (task?.state === "completed") continue;
+      if (task?.state === "completed") {
+        hasCompletedPredecessor = true;
+        continue;
+      }
       completed = false;
+      if (!task && isTaskId(ref)) hasUnavailableReference = true;
       const prerequisite = task && nodes.get(task);
       if (prerequisite) node.prerequisites.add(prerequisite);
     }
@@ -122,7 +131,7 @@ function project(items: readonly TeamWorkItem[], byId: TaskIndex): Projection {
     .filter(([, affected]) => affected >= 2)
     .map(([task, affected]) => ({ task, affected }))
     .sort((a, b) => b.affected - a.affected);
-  return { blockers, issues };
+  return { blockers, issues, hasCompletedPredecessor, hasUnavailableReference };
 }
 
 export default function TeamDependencyOverview({ items, byId, stale, onLocate }: {
@@ -152,9 +161,13 @@ export default function TeamDependencyOverview({ items, byId, stale, onLocate }:
               aria-label={`定位依赖任务：${task.title} · ${task.workItemId}`}
               onClick={() => onLocate(task)}>定位任务</button>
           </li>
-        )}</ul> : <p>{result.issues.size
-          ? "已核对的范围内未确认共同阻塞任务。"
-          : "当前没有共同阻塞任务。"}</p>}
+        )}</ul> : <>
+          <p>{result.issues.size
+            ? "已核对的范围内未确认共同阻塞任务。"
+            : "当前没有共同阻塞任务。"}</p>
+          {result.hasCompletedPredecessor && <p>已验收的前置任务可在下游任务的依赖明细中查看。</p>}
+          {result.hasUnavailableReference && <p>有前置引用无法核对。可刷新当前工作后再核对。</p>}
+        </>}
       </>}
     </section>
   </details>;

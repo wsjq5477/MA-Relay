@@ -6,6 +6,7 @@ const item=(id,title,state,dependsOn=[])=>({workItemId:id,title,description:"合
 async function checkTeamDependencyEvidence(browser,url){
  const origin=new URL(url).origin,page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const unexpected=[],errors=[];
+ let refreshes=0;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -17,6 +18,7 @@ async function checkTeamDependencyEvidence(browser,url){
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
    if(method==="team.refresh"&&params.runId===run.runId){
+    refreshes++;
     result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:[
       item("accepted","已交付编译产物","completed"),item("wait","等待上板复验","review"),item("unknown","状态未明确的依赖","novel"),
       item("consumer","集成目标","waiting",["wait","missing","accepted","unknown"]),
@@ -36,6 +38,18 @@ async function checkTeamDependencyEvidence(browser,url){
   await expect(rows.nth(2)).toContainText("已交付编译产物");await expect(rows.nth(2)).toContainText("已验收");
   await expect(rows.nth(3)).toContainText("状态未明确的依赖");await expect(rows.nth(3)).toContainText("状态未确认");
   assert.ok(await details.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+
+  const refreshesBeforeOverview=refreshes;
+  const overviewSummary=team.getByText("当前工作依赖总览",{exact:true});
+  await overviewSummary.press("Enter");
+  const overview=team.getByRole("region",{name:"共同阻塞任务",exact:true});
+  await expect(overview.getByText("已验收的前置任务可在下游任务的依赖明细中查看。",{exact:true})).toBeVisible();
+  await expect(overview.getByText("有前置引用无法核对。可刷新当前工作后再核对。",{exact:true})).toBeVisible();
+  await expect(overview.getByRole("button")).toHaveCount(0);
+  await expect(overviewSummary).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(overview).toBeHidden();
+  assert.equal(refreshes,refreshesBeforeOverview);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

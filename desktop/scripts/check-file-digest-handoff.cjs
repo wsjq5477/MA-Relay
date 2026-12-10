@@ -7,7 +7,7 @@ async function checkFileDigestHandoff(browser,url) {
  const d="E:\\Synthetic-Binary-Verify",member={agentId:"checksum-member",entryKey:"checksum-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
  const run={runId:"checksum-run",teamId:"checksum-team",name:"本机校验",goal:"合成目标",acceptance:"条件",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const truth=Buffer.from([0,255,34,3,27]),hash=createHash("sha256").update(truth).digest("hex");
- const mismatchHash=(hash[0]==="0"?"1":"0")+hash.slice(1);
+ const mismatchHash=hash.slice(0,7)+(hash[7]==="0"?"1":"0")+hash.slice(8);
  const malformed="invalid-sha256-fixture";
  const localValues=[hash,mismatchHash,malformed,"synthetic.bin",truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
  const f=(buffer)=>({name:"synthetic.bin",mimeType:"application/octet-stream",buffer});
@@ -69,14 +69,18 @@ async function checkFileDigestHandoff(browser,url) {
   assert.equal(await page.evaluate(()=>window.digestFileReads),0);
   await digest.fill(` ${hash.toUpperCase()} `);
   await verify.press("Enter");
-  await expect(result).toHaveText(/^校验值一致/);
-  await digest.fill(mismatchHash);
+  await expect(result).toHaveText("校验值一致：所选文件和你输入的 SHA-256 匹配。");
+  await digest.fill(mismatchHash.toUpperCase());
   await expect(result).toBeEmpty();
   await verify.press("Enter");
-  await expect(result).toHaveText(/^校验值不一致/);
-  assert.equal(await page.evaluate(()=>window.digestFileReads),2);
+  await expect(result).toHaveText("校验值不一致：请核对文件版本以及校验值来源。"
+   + `首处差异在第 2 组（每组 4 位），预期 ${mismatchHash.slice(4,8)}，实际 ${hash.slice(4,8)}。`);
+  await file.setInputFiles(f(Buffer.from([0,1,2])));
+  await expect(result).toBeEmpty();
   await file.setInputFiles([]);
   await expect(result).toBeEmpty();
+  await expect(verify).toBeDisabled();
+  assert.equal(await page.evaluate(()=>window.digestFileReads),2);
   await digest.fill("");
   await file.setInputFiles(f(truth));
   await expect(output).toHaveCount(0);

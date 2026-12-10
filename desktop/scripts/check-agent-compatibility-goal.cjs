@@ -6,10 +6,11 @@ async function checkAgentCompatibilityGoal(browser,url){
  const base={machineId:machine.machineId,adapter:"codex",online:true,connected:true,executionSupported:true,status:"connected"};
  const nodes=[
   {...base,nodeId:"yes",name:"确认支持",connectionCapabilities:{execution:true,bridgeMcp:true,delegation:true}},
-  {...base,nodeId:"no",name:"确认不支持",connectionCapabilities:{execution:true,delegation:false}},
+  {...base,nodeId:"no",name:"确认不支持",connectionCapabilities:{execution:true,delegation:false,resume:false}},
   {...base,nodeId:"unknown",name:"能力未知"},
   {...base,nodeId:"execution-missing",name:"执行能力缺证据",connectionCapabilities:{bridgeMcp:true,delegation:true}},
  ];
+ nodes.push({...nodes[0],connectionCapabilities:{...nodes[0].connectionCapabilities,resume:true}});
  const unexpected=[],errors=[];let stale=false,reads=0;
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -56,12 +57,22 @@ async function checkAgentCompatibilityGoal(browser,url){
   assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await only.check();
   await expect(card.getByRole("listitem")).toHaveCount(1);
+
+  await select.selectOption("2");
+  const empty=card.getByText("当前能力目标没有已记录支持的 Agent。已记录不支持 1 · 未确认（缺少能力声明） 2",{exact:true});
+  await expect(goal).toContainText("已记录支持 0 · 已记录不支持 1 · 未确认 3");
+  await expect(empty).toHaveCount(0);
+  await only.check();
+  await expect(card.getByRole("listitem")).toHaveCount(0);
+  await expect(empty).toBeVisible();
+
   const before=reads;stale=true;await page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
   await expect.poll(()=>reads).toBeGreaterThan(before);
   await expect(goal).toContainText("不按旧能力筛选");
   await expect(only).toHaveCount(0);
   await expect(card.getByRole("listitem")).toHaveCount(4);
   await expect(card.getByText(missing,{exact:true})).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
   assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
