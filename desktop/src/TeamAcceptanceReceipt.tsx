@@ -28,6 +28,10 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
 }
 
 export default function TeamAcceptanceReceipt({ text }: { text: string }) {
+  return <Receipt key={text} text={text} />;
+}
+
+function Receipt({ text }: { text: string }) {
   const manual = useRef<HTMLDetailsElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);

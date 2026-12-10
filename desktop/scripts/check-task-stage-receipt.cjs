@@ -14,6 +14,7 @@ async function checkTaskStageReceipt(browser,url){
    ["没有开始事件",[accepted,terminal]],
    ["任务记录为终态且缺少终态事件",[accepted],"succeeded",accepted.seq],
    ["任务记录为运行中且缺少终态事件",[accepted],"running",accepted.seq],
+   ["已有开始事件且缺少终态事件",[accepted,begun],"running",begun.seq],
  ];
  const tasks=fixtures.map(([message,events,status="succeeded",lastSeq=5],i)=>({taskId:"observed-fixture-task-"+i,requestId:"observed-fixture-req-"+i,executionId:"fixture-exec-"+i,
    machineId:machine.machineId,message,events,status,updatedAt:end,createdAt:zero,lastSeq}));
@@ -111,6 +112,13 @@ async function checkTaskStageReceipt(browser,url){
   await spans.locator("summary").press("Enter");
   await expect(spans.locator("dt")).toHaveText(["接收到终态"]);
   await expect(spans.locator("dd")).toHaveText(["1 分 2.257 秒"]);
+  await preview.press("Enter");
+  await expect(field).toHaveValue([
+    "已记录的阶段间隔",
+    "接收到终态：62257 毫秒",
+    "未测得的间隔：接收到开始、开始到终态",
+    "仅根据已记录事件计算，不代表实际运行或计费时长。",
+  ].join("\n"));
   const missingTerminalEvidence=timeline.getByText(
     "当前任务记录为终态，执行记录中缺少终态事件。",
     {exact:true}
@@ -132,6 +140,19 @@ async function checkTaskStageReceipt(browser,url){
   await expect(missingTerminalEvidence).toHaveCount(0);
   await expect(timeline.locator('.event[data-timeline-seq="1"]')).toHaveCount(1);
   await expect(spans).toHaveCount(0);
+  await close();
+
+  await open(6);
+  await spans.locator("summary").press("Enter");
+  const partialExpected=[
+    "已记录的阶段间隔",
+    "接收到开始：1250 毫秒",
+    "未测得的间隔：开始到终态、接收到终态",
+    "仅根据已记录事件计算，不代表实际运行或计费时长。",
+  ].join("\n");
+  await page.evaluate(()=>{window.stageClipboardBad=false});
+  await copy.press("Enter");
+  assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected,partialExpected]);
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

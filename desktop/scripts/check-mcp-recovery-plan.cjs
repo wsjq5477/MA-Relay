@@ -7,6 +7,7 @@ async function checkMcpRecoveryPlan(browser, url) {
   const calls = [], unexpected = [], errors = [];
   const priorObservedAt = "2000-01-01T00:00:00.000Z";
   let mode = "healthy", selectedAdapter = null;
+  let recentObservedAt;
   try {
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", async route => {
@@ -35,6 +36,7 @@ async function checkMcpRecoveryPlan(browser, url) {
       if (mode === "blocked") { facts.nativeLoad = "not_loaded"; facts.connection = "disconnected"; facts.tools = "unavailable"; }
       const observations = {
         stale: { freshness: "stale", observedAt: priorObservedAt },
+        "stale-recent": { freshness: "stale", observedAt: recentObservedAt },
         expired: { freshness: "current", observedAt: priorObservedAt },
         "stale-no-time": { freshness: "stale" },
       };
@@ -75,15 +77,21 @@ async function checkMcpRecoveryPlan(browser, url) {
     await change("revoked");
     await expect(plan.getByRole("listitem")).toHaveCount(1);
     await expect(plan.getByRole("listitem").first()).toContainText("核对该连接的授权");
+    recentObservedAt = new Date(Date.now() - 1000).toISOString();
+    const staleStep = "上次原生观测已失效；请在原生客户端重新核对当前目标的加载和握手。";
     const expiredStep = "原生观测已过期；请在原生客户端重新核对加载和握手，不能把旧结果当成当前状态。";
-    for (const next of ["stale", "expired"]) {
+    for (const [next, step, observedAt] of [
+      ["stale-recent", staleStep, recentObservedAt],
+      ["stale", staleStep, priorObservedAt],
+      ["expired", expiredStep, priorObservedAt],
+    ]) {
       await change(next);
-      await expect(plan.getByRole("listitem")).toHaveText([`${expiredStep} 上次观测时间 ${priorObservedAt}。`]);
-      await expect(observationTime).toHaveText(priorObservedAt);
-      await expect(observationTime).toHaveAttribute("datetime", priorObservedAt);
+      await expect(plan.getByRole("listitem")).toHaveText([`${step} 上次观测时间 ${observedAt}。`]);
+      await expect(observationTime).toHaveText(observedAt);
+      await expect(observationTime).toHaveAttribute("datetime", observedAt);
     }
     await change("stale-no-time");
-    await expect(plan.getByRole("listitem")).toHaveText([expiredStep]);
+    await expect(plan.getByRole("listitem")).toHaveText([staleStep]);
     await expect(observationTime).toHaveCount(0);
     await change("unobserved");
     await expect(plan.getByRole("listitem")).toHaveText(["没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。"]);

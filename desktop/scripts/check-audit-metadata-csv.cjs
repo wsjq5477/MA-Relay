@@ -7,8 +7,10 @@ async function checkAuditMetadataCsv(browser,url){
  const other={...machine,machineId:"audit-csv-b",name:"敏感设备乙"};
  const directory="E:\\Synthetic-CSV-fixture";
  const tasks=Array.from({length:55},(_,i)=>({taskId:"task-"+i,requestId:i===0?"=formula,quote\"text":"req-"+i,executionId:"exec-"+i,conversationId:"conv-"+i,machineId:machine.machineId,message:"发布批次 禁止导出私密内容",status:"succeeded",updatedAt:i===1?"invalid-time":i===2?"2032-01-15T09:00:00.000Z":"2032-01-15T08:00:00.000Z"}));
+ const matchingTaskIds=tasks.map(task=>task.taskId).sort();
  tasks.push({...tasks[0],taskId:"not-in-machine-scope",machineId:other.machineId});
  tasks.push({...tasks[2],taskId:"wrong-status",status:"failed"});
+ tasks.push({...tasks[2],taskId:"outside-search-filter",message:"未匹配的合成任务"});
  let outage=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));page.on("download",d=>downloads.push(d.suggestedFilename()));
@@ -42,7 +44,7 @@ async function checkAuditMetadataCsv(browser,url){
   const csv=await fs.readFile(await file.path(),"utf8");
   const lines=csv.split("\r\n");
   assert.equal(lines[0],"task_id,request_id,execution_id,conversation_id,status,updated_at_utc");
-  assert.equal(lines.length,57);
+  assert.equal(lines.at(-1),"");
   assert.match(lines[1],/^"task-2","req-2",/);
   assert.match(lines.at(-2),/^"task-1","req-1",/);
   const literalLine=lines.find(line=>line.startsWith('"task-0",'));
@@ -50,7 +52,8 @@ async function checkAuditMetadataCsv(browser,url){
   assert.equal(cells.length,6);
   assert.ok(cells[1].startsWith("id:"));
   assert.equal(JSON.parse(cells[1].slice(3)),tasks[0].requestId);
-  assert.ok(lines.some(line=>line.startsWith('"task-54",')));
+  const exportedTaskIds=lines.slice(1,-1).map(line=>/^"([^"]+)",/.exec(line)?.[1]);
+  assert.deepEqual(exportedTaskIds.sort(),matchingTaskIds);
   assert.ok(lines.some(line=>line.startsWith('"task-1",')&&line.endsWith(',""')));
   for(const value of ["禁止导出私密内容","敏感设备","invalid-time","wrong-status","not-in-machine-scope",directory])assert.ok(!csv.includes(value),value);
   outage=true;

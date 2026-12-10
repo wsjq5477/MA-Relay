@@ -26,14 +26,17 @@ function stepsFor(status: McpStatus, now: number): Step[] {
     return steps;
   }
   const observedAt = Date.parse(view.observedAt || "");
-  const expired = status.evidence?.observation?.freshness === "stale"
-    || (status.evidence?.observation?.freshness === "current" && Number.isFinite(observedAt) && now >= observedAt && now - observedAt > MCP_OBSERVATION_TTL);
+  const stale = status.evidence?.observation?.freshness === "stale";
+  const expired = status.evidence?.observation?.freshness === "current"
+    && Number.isFinite(observedAt) && now >= observedAt && now - observedAt > MCP_OBSERVATION_TTL;
   if (!view.fresh) steps.push({
     id: "freshness",
     text: expired
       ? "原生观测已过期；请在原生客户端重新核对加载和握手，不能把旧结果当成当前状态。"
-      : "没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。",
-    observedAt: expired && Number.isFinite(observedAt) && observedAt <= now
+      : stale
+        ? "上次原生观测已失效；请在原生客户端重新核对当前目标的加载和握手。"
+        : "没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。",
+    observedAt: (stale || expired) && Number.isFinite(observedAt) && observedAt <= now
       ? new Date(observedAt).toISOString()
       : undefined,
   });

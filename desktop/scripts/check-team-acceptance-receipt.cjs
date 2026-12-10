@@ -64,6 +64,19 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const expected=["小队工作验收摘要","总任务：4","已验收：1","待验收：1","受阻：1","总工作验收记录：已记录"].join("\n");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected]);
     await expect(status).toContainText("fixture private summary only");
+
+    const receipt=status.locator(".team-acceptance-receipt");
+    const receiptFeedback=receipt.getByRole("status");
+    const receiptText=receipt.locator("textarea");
+    await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
+    items[1].state="completed";
+    await refresh.press("Enter");
+    await expect(receiptText).toHaveValue(expected.replace("已验收：1\n待验收：1","已验收：2\n待验收：0"));
+    await expect(receiptFeedback).toHaveCount(0);
+    items[1].state="review";
+    await refresh.press("Enter");
+    await expect(receiptText).toHaveValue(expected);
+
     const materials=team.getByRole("region",{name:"公共材料阅读",exact:true});
     const indexDetails=materials.getByText("当前产物引用（未检查可达性）",{exact:true});
     const currentReference=materials.getByText("当前报告中的产物引用 · 已通过复验",{exact:true});
