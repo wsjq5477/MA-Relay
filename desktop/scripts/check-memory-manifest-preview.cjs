@@ -58,6 +58,7 @@ async function checkMemoryManifestPreview(browser,url){
    await expect(row.getByRole("cell").locator("div")).toHaveText(tools);
   };
 
+  await box.getByRole("button",{name:"选择清单并预览",exact:true}).focus();
   await load(raw.padEnd(4096));
   await expect(status).toContainText("实际安装状态未知");
   await expect(status).toContainText("工具可用性未检测，操作权限未验证");
@@ -66,10 +67,14 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(comparison).not.toContainText(/fixture-memory|1\.2\.3|PRIVATE|private-name/);
   await expect(picked).toContainText("basic-memory-v1");
   await expect(readiness).toHaveCount(0);
-  await disclosure.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(disclosure).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toBeFocused();
   await expect(readiness).toContainText("清单需准备：本地程序、专用配置目录和项目名称。");
   await expect(readiness).toContainText("示例需准备：本地程序和参数列表（最多 16 项）。");
   await expect(box.getByRole("table")).toHaveCount(1);
+  await expect(matrix).toHaveAccessibleName("协议要求的最少工具，清单：Basic Memory 专用接入，示例：可移植适配器接入");
   await expect(matrix.getByRole("row")).toHaveCount(4);
   await expectTools("查找（搜索和读取）", "清单：bm_search、bm_read", "示例：note_search、note_read");
   await expectTools("贡献（写入）", "清单：bm_write", "示例：note_write");
@@ -83,6 +88,7 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(picked).toContainText("basic-memory-v1");
   await expect(status).toContainText("工具可用性未检测，操作权限未验证");
   await expect(readiness).not.toContainText(/示例需准备|note_/);
+  await expect(matrix).toHaveAccessibleName("协议要求的最少工具，清单：Basic Memory 专用接入");
   await expectTools("查找（搜索和读取）", "bm_search、bm_read");
   await expectTools("贡献（写入）", "bm_write");
   await expectTools("移除（删除）", "bm_delete");

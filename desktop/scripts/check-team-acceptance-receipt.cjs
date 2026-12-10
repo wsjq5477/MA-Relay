@@ -25,7 +25,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
   const unexpected=[],errors=[];let series="normal";
   try {
     await page.addInitScript(()=>{ window.teamReceiptCopies=[];window.blockTeamClipboard=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText: async text=>{ if(window.blockTeamClipboard)throw Error("fixture denied");
-        if(window.holdTeamClipboard)await new Promise(resolve=>{window.releaseTeamClipboard=resolve;});
+        if(window.holdTeamClipboard)await new Promise((resolve,reject)=>{
+          window.releaseTeamClipboard=denied=>denied?reject(Error("fixture denied")):resolve();
+        });
         window.teamReceiptCopies.push(text);  }}}); });
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",async route=>{
@@ -74,10 +76,20 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const receiptFeedback=receipt.getByRole("status");
     const receiptText=receipt.locator("textarea");
     await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
+    await page.evaluate(()=>{window.holdTeamClipboard=true;});
+    await copy.press("Enter");
+    await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
     items[1].state="completed";
     await refresh.press("Enter");
     await expect(receiptText).toHaveValue(expected.replace("已验收：1\n待验收：1","已验收：2\n待验收：0"));
+    await page.evaluate(async ()=>{
+      window.releaseTeamClipboard(true);
+      window.holdTeamClipboard=false;
+      delete window.releaseTeamClipboard;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
     await expect(receiptFeedback).toHaveCount(0);
+    await expect(receipt.locator("details")).toHaveJSProperty("open",false);
     items[1].state="review";
     await refresh.press("Enter");
     await expect(receiptText).toHaveValue(expected);

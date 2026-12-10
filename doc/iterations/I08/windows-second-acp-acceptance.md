@@ -29,3 +29,12 @@ Hermes Gateway 确认可归属的原轮次失败后，以 `-32603` 和 `error.da
 使用隔离 Hermes Profile 固定本地 Ollama 的窗口配置。Ollama 日志显示这轮短任务实际使用 40,960 token 窗口，Hermes 测试 Profile 显式配置 `model.ollama_num_ctx=65536`。本轮结果限于短任务与原生会话控制。日常使用请保持 Hermes 配置与实际运行窗口一致。
 
 本轮没有验证 Hermes ACP 工具权限、结构化输入、跨机或热升级。证据保存在 D 盘隔离验收目录，原请求 ID 和原生账号资料留在本机。生产前端截图另见[接入配置与执行审计](desktop-workbench-20261124.md)。
+
+## Windows x64 安装包复验清单
+
+以下事项待复验。上文的 Hermes 实测使用的是 2026-11-24 的 AgentBridge 开发版。
+
+- [ ] 确认范围是否包含安装、启动和真实 Hermes ACP 会话。分别记录各场景的结果和本地证据位置，未执行的场景标为「未测」。
+- [ ] 记录源码提交、AgentBridge 版本、Windows 版本和架构。确认所需依赖已在本地就绪，源码、临时目录、缓存、产物和日志均位于非 C 盘。
+- [ ] 从仓库根目录运行 `powershell -File scripts/build-local-exe.ps1 -Installer`。记录日期、退出码和日志位置，核对包内 ACP worker 及其运行依赖，记录实际安装包的文件名、字节数和 SHA-256。
+- [ ] 从仓库根目录运行 `node --test desktop/tests/windows-checksum.test.cjs` 并记录结果。该 fixture 用模拟字节流校验安装包文件名、字节数和 SHA-256 的报告值。

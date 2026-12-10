@@ -703,6 +703,19 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste(JSON.stringify({ ...choiceRecipe, version: "2.0.0" }), next);
   await expect(choiceStatus).toHaveText("选项列表一致。");
   await expect(choiceChanges).toHaveCount(0);
+
+  const [mode, detail, ...otherInputs] = choiceRecipe.inputs;
+  await paste(JSON.stringify({
+    ...choiceRecipe,
+    inputs: [mode, { ...detail, choices: [...detail.choices].reverse() }, ...otherInputs],
+  }), next);
+  await expect(difference).toHaveText("所比较的步骤结构一致。");
+  await expect(choiceStatus).toHaveText("1 个输入的选项列表有差异。");
+  await expect(choiceChanges.getByRole("listitem")).toHaveText([
+    "选项列表有变化 · 输入 2（2 项） → 输入 2（2 项）",
+  ]);
+  await expect(box).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|alpha|beta|private-old/);
+
   await paste(JSON.stringify({ ...choiceRecipe, id: "fixture-unrelated" }), next);
   await expect(choiceStatus).toHaveText("工作流定义标识不同，无法比较选项列表。");
   await expect(choiceChanges).toHaveCount(0);

@@ -206,7 +206,11 @@ export default function MemoryManifestPreview() {
             <p>所声明的协议要求本地 MCP stdio。</p>
             <p>清单需准备：{requirements.fields}。</p>
             {exampleRequirements && <p>示例需准备：{exampleRequirements.fields}。</p>}
-            <table>
+            <table
+              aria-label={exampleRequirements
+                ? `协议要求的最少工具，清单：${protocolRoles[preview.protocol]}，示例：${protocolRoles[exampleProtocol]}`
+                : `协议要求的最少工具，清单：${protocolRoles[preview.protocol]}`}
+            >
               <thead>
                 <tr><th scope="col">用途</th><th scope="col">协议要求的最少工具</th></tr>
               </thead>
