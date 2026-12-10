@@ -16,6 +16,7 @@ async function checkConversationTurnFinder(browser,url){
       result:{message:"回执："+m.machineId+" / "+turn},updatedAt:"2031-01-01T01:00:00.000Z"};
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
+ first.items[25].turn=25;
  const conversations=[first,second];
  const listed=conversations.map(({items,...row})=>row);
  try{
@@ -43,6 +44,8 @@ async function checkConversationTurnFinder(browser,url){
   await expect(turns).toHaveCount(118);
   await finder.locator("summary").press("Enter");
   const input=finder.getByRole("searchbox",{name:"搜索当前会话文字",exact:true});
+  const scope=finder.getByText(/^仅搜索已加载内容。/);
+  await expect(scope).toContainText(/已加载轮次 1–25、27–118。.*已加载编号之间有间隔。/);
   assert.ok(reads.length>0);
   assert.ok(reads.every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id));
   const readsBeforeSearch=reads.slice();
@@ -52,7 +55,7 @@ async function checkConversationTurnFinder(browser,url){
   await expect(input).toBeFocused();
   const status=finder.getByRole("status");
   await expect(status).toContainText("27 条可定位，1 条匹配无法唯一定位");
-  await expect(status).toContainText("当前显示第 1 至 25 条可定位结果");
+  await expect(status).toContainText("当前显示第 1 至 25 条匹配结果");
   const navigation=finder.getByRole("group",{name:"匹配轮次分页",exact:true});
   const previous=navigation.getByRole("button",{name:"上一页",exact:true});
   const next=navigation.getByRole("button",{name:"下一页",exact:true});
@@ -61,7 +64,8 @@ async function checkConversationTurnFinder(browser,url){
   await expect(next).toBeFocused();
   await expect(next).toHaveAttribute("aria-disabled","true");
   await expect(result).toHaveText(["第 117 轮 · 记录 117 · 问题","第 118 轮 · 记录 118 · 问题"]);
-  await expect(status).toContainText("当前显示第 26 至 27 条可定位结果");
+  await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
+  await expect(finder.getByRole("listitem").first()).toHaveText("第 25 轮 · 记录 26 · 问题 · 无法唯一定位");
   for(const control of [previous,next,result.first(),result.last()]){
    const bounds=await control.evaluate(element=>{
     const {left,right}=element.getBoundingClientRect();
@@ -77,7 +81,7 @@ async function checkConversationTurnFinder(browser,url){
   await expect(turns.nth(116)).toContainText("回执：turn-finder-a / 117");
   await page.keyboard.press("Escape");
   await expect(result.first()).toBeFocused();
-  await expect(status).toContainText("当前显示第 26 至 27 条可定位结果");
+  await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
   await page.keyboard.press("Tab");
   await expect(result.last()).toBeFocused();
   await page.keyboard.press("Enter");
@@ -87,7 +91,7 @@ async function checkConversationTurnFinder(browser,url){
   await expect(result.last()).toBeFocused();
   await expect(result.last()).toBeInViewport();
   await expect(input).toHaveValue(" 同一条关键词 ");
-  await expect(status).toContainText("当前显示第 26 至 27 条可定位结果");
+  await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
   await previous.press("Enter");
   await expect(result).toHaveCount(25);
   await result.first().press("Enter");
@@ -96,6 +100,7 @@ async function checkConversationTurnFinder(browser,url){
   await input.fill("turn-finder-a / 26");
   await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
   await expect(result).toHaveCount(0);
+  await expect(finder.getByRole("listitem")).toHaveText("第 25 轮 · 记录 26 · 回答 · 无法唯一定位");
   await input.fill("不存在的关键词");
   await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);
@@ -111,6 +116,7 @@ async function checkConversationTurnFinder(browser,url){
   await expect(turns.first()).toBeFocused();
   await finder.locator("summary").press("Enter");
   await expect(input).toHaveValue("");
+  await expect(scope).toContainText(/已加载轮次 1–2。.*已加载编号之间无间隔。/);
   await input.fill("同一条关键词");
   await expect(navigation).toHaveCount(0);
   await result.first().press("Enter");

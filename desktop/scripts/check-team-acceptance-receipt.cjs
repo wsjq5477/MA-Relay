@@ -71,6 +71,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const openMaterials=materials.getByRole("button",{name:"打开材料索引",exact:true});
     const checklist=materials.getByRole("region",{name:"本次工作复核清单",exact:true});
     const criterion=checklist.getByRole("checkbox",{name:"已对照本次完成标准",exact:true});
+    const reviewCopy=checklist.getByRole("button",{name:"复制复核摘要",exact:true});
     await openMaterials.press("Enter");
     await indexDetails.press("Enter");
     await expect(currentReference).toBeVisible();
@@ -80,21 +81,40 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(checklist.getByText(run.acceptance,{exact:true})).toBeVisible();
     await criterion.check();
     await expect(criterion).toBeChecked();
+    const expectedReview="当前报告与所读索引一致的产物引用：1 条\n复核清单勾选：1/4";
+    await reviewCopy.press("Enter");
+    await expect(checklist.getByRole("status")).toHaveText("已复制复核摘要。");
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedReview]);
+
+    run.revision++;
+    await refresh.press("Enter");
+    await expect(reviewCopy).toBeVisible();
+    await expect(criterion).not.toBeChecked();
+    await expect(checklist.getByRole("status")).toHaveCount(0);
+    await page.evaluate(()=>{window.holdTeamClipboard=true;});
+    await reviewCopy.press("Enter");
+    await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
 
     series="stale";
     await refresh.press("Enter");
     await expect(checklist.getByRole("status")).toHaveText("当前工作记录未确认，请刷新工作后继续复核。");
     await expect(checklist.getByRole("checkbox")).toHaveCount(0);
+    await expect(reviewCopy).toHaveCount(0);
     await expect(checklist).not.toContainText(currentArtifact.reference);
     series="valid";
     await refresh.press("Enter");
     await expect(checklist).toContainText(currentArtifact.reference);
     await expect(criterion).not.toBeChecked();
+    await page.evaluate(()=>{window.releaseTeamClipboard();window.holdTeamClipboard=false;delete window.releaseTeamClipboard;});
+    const expectedResetReview="当前报告与所读索引一致的产物引用：1 条\n复核清单勾选：0/4";
+    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies)).toEqual([expected,expectedReview,expectedResetReview]);
+    await expect(checklist.getByRole("status")).toHaveCount(0);
 
     artifacts=[artifactRow(priorArtifact)];
     await refreshMaterials.press("Enter");
     await expect(materials.getByText("查看来源 · 已通过复验",{exact:true})).toHaveCount(1);
     await expect(currentReference).toHaveCount(0);
+    await expect(reviewCopy).toHaveCount(0);
     await expect(checklist).toContainText("缺少可核对引用的交付任务：已通过复验");
     await expect(checklist).not.toContainText(priorArtifact.reference);
 
@@ -116,6 +136,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(materials).toContainText("索引中的产物引用：0 条（未检查文件可达性）");
     await expect(indexDetails).toHaveCount(0);
     await expect(currentReference).toHaveCount(0);
+    await expect(reviewCopy).toHaveCount(0);
     await page.evaluate(()=>{window.blockTeamClipboard=true});
     await copy.press("Enter");
     const box=status.getByRole("textbox",{name:"小队验收摘要文本",exact:true});
@@ -138,10 +159,10 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(copy).toHaveCount(0);
     await expect(box).toHaveCount(0);
     await page.evaluate(()=>{window.releaseTeamClipboard();window.holdTeamClipboard=false;});
-    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies.length)).toBe(2);
+    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies.length)).toBe(4);
     await expect(status).not.toContainText("已复制小队验收摘要");
     await expect(box).toHaveCount(0);
-    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expected]);
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedReview,expectedResetReview,expected]);
 
     series="valid";
     artifacts=[artifactRow(currentArtifact)];
@@ -163,6 +184,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await refreshMaterials.press("Enter");
     await expect(checklist.getByText(otherRun.acceptance,{exact:true})).toBeVisible();
     await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：0 条");
+    await expect(reviewCopy).toHaveCount(0);
     await expect(checklist.getByText(run.acceptance,{exact:true})).toHaveCount(0);
     await expect(checklist).not.toContainText(currentArtifact.reference);
     await expect(criterion).not.toBeChecked();

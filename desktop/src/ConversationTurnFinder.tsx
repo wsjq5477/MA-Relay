@@ -52,25 +52,46 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     };
   }, []);
 
+  const loaded = useMemo(() => {
+    const unique = new Set<number>();
+    let unknown = 0;
+    const ordinals = records.map(({ turn }) => {
+      if (typeof turn === "number" && Number.isSafeInteger(turn) && turn > 0) {
+        unique.add(turn);
+        return turn;
+      }
+      unknown++;
+      return null;
+    });
+    const ranges: Array<{ first: number; last: number }> = [];
+    for (const turn of [...unique].sort((a, b) => a - b)) {
+      const previous = ranges.at(-1);
+      if (previous && turn === previous.last + 1) previous.last = turn;
+      else ranges.push({ first: turn, last: turn });
+    }
+    return { ordinals, ranges, unknown };
+  }, [records]);
+
   const needle = input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
     if (!needle) return { rows: [], unavailable: 0 };
     const ids = records.map(turnRecordId);
     const count = new Map<string, number>();
     for (const id of ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
-    const rows: Array<{ id: string; position: number; turn: number; text: string }> = [];
+    const rows: Array<{ id: string | null; position: number; turn: number | null; text: string }> = [];
     let unavailable = 0;
     records.forEach((task, index) => {
       const question = (task.message ?? "").toLocaleLowerCase().includes(needle);
       const answer = (renderedTurnAnswer(task, adapter) ?? "").toLocaleLowerCase().includes(needle);
       if (!question && !answer) return;
-      const id = ids[index];
-      if (!id || count.get(id) !== 1) { unavailable++; return; }
-      rows.push({ id, position: index + 1, turn: task.turn || 1,
+      const candidate = ids[index];
+      const id = candidate && count.get(candidate) === 1 ? candidate : null;
+      if (!id) unavailable++;
+      rows.push({ id, position: index + 1, turn: loaded.ordinals[index] ?? null,
         text: question && answer ? "问题与回答" : question ? "问题" : "回答" });
     });
     return { rows, unavailable };
-  }, [records, adapter, needle]);
+  }, [records, adapter, needle, loaded]);
   const pageSize = 25;
   const lastPage = Math.max(0, Math.ceil(results.rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
@@ -92,7 +113,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   return <details className="conversation-turn-finder">
     <summary>查找本会话轮次</summary>
     <label htmlFor={listId}>搜索当前会话文字</label>
-    <input id={listId} type="search" maxLength={120} value={input}
+    <input id={listId} type="search" maxLength={120} value={input} aria-describedby={listId + "-scope"}
       onChange={event => {
         returnPoint.current = null;
         setInput(event.currentTarget.value);
@@ -100,15 +121,22 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         setFailed(false);
       }}
       placeholder="问题或回答中的词" />
+    <p id={listId + "-scope"}>
+      仅搜索已加载内容。
+      {loaded.ranges.length > 0
+        ? `已加载轮次 ${loaded.ranges.map(({ first, last }) => first === last ? first : `${first}–${last}`).join("、")}。`
+        : "暂无可确认的轮次编号。"}
+      {loaded.ranges.length > 0 && (loaded.ranges.length > 1 ? "已加载编号之间有间隔。" : "已加载编号之间无间隔。")}
+      {loaded.unknown > 0 && `${loaded.unknown} 条已加载记录的轮次编号未知。`}
+    </p>
     <p role="status">
-      {!needle && "仅搜索当前已显示的会话内容，不隐藏任何轮次。"}
-      {needle && (results.rows.length || results.unavailable
-        ? `已加载内容中 ${results.rows.length} 条可定位`
+      {needle && (results.rows.length
+        ? `已加载内容中 ${results.rows.length - results.unavailable} 条可定位`
         : "已加载内容中没有匹配。")}
       {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
-      {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条可定位结果。`}
+      {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条匹配结果。`}
       {failed && " 原轮次已变化，请重新选择。"}
-      {shown.length > 0 && " 定位后按 Esc 返回该搜索结果。"}
+      {shown.some(result => result.id !== null) && " 定位后按 Esc 返回该搜索结果。"}
     </p>
     {lastPage > 0 && <div role="group" aria-label="匹配轮次分页">
       <button type="button" className="text-btn" aria-disabled={currentPage === 0}
@@ -120,10 +148,15 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         下一页
       </button>
     </div>}
-    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(result => <li key={result.id}>
-      <button type="button" className="text-btn" onClick={event => locateResult(result.id, event.currentTarget)}>
-        第 {result.turn} 轮 · 记录 {result.position} · {result.text}
-      </button>
-    </li>)}</ul>}
+    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, text }) => {
+      const ordinal = turn === null ? "轮次编号未知" : `第 ${turn} 轮`;
+      const label = `${ordinal} · 记录 ${position} · ${text}`;
+      return <li key={id ?? position}>
+        {id === null ? <span>{label} · 无法唯一定位</span>
+          : <button type="button" className="text-btn" onClick={event => locateResult(id, event.currentTarget)}>
+            {label}
+          </button>}
+      </li>;
+    })}</ul>}
   </details>;
 }

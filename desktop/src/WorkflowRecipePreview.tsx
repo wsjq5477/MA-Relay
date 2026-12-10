@@ -214,10 +214,18 @@ function rehearsalStatus(
 
 function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview }) {
   const [selected, setSelected] = useState<Selection>({});
+  const missingInputs = [...new Set(
+    preview.stepConditions.flatMap(condition =>
+      condition && selected[condition.input] === undefined ? [condition.input] : [],
+    ),
+  )].sort((left, right) => left - right);
 
   return <details><summary>预演条件分支</summary><section aria-label={`${side}条件预演`}>
 
     <p>仅判断声明的选项是否匹配，不执行，不判断依赖或产物是否可用。</p>
+    <div aria-live="polite">{missingInputs.length > 0 &&
+      `请为${missingInputs.map(input => `输入 ${input}`).join("、")} 选择选项，以判断待定分支。`
+    }</div>
     {preview.inputChoiceCounts.map((count, index) => {
       if (count === 0) return null;
       const input = index + 1;

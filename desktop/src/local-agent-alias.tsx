@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 type Identity = { machineId: string; nodeId: string };
 type AliasRow = Identity & { label: string };
@@ -68,20 +68,28 @@ export function LocalAgentAliasEditor({ label, disabled, save }: {
   label: string; disabled: boolean; save: (input: string) => string;
 }) {
   const control = useId();
+  const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(label);
   const [saved, setSaved] = useState(label);
   const [notice, setNotice] = useState("");
   if (saved !== label) {
     setSaved(label); setDraft(label);
   }
+  function submit(text: string) {
+    input.current?.focus();
+    setNotice(save(text));
+  }
   return <details className="inventory-alias-editor">
     <summary>本机别名</summary>
     <label htmlFor={control}>只在此工作区显示</label>
-    <input id={control} value={draft} type="text" maxLength={maxLabel} readOnly={disabled}
+    <input ref={input} id={control} value={draft} type="text" maxLength={maxLabel} readOnly={disabled}
       onChange={event => {setDraft(event.currentTarget.value);setNotice("");}} />
-    <button type="button" disabled={disabled || draft.trim() === label} onClick={() => setNotice(save(draft))}>
-      {draft.trim() ? "保存别名" : "清除别名"}
+    <button type="button" disabled={disabled || !draft.trim() || draft.trim() === label} onClick={() => submit(draft)}>
+      保存别名
     </button>
+    {label && <button type="button" disabled={disabled} onClick={() => submit("")}>
+      清除别名
+    </button>}
     {notice && <p role="status">{notice}</p>}
   </details>;
 }

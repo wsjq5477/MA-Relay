@@ -560,6 +560,47 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(changedSteps).toHaveCount(0);
   await expect(box).not.toContainText(/SECRET-|fixture-|alpha|beta|gamma|delta/);
 
+  await paste(JSON.stringify({
+    ...draft,
+    inputs: [
+      conditionInputs[0],
+      { id: "fixture-notes", name: "SECRET-NOTES" },
+      conditionInputs[1],
+      { id: "fixture-unused", name: "SECRET-UNUSED", choices: ["gamma", "delta"] },
+    ],
+    steps: [
+      ...draft.steps.slice(0, -1),
+      { ...conditionStep, when: { input: "fixture-detail", equals: "beta" } },
+      { ...conditionStep, id: "first-branch" },
+      { ...conditionStep, id: "second-branch", when: { input: "fixture-mode", equals: "beta" } },
+    ],
+  }), next);
+  await newer.getByText("预演条件分支", { exact: true }).press("Enter");
+  const missingChoices = newRehearsal.locator("div[aria-live]");
+  const branchSteps = newRehearsal.getByRole("listitem");
+  const detailPicker = newRehearsal.getByRole("combobox", { name: "输入 3", exact: true });
+  await expect(missingChoices).toHaveText("请为输入 1、输入 3 选择选项，以判断待定分支。");
+  await expect(branchSteps).toHaveText([
+    "第 1 步 · 条件符合", "第 2 步 · 条件符合", "第 3 步 · 条件符合", "第 4 步 · 条件符合",
+    "第 5 步 · 待定", "第 6 步 · 待定", "第 7 步 · 待定",
+  ]);
+  await newPicker.selectOption("1");
+  await expect(missingChoices).toHaveText("请为输入 3 选择选项，以判断待定分支。");
+  await expect(branchSteps.nth(4)).toHaveText("第 5 步 · 待定");
+  await expect(branchSteps.nth(5)).toHaveText("第 6 步 · 条件符合");
+  await expect(branchSteps.nth(6)).toHaveText("第 7 步 · 条件未满足");
+  await detailPicker.selectOption("2");
+  await expect(branchSteps.nth(4)).toHaveText("第 5 步 · 条件符合");
+  await expect(missingChoices).toBeEmpty();
+  await newPicker.selectOption("");
+  await expect(missingChoices).toHaveText("请为输入 1 选择选项，以判断待定分支。");
+  await expect(branchSteps.nth(4)).toHaveText("第 5 步 · 条件符合");
+  await expect(branchSteps.nth(5)).toHaveText("第 6 步 · 待定");
+  await expect(branchSteps.nth(6)).toHaveText("第 7 步 · 待定");
+  await expect(oldPicker).toHaveValue("1");
+  await expect(difference).toHaveText("3 个步骤位置有差异。");
+  await expect(newRehearsal).not.toContainText(/SECRET-|fixture-|alpha|beta|gamma|delta/);
+
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");
   await box.getByRole("button",{name:"清空旧版",exact:true}).press("Enter");
   await expect(box.getByRole("status")).toHaveCount(0);

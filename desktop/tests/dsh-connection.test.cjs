@@ -6,6 +6,9 @@ const {scanTools} = require('../electron/tool-discovery.cjs');
 const {outcome} = require('../electron/dsh-worker.cjs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function wait(fn) {for(let i = 0; i < 150; i++) {const r = await fn(); if(r) return r; await sleep(40);} throw Error('DSH fixture timeout');}
+function sessionPage(sessions, args) {
+  return {records: sessions.get(args.address.sessionId).map(event => ({type: 'event', event})), hasMore: false};
+}
 async function fixture(t, adapter = 'dsh-web', authStatus = 303) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-dsh-web-'));
   const sessions = new Map(), calls = []; let seq = 0, hold = false, drop = false;
@@ -25,7 +28,7 @@ async function fixture(t, adapter = 'dsh-web', authStatus = 303) {
     if(method === 'session/list') value = {items: [...sessions.keys()].map(sessionId => ({sessionId}))};
     if(method === 'session/create') { const sessionId = 'session-' + sessions.size; sessions.set(sessionId, []); value = {sessionId}; }
     if(method === 'session/projections') value = {kind:'sequenced', asOfSeq: seq, values:{}};
-    if(method === 'session/page') value = {records:sessions.get(args.address.sessionId).map(event=>({type:'event',event})), hasMore:false};
+    if(method === 'session/page') value = sessionPage(sessions, args);
     if(method === 'session/prompt') {
       const turn = sessions.get(args.sessionId).filter(e => e.type === 'turn/start').length + 1;
       add(args.sessionId, 'turn/start', {turn});add(args.sessionId, 'user/message', {source:{kind:'user', rpcId:args.requestId}, content:args.content});
@@ -55,6 +58,70 @@ async function fixture(t, adapter = 'dsh-web', authStatus = 303) {
   });
   return {directory, host, agent, calls, item, url, sessions, finish, hold:()=>{hold=true;}, drop:()=>{drop=true;}};
 }
+
+test('DSH retries reading the original session after temporary unavailability', async t => {
+  const origin = 'https://dsh.test';
+  const executable = 'synthetic-dsh-connection.json';
+  const sessionId = 'session-original';
+  const requestId = 'request-original';
+  const events = [
+    {seq: 1, type: 'turn/start', data: {turn: 1}},
+    {seq: 2, type: 'user/message', data: {source: {kind: 'user', rpcId: 'earlier-request'}}},
+    {seq: 3, type: 'turn/end', data: {turn: 1, reason: {kind: 'completed'}}},
+    {seq: 4, type: 'turn/start', data: {turn: 2}},
+    {seq: 5, type: 'user/message', data: {source: {kind: 'user', rpcId: requestId}}},
+  ];
+  const sessions = new Map([[sessionId, events]]);
+  const pageReads = [];
+  let unavailable = false;
+
+  t.mock.method(fs, 'readFileSync', (file, encoding) => {
+    assert.equal(file, executable);
+    assert.equal(encoding, 'utf8');
+    return JSON.stringify({adapter: 'dsh-web', origin, token: 'synthetic-token'});
+  });
+  const fetchDsh = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url.origin, origin);
+    if (url.pathname === '/') {
+      assert.equal(url.search, '?token=synthetic-token');
+      assert.equal(options.redirect, 'manual');
+      if (unavailable) throw new TypeError('synthetic DSH outage');
+      return new Response(null, {status: 303, headers: {'set-cookie': 'dsh-test=allowed; HttpOnly'}});
+    }
+
+    assert.equal(url.pathname, '/api/session/page');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.cookie, 'dsh-test=allowed');
+    assert.equal(options.headers.origin, origin);
+    const {rpcId, method, payload} = JSON.parse(options.body);
+    assert.equal(method, 'session/page');
+    const args = payload.args.request;
+    pageReads.push(args);
+    return Response.json({type: 'server-response', rpcId, result: {ok: true, value: sessionPage(sessions, args)}});
+  });
+
+  const readOriginal = async () => {
+    const connection = await client(executable, origin);
+    const page = await connection.rpc('session/page', {address: {sessionId}});
+    return outcome(page.records.map(record => record.event), requestId, 3);
+  };
+  assert.equal((await readOriginal()).reason, undefined);
+
+  unavailable = true;
+  await assert.rejects(readOriginal(), {code: 'DSH_OFFLINE'});
+  assert.equal(fetchDsh.mock.callCount(), 3);
+  assert.deepEqual(pageReads, [{address: {sessionId}}]);
+
+  events.push(
+    {seq: 6, type: 'assistant/message', data: {turn: 2, message: {content: [{type: 'text', text: 'original reply'}]}}},
+    {seq: 7, type: 'turn/end', data: {turn: 2, reason: {kind: 'completed'}}},
+  );
+  unavailable = false;
+  assert.ok((await readOriginal()).reason, 'the original turn must settle after reconnect');
+  assert.equal(fetchDsh.mock.callCount(), 5);
+  assert.deepEqual(pageReads, [{address: {sessionId}}, {address: {sessionId}}]);
+});
+
 for(const adapter of ['dsh-desktop', 'dsh-web']) test(adapter + ' authenticates, discovers, runs and continues the original Session without configuration overrides or duplicate prompts', async t => {
   const f = await fixture(t, adapter);
   const found = await scanTools({home:f.directory,environment:{PATH:''},candidates:{claude:[],codex:[],opencode:[],hermes:[],pi:[],dsh:[]}});

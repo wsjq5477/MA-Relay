@@ -169,6 +169,11 @@ export default function MachineInventory(props: Props) {
     return !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1
       ? aliases.labels.get(localAgentAliasKey(node)) || "" : "";
   }
+  function showAliasEditor(node: AgentNode) {
+    return !located && aliases.readable && !node.supersededBy &&
+      pairCounts.get(favoriteKey(node)) === 1;
+  }
+  const [aliasEditMatch, setAliasEditMatch] = useState<{ scope: string; key: string } | null>(null);
   const locationRef = useRef<HTMLElement>(null);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const effectiveAttention = !located && attentionOnly;
@@ -230,6 +235,8 @@ export default function MachineInventory(props: Props) {
   const query = search.toLocaleLowerCase();
   const [, identifierPrefix, identifier] = /^(machine-id|agent-id):\s*(.*)$/i.exec(search) ?? [];
   const identifierKind = identifierPrefix?.toLowerCase();
+  const aliasEditScope = JSON.stringify([revealKey, query, effectiveAttention]);
+  useEffect(() => { setAliasEditMatch(null); }, [aliasEditScope]);
   const machines = useMemo(
     () => props.machines.filter((machine) => !machine.removed),
     [props.machines],
@@ -314,6 +321,8 @@ export default function MachineInventory(props: Props) {
           if (identifierKind) {
             return identifierKind === "agent-id" && node.nodeId === identifier;
           }
+          if (aliasEditMatch?.scope === aliasEditScope &&
+              aliasEditMatch.key === localAgentAliasKey(node) && showAliasEditor(node)) return true;
           return [node.name, aliasFor(node), adapter.id, adapter.label, node.version, node.executable]
             .some((value) => value?.toLocaleLowerCase().includes(query));
         })
@@ -394,7 +403,7 @@ export default function MachineInventory(props: Props) {
           return;
         }
         const button = (event.target as Element).closest("button");
-        if (button && !button.disabled)
+        if (button && !button.disabled && !button.closest(".inventory-alias-editor"))
           button.closest("details.inventory-menu")?.removeAttribute("open");
       }}
     >
@@ -692,6 +701,8 @@ export default function MachineInventory(props: Props) {
                     !node.uncertain &&
                     !resourceBlocked;
 
+                  const alias = aliasFor(node);
+                  const aliasKey = localAgentAliasKey(node);
                   return (
                     <article
                       className="inventory-node"
@@ -699,6 +710,11 @@ export default function MachineInventory(props: Props) {
                       ref={located ? locationRef : undefined}
                       tabIndex={located ? -1 : undefined}
                       key={node.nodeId}
+                      onBlur={event => {
+                        if (aliasEditMatch?.key === aliasKey && !event.currentTarget.contains(event.relatedTarget)) {
+                          setAliasEditMatch(null);
+                        }
+                      }}
                       aria-label={`${node.name} · ${role || "Agent"} · ${stateLabel}`}
                     >
                       <div
@@ -710,7 +726,7 @@ export default function MachineInventory(props: Props) {
                       <div className="inventory-node-body">
                         <div className="inventory-node-name">
                           <h3>{node.name}</h3>
-                          {aliasFor(node) && <span className="inventory-agent-alias" title="本机别名">别名：{aliasFor(node)}</span>}
+                          {alias && <span className="inventory-agent-alias" title="本机别名">别名：{alias}</span>}
                           {role && (
                             <span className="inventory-role">
                               {role === "主 Agent" ? (
@@ -788,9 +804,15 @@ export default function MachineInventory(props: Props) {
                             <MoreHorizontal size={18} />
                           </summary>
                           <div className="inventory-menu-content">
-                            {!located && aliases.readable && !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1
-                              && <LocalAgentAliasEditor key={JSON.stringify([props.directory, node.machineId, node.nodeId])}
-                                label={aliasFor(node)} disabled={props.stale === true} save={text => aliases.save(node, text)} />}
+                            {showAliasEditor(node) && <LocalAgentAliasEditor
+                              key={JSON.stringify([props.directory, node.machineId, node.nodeId])}
+                              label={alias} disabled={props.stale === true}
+                              save={text => {
+                                if (query && !identifierKind && alias.toLocaleLowerCase().includes(query)) {
+                                  setAliasEditMatch({ scope: aliasEditScope, key: aliasKey });
+                                }
+                                return aliases.save(node, text);
+                              }} />}
                             {!favorites.unavailable && !node.supersededBy && pairCounts.get(favoriteKey(node)) === 1 && <button
                               type="button" disabled={props.stale} aria-pressed={favoriteKeys.has(favoriteKey(node))}
                               onClick={() => {

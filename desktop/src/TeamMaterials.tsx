@@ -53,6 +53,32 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
   </details>;
 }
 
+function TeamReviewHandoff({ referenceCount }: { referenceCount: number }) {
+  const [status, setStatus] = useState<'copying' | 'copied' | 'failed'>();
+
+  async function copySummary(fieldset: HTMLFieldSetElement | null) {
+    if (!fieldset) return;
+    const steps = Array.from(fieldset.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    const completed = steps.filter(step => step.checked).length;
+    setStatus('copying');
+    try {
+      await navigator.clipboard.writeText([
+        `当前报告与所读索引一致的产物引用：${referenceCount} 条`,
+        `复核清单勾选：${completed}/${steps.length}`,
+      ].join('\n'));
+      setStatus('copied');
+    } catch {
+      setStatus('failed');
+    }
+  }
+  return <div className="team-actions">
+    <button type="button" className="btn small" disabled={status === 'copying'}
+      onClick={event => void copySummary(event.currentTarget.closest('fieldset'))}>复制复核摘要</button>
+    {status === 'copied' && <p role="status">已复制复核摘要。</p>}
+    {status === 'failed' && <p role="status">复制复核摘要失败。</p>}
+  </div>;
+}
+
 function TeamReviewChecklist({ run, items, artifacts, origins }: {
   run: TeamContext['run'];
   items: TeamWorkItem[];
@@ -71,7 +97,7 @@ function TeamReviewChecklist({ run, items, artifacts, origins }: {
   const referencedItems = new Set(references.map(({ item }) => item.workItemId));
   const gaps = items.filter(item => item.kind === 'delivery' && !referencedItems.has(item.workItemId));
   const checklistKey = JSON.stringify([
-    run.runId, run.revision, run.acceptance,
+    run.teamId, run.runId, run.revision, run.acceptance,
     items.map(item => [item.workItemId, item.revision, item.state, item.round, item.currentReportId]),
     references.map(({ row, report }) => [row.workItemId, report.reportId, row.artifactId, row.version, row.reference]),
   ]);
@@ -91,6 +117,8 @@ function TeamReviewChecklist({ run, items, artifacts, origins }: {
     <p className="team-meta">产物的可达性和内容仍需人工核对。可从下方读取共享文档的指定版本。</p>
     <label className="team-check"><input type="checkbox"/>已人工核对所需材料的访问、版本与内容</label>
     <label className="team-check"><input type="checkbox"/>已在任务板核对复验结果与未解决事项</label>
+    {references.length > 0 && Number.isSafeInteger(run.revision) && run.revision > 0 &&
+      <TeamReviewHandoff referenceCount={references.length} />}
   </fieldset>;
 }
 

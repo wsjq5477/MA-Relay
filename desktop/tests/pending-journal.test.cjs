@@ -2,6 +2,50 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const { recoverJournal } = require("../electron/pending-journal.cjs");
 const row = (extra = {}) => ({ id: "original", op: "continue", state: "unknown", machineId: "wsl", params: { conversationId: "parent" }, ...extra });
 const missing = () => { throw Object.assign(new Error("not found"), { code: "NOT_FOUND" }); };
+
+test("repeating journal read-back preserves another pending checkpoint", async () => {
+ const original = row();
+ const other = row({ id: "other", state: "pending", params: { conversationId: "other-parent" } });
+ const receipt = { requestId: "original", machineId: "wsl", taskId: "original-task" };
+ let checkpoint = JSON.stringify([original, other]);
+ const calls = [];
+ const settlements = [];
+ const readBack = () => recoverJournal(
+  JSON.parse(checkpoint),
+  async (method, params) => {
+   calls.push([method, params]);
+   if (params.requestId === receipt.requestId && params.machineId === receipt.machineId) {
+    return receipt;
+   }
+   return missing();
+  },
+  async (entry, state, result) => {
+   settlements.push([entry, state, result]);
+   const savedRows = JSON.parse(checkpoint);
+   checkpoint = JSON.stringify(savedRows.map(saved =>
+    saved.id === entry.id && saved.machineId === entry.machineId
+     ? { ...saved, state, result }
+     : saved
+   ));
+   return true;
+  },
+ );
+
+ for (const resolved of [1, 0]) {
+  const result = await readBack();
+  assert.equal(result.resolved, resolved);
+  assert.equal(result.remaining, 1);
+  assert.deepEqual(result.items.map(({ id, code }) => [id, code]), [["other", "NOT_FOUND"]]);
+  assert.deepEqual(JSON.parse(checkpoint), [{ ...original, state: "confirmed", result: receipt }, other]);
+ }
+ assert.deepEqual(settlements, [[original, "confirmed", receipt]]);
+ assert.deepEqual(calls, [
+  ["ipc", { op: "request", requestId: "original", machineId: "wsl" }],
+  ["ipc", { op: "request", requestId: "other", machineId: "wsl" }],
+  ["ipc", { op: "request", requestId: "other", machineId: "wsl" }],
+ ]);
+});
+
 test("accepted original request is confirmed by its receipt without sending a prompt", async () => {
  const calls=[],updates=[];
  const r=await recoverJournal([row()],async(m,p)=>{calls.push(p);return {requestId:'original',taskId:'task',machineId:'wsl'};},async(...u)=>{updates.push(u);return true;});
