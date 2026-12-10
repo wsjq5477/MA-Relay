@@ -6,6 +6,8 @@ async function checkTeamContextCoverage(browser,url) {
  const run={runId:"coverage-run",teamId:"coverage-team",name:"接收确认测试",goal:"核对",acceptance:"完成标准",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const other={...run,runId:"coverage-other",name:"其他工作"};
  const stamp="2031-01-10T00:00:00Z";
+ const message={messageId:"coverage-message",runId:run.runId,senderId:member.agentId,seq:1,content:"模拟选材",createdAt:stamp};
+ let messages=[message];
  function receipt(id,receiver,ack){
   return {schema:1,transferId:id,runId:run.runId,packetId:"a".repeat(64),senderId:member.agentId,senderName:member.name,targetAgentId:receiver,targetName:"同名成员",createdAt:stamp,stage:ack?"acknowledged":"pending_receipt",recipientAuthorized:receiver!=="receiver-b",materials:{documents:1,messages:0,tasks:0,artifacts:0},executionStarted:false,grantsAccess:false,businessAccepted:false,evidence:ack?"recipient_acknowledgement":"durable_packet",...(ack?{acknowledgedAt:stamp}:{})};
  }
@@ -19,7 +21,7 @@ async function checkTeamContextCoverage(browser,url) {
    if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run,other]};
-   if(method==="team.refresh"&&[run.runId,other.runId].includes(params.runId)) result={run:params.runId===run.runId?run:other,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
+   if(method==="team.refresh"&&[run.runId,other.runId].includes(params.runId)) result={run:params.runId===run.runId?run:other,members:[member],documents:[],messages:params.runId===run.runId?messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
    if(method==="team.contextTransfers"){
     receiptReads.push([params.runId,params.after]);
     if(params.runId!==run.runId){unexpected.push("wrong run");return route.abort();}
@@ -70,10 +72,29 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(filtered.getByRole("article")).toHaveCount(0);
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
   assert.ok(await grouped.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  const packet=team.getByRole("region",{name:"选定上下文包",exact:true});
+  await packet.getByRole("button",{name:"打开上下文选材",exact:true}).press("Enter");
+  await packet.getByText("消息（已选 0/8）",{exact:true}).press("Enter");
+  await packet.getByRole("checkbox",{name:"选择消息：序号 1",exact:true}).check();
+  const review=packet.getByRole("region",{name:"当前选材核对",exact:true});
+  const totals=review.getByRole("listitem");
+  const expected=(current,ambiguous,missing)=>[
+   "文档版本 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
+   "任务轮次 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
+   `消息 · 精确匹配 ${current} / 1 · 歧义 ${ambiguous} · 未匹配 ${missing}`,
+   "产物版本引用 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
+  ];
+  await expect(totals).toHaveText(expected(1,0,0));
+  messages=[message,{...message,content:"同一选择的另一条记录"}];
+  await expect(totals).toHaveText(expected(0,1,0),{timeout:10000});
+  messages=[{...message,seq:2}];
+  await expect(totals).toHaveText(expected(0,0,1),{timeout:10000});
   await selected.selectOption(other.runId);
+  await expect(review).toHaveCount(0);
   await expect(grouped).toHaveCount(0);
   await expect(reference).toHaveCount(0);
   await selected.selectOption(run.runId);
+  await expect(packet.getByRole("button",{name:"打开上下文选材",exact:true})).toBeVisible();
   await panel.locator("summary").first().press("Enter");
   await panel.getByRole("button",{name:"读取传递审计",exact:true}).press("Enter");
   await expect(reference).toHaveValue("");

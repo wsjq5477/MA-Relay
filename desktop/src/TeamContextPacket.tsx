@@ -5,6 +5,20 @@ import { downloadMarkdown, materialFilename } from './team-material-transfer';
 import { emptySelections, packetScope, staleTaskSelection, verifyContextPacket } from './team-context-transfer';
 import type { ContextPacket, ContextSelections } from './team-context-transfer';
 
+function selectionCoverage<Selection, Row>(
+  selections: Selection[],
+  rows: Row[],
+  matches: (selection: Selection, row: Row) => boolean,
+) {
+  let current = 0, ambiguous = 0;
+  for (const selection of selections) {
+    const count = rows.filter(row => matches(selection, row)).length;
+    if (count === 1) current++;
+    if (count > 1) ambiguous++;
+  }
+  return { current, ambiguous, missing: selections.length - current - ambiguous, total: selections.length };
+}
+
 export default function TeamContextPacket({runId, context}: {runId: string; context: TeamContext}) {
   const [open, setOpen] = useState(false), [target, setTarget] = useState('');
   const [selected, setSelected] = useState(emptySelections), [revisions, setRevisions] = useState<Record<string, number>>({});
@@ -64,6 +78,34 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       setNotice('已发起材料包下载，请在本机下载记录确认文件；尚未发送给目标。');
     } catch {setNotice('下载未发起，请手动复制下方材料包文本。');}
   }
+  function renderSelectionCoverage() {
+    const documentVersions = context.documents.flatMap(document => document.history.map(version => ({
+      documentId: document.documentId, revision: version.revision,
+    })));
+    const liveMessages = context.messages.filter(message => message.runId === runId);
+    const liveIds = new Set(liveMessages.map(message => message.messageId));
+    // The picker gives the live tail priority when it overlaps loaded history.
+    const messages = [
+      ...liveMessages,
+      ...older.filter(message => message.runId === runId && !liveIds.has(message.messageId)),
+    ];
+    const coverage = [
+      ['文档版本', selectionCoverage(selected.documents, documentVersions, (choice, row) =>
+        choice.documentId === row.documentId && choice.revision === row.revision)],
+      ['任务轮次', selectionCoverage(selected.tasks, context.workItems, (choice, row) =>
+        choice.workItemId === row.workItemId && choice.revision === row.revision && choice.round === row.round)],
+      ['消息', selectionCoverage(selected.messages, messages, (choice, row) =>
+        choice.messageId === row.messageId && choice.seq === row.seq)],
+      ['产物版本引用', selectionCoverage(selected.artifacts, artifacts, (choice, row) =>
+        choice.artifactId === row.artifactId && choice.version === row.version)],
+    ] as const;
+    return <section aria-label="当前选材核对">
+      <h3>当前选材核对</h3>
+      <ul>{coverage.map(([label, counts]) => <li key={label}>
+        {label} · 精确匹配 {counts.current} / {counts.total} · 歧义 {counts.ambiguous} · 未匹配 {counts.missing}
+      </li>)}</ul>
+    </section>;
+  }
   if (context.run.runId !== runId) return null;
   return <section className="team-card team-context-packet" aria-label="选定上下文包">
     <div className="team-row"><div><h2>选定上下文包</h2><p className="team-meta">为本工作成员整理明确版本的材料，预览后复制或下载。</p></div>
@@ -91,6 +133,7 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
           return <label className="team-check" key={a.artifactId}><input aria-label={'选择产物：' + a.title + ' · ' + a.version} type="checkbox" checked={chosen} disabled={!chosen && selected.artifacts.length >= 8} onChange={() => change({...selected, artifacts: chosen ? selected.artifacts.filter(x => x.artifactId !== a.artifactId) : [...selected.artifacts, {artifactId: a.artifactId, version: a.version}]})}/><span>{a.title} · {a.version} · 第 {a.round} 轮<br/>{a.reference}（未检查可达性）</span></label>;
         })}{!artifacts.length && <p>没有已登记的产物版本。</p>}</details>
       </div>
+      {total > 0 && renderSelectionCoverage()}
       <div className="team-actions"><span>已明确选择 {total} 项材料</span><button className="btn primary" disabled={busy || !validTarget || !total || stale} onClick={() => void generate()}>{busy ? '正在核对材料包…' : '生成只读材料包'}</button><button className="btn small" onClick={() => {change(emptySelections()); setRevisions({});}}>清空材料选择</button></div>
       {error && <p className="notice-banner" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {ready && <article className="team-context-preview" aria-label="已核对上下文包"><h3>材料包预览 · {ready.packet.target.name}</h3><p className="team-meta">读取于 {time(ready.readAt)} · 仅为本机副本，未通过此入口发送给目标。</p>
