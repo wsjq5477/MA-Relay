@@ -24,13 +24,19 @@ async function checkMarkdownNotePreview(browser,url){
   await expect(box.getByText("文件记录状态",{exact:true})).toBeVisible();
   await expect(box.getByText("已发布",{exact:true})).toBeVisible();
   await expect(box.getByText(String(Buffer.byteLength(doc(raw))),{exact:true})).toBeVisible();
+  await expect(box.getByText("未声明",{exact:true})).toBeVisible();
+  await load(doc(JSON.stringify({...value,sourceRef:"https://example.invalid/PRIVATE-SOURCE"})));
+  await expect(box.getByText("已声明，未验证",{exact:true})).toBeVisible();
+  await expect(box.getByText("未声明",{exact:true})).toHaveCount(0);
   await expect(box).not.toContainText(/PRIVATE-|中🙂/);
   await load(doc(raw.replace('"state"','"state":"published","\\u0073tate"')));
   await expect(status).toHaveText("无法预览此文件。");
   await expect(box.getByText("已发布",{exact:true})).toHaveCount(0);
+  await expect(box.getByText("已声明，未验证",{exact:true})).toHaveCount(0);
   await load(doc(raw).padEnd(32769));await expect(status).toHaveText("文件超过 32 KiB。");
   await load(doc(JSON.stringify({...value,state:"pending"})));
   await expect(box.getByText("其他状态",{exact:true})).toBeVisible();
+  await expect(box.getByText("未声明",{exact:true})).toBeVisible();
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

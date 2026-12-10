@@ -177,7 +177,7 @@ function BundlePicker({ label, action, clearLabel, onResult }: {
 
 type Comparison = "different-id" | "unavailable" | {
   sameVersion: boolean;
-  changed: readonly ArtifactOverview["name"][];
+  changed: readonly { before: ArtifactOverview; after: ArtifactOverview }[];
 } | null;
 
 export default function AcpBundlePeek() {
@@ -198,7 +198,9 @@ export default function AcpBundlePeek() {
 
     const before = first.digests, after = second.digests;
     if (!before || !after) { setComparison("unavailable"); return; }
-    const changed = expectedFiles.filter((_, index) => before[index] !== after[index]);
+    const changed = first.overview.files.flatMap((file, index) =>
+      before[index] === after[index] ? [] : [{ before: file, after: second.overview.files[index]! }],
+    );
     setComparison({ sameVersion: first.overview.version === second.overview.version, changed });
   }
 
@@ -210,15 +212,25 @@ export default function AcpBundlePeek() {
         onResult={bundle => updatePackage(0, bundle)} />
       <BundlePicker label="选择对比 ACP 源码包" action="预览对比包" clearLabel="清空对比包"
         onResult={bundle => updatePackage(1, bundle)} />
-      {comparison && <p role="status" aria-label="文件内容比较">
-        {comparison === "different-id" ? "插件标识不同，无法比较文件内容。"
-          : comparison === "unavailable" ? "当前环境无法计算内容摘要，仍可查看两份包的声明。"
-          : `${comparison.sameVersion ? "声明版本相同。" : "声明版本不同。"}${
-            comparison.changed.length
-              ? `文件内容有差异：${comparison.changed.join("、")}。`
-              : "四个声明文件的内容一致。"
-          }`}
-      </p>}
+      {comparison && <>
+        <p role="status" aria-label="文件内容比较">
+          {comparison === "different-id" ? "插件标识不同，无法比较文件内容。"
+            : comparison === "unavailable" ? "当前环境无法计算内容摘要，仍可查看两份包的声明。"
+            : `${comparison.sameVersion ? "声明版本相同。" : "声明版本不同。"}${
+              comparison.changed.length
+                ? `文件内容有差异：${comparison.changed.map(({ before }) => before.name).join("、")}。`
+                : "四个声明文件的内容一致。"
+            }`}
+        </p>
+        {typeof comparison === "object" && comparison.changed.length > 0 &&
+          <ul aria-label="变更文件核对">
+            {comparison.changed.map(({ before, after }) =>
+              <li key={before.name}>
+                {before.name} · 原包 {before.bytes} 字节{before.missingContent ? "（缺少内容）" : ""}
+                {" → 对比包 "}{after.bytes} 字节{after.missingContent ? "（缺少内容）" : ""}
+              </li>)}
+          </ul>}
+      </>}
     </section>
   </details>;
 }

@@ -82,6 +82,11 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       <button type="button" className="btn small" disabled={!writable || text === saved} onClick={() => persist(text)}>保存到本机</button>
       <button type="button" className="btn small" disabled={!writable || (!text && !saved)} onClick={() => persist("")}>清除本机草稿</button>
     </div>
+    {writable && saved.length > 0 && <details>
+      <summary>查看并手动复制已保存的备注</summary>
+      <label htmlFor={`${id}-saved`}>已保存的交接备注</label>
+      <textarea id={`${id}-saved`} value={saved} rows={4} readOnly />
+    </details>}
     <p id={statusId} role="status">{!initial.readable ? "无法安全读取草稿，原有数据未改动。"
       : !verified ? "当前小队工作无法核验，草稿暂时只读。"
       : notice || (text !== saved ? "尚未保存。" : saved ? "已保存到本机。" : "本机暂无草稿。")}</p>

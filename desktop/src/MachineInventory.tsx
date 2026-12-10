@@ -290,10 +290,12 @@ export default function MachineInventory(props: Props) {
     (option) => option.value === adapterFilter.value,
   );
 
-  const scopedGroups = machines
-    .filter(
-      (machine) => (!located || machine.machineId === located.machineId) && (props.filter === "all" || machine.machineId === props.filter),
-    )
+  const scopedMachines = machines.filter(
+    (machine) =>
+      (!located || machine.machineId === located.machineId) &&
+      (props.filter === "all" || machine.machineId === props.filter),
+  );
+  const scopedGroups = scopedMachines
     .map((machine) => {
       const owned = ownedByMachine.get(machine.machineId) ?? [];
       const matchesMachine =
@@ -371,6 +373,14 @@ export default function MachineInventory(props: Props) {
   const matchingCount = attentionOnly ? attentionCount : scopeCount;
   const noSearchMatches = query.length > 0 && scopedGroups.length === 0;
   const adapterEmpty = !located && adapterActive && scopeCount === 0;
+  const canClearAgentFilters =
+    !located && !props.machineScopeUnavailable && mountedCount === 0 &&
+    (adapterActive || effectiveAttention || onlyFavorites) &&
+    identifierKind === "agent-id" && !!identifier &&
+    scopedMachines.some((machine) =>
+      ownedByMachine.get(machine.machineId)?.some((node) => node.nodeId === identifier),
+    );
+  const showDefaultEmpty = !props.machineScopeUnavailable && !canClearAgentFilters;
 
   useLayoutEffect(() => {
     const select = adapterSelect.current;
@@ -457,11 +467,24 @@ export default function MachineInventory(props: Props) {
         </p>
       </div>}
       {!located && <AgentCapabilityComparison key={JSON.stringify([props.directory, props.filter])} machines={props.machines} nodes={props.nodes} filter={props.filter} unavailable={props.machineScopeUnavailable} stale={props.stale} />}
-      {!props.machineScopeUnavailable && adapterEmpty && (
+      {canClearAgentFilters && (
+        <div className="inventory-status-source">
+          <p role="status">当前类型、状态或收藏筛选隐藏了按 ID 找到的 Agent。</p>
+          <button className="text-btn" type="button" onClick={() => {
+            setAdapterFilter(allAdapters);
+            setAttentionOnly(false);
+            setFavoriteView({ directory: props.directory, filtered: false });
+            adapterSelect.current?.focus();
+          }}>
+            清除 Agent 筛选
+          </button>
+        </div>
+      )}
+      {showDefaultEmpty && adapterEmpty && (
         <p className="inventory-status-source" role="status">当前类型筛选没有匹配的 Agent。选择「全部适配器」可查看其他类型。</p>
       )}
-      {onlyFavorites && !props.machineScopeUnavailable && !adapterEmpty && !groups.length && <p role="status">当前机器范围和筛选下没有收藏的 Agent。</p>}
-      {!onlyFavorites && !props.machineScopeUnavailable && !adapterEmpty && !groups.length && (
+      {onlyFavorites && showDefaultEmpty && !adapterEmpty && !groups.length && <p role="status">当前机器范围和筛选下没有收藏的 Agent。</p>}
+      {!onlyFavorites && showDefaultEmpty && !adapterEmpty && !groups.length && (
         <div className="ui-empty inventory-empty" role={attentionOnly ? undefined : "status"}>
           {attentionOnly || query ? <Search size={26} /> : <Monitor size={26} />}
           <h2>

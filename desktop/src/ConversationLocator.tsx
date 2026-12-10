@@ -26,7 +26,14 @@ function decode(code: string): Identity | null {
 function locate(identity: Identity | null, records: Conversation[], showChecks: boolean): Locate {
   if (!identity) return { message: "定位码格式无效。" };
   const rows = records.filter(row => row.machineId === identity.machineId && row.conversationId === identity.conversationId);
-  if (!rows.length) return { message: "当前机器范围内没有这个会话。" };
+  if (!rows.length) {
+    const sourceLoaded = records.some(row =>
+      row.machineId === identity.machineId && row.nodeId === identity.nodeId &&
+      (showChecks || !isVerificationConversation(row)));
+    return { message: sourceLoaded
+      ? "已加载列表中有同一机器和 Agent 的记录，无法确认目标会话。"
+      : "已加载列表无法确认定位码的机器和 Agent 来源。" };
+  }
   if (rows.length !== 1) return { message: "同一机器有多条同 ID 会话，无法唯一定位。" };
   const row = rows[0]!;
   if (row.nodeId !== identity.nodeId) return { message: "当前记录的 Agent 来源与定位码不符。" };

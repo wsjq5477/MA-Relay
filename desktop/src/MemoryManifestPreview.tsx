@@ -105,10 +105,14 @@ export default function MemoryManifestPreview() {
     protocol: exampleProtocol,
   }, null, 2);
   const preview = state && typeof state === "object" ? state : null;
+  const requirements = preview && preparation[preview.protocol];
+  const exampleRequirements = preview && preview.protocol !== exampleProtocol
+    ? preparation[exampleProtocol]
+    : null;
   const status = state === "reading" ? "正在读取本地清单。"
     : state === "oversize" ? "文件超过 4 KiB，未读取内容。"
     : state === "invalid" ? "无法预览：清单不符合支持的格式。"
-    : preview ? "本次仅校验清单格式。实际安装状态未知，当前能力与授权状态未知。"
+    : preview ? "本次仅校验清单格式。实际安装状态未知，工具可用性未检测，操作权限未验证。"
     : "";
 
   return (
@@ -196,21 +200,26 @@ export default function MemoryManifestPreview() {
           选择清单并预览
         </button>
         <div role="status">{status && <p>{status}</p>}</div>
-        {preview && <details key={preview.selection}>
-          <summary>查看接入准备与最少工具</summary>
+        {preview && requirements && <details key={preview.selection}>
+          <summary>对照接入准备与最少工具</summary>
           <section aria-label="提供方接入前准备">
-            <p>所声明的契约要求本地 MCP stdio；此处不检测程序、安装或运行状态。</p>
-            <p>未来登记时需准备：{preparation[preview.protocol].fields}。</p>
-            <p>工具要求来自清单声明的协议。工具的实际可用性与授权状态未知。</p>
+            <p>所声明的协议要求本地 MCP stdio。</p>
+            <p>清单需准备：{requirements.fields}。</p>
+            {exampleRequirements && <p>示例需准备：{exampleRequirements.fields}。</p>}
             <table>
               <thead>
-                <tr><th scope="col">用途</th><th scope="col">最少工具</th></tr>
+                <tr><th scope="col">用途</th><th scope="col">协议要求的最少工具</th></tr>
               </thead>
               <tbody>
                 {useCases.map(([key, label]) => (
                   <tr key={key}>
                     <th scope="row">{label}</th>
-                    <td>{preparation[preview.protocol].tools[key].join("、")}</td>
+                    <td>
+                      <div>{exampleRequirements && "清单："}{requirements.tools[key].join("、")}</div>
+                      {exampleRequirements && (
+                        <div>示例：{exampleRequirements.tools[key].join("、")}</div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

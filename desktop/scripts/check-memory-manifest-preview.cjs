@@ -48,43 +48,46 @@ async function checkMemoryManifestPreview(browser,url){
   const comparison = example.getByRole("region", {name:"清单协议对照", exact:true});
   await expect(comparison).toHaveCount(0);
   const exampleBeforeLoad=await json.inputValue();
-  const disclosure = box.getByText("查看接入准备与最少工具", {exact:true});
+  const disclosure = box.getByText("对照接入准备与最少工具", {exact:true});
   const readiness = box.getByRole("region", {name:"提供方接入前准备", exact:true});
   const matrix = readiness.getByRole("table");
-  const expectTools = async (label, tools) => {
+  const expectTools = async (label, ...tools) => {
    const row = matrix.getByRole("row").filter({
     has: page.getByRole("rowheader", {name:label, exact:true}),
    });
-   await expect(row.getByRole("cell")).toHaveText(tools);
+   await expect(row.getByRole("cell").locator("div")).toHaveText(tools);
   };
 
   await load(raw.padEnd(4096));
   await expect(status).toContainText("实际安装状态未知");
-  await expect(status).toContainText("当前能力与授权状态未知");
+  await expect(status).toContainText("工具可用性未检测，操作权限未验证");
   await expect(comparison.locator("dd")).toHaveText(["Basic Memory 专用接入", "可移植适配器接入"]);
   await expect(comparison).toContainText("声明协议与示例不同。");
   await expect(comparison).not.toContainText(/fixture-memory|1\.2\.3|PRIVATE|private-name/);
-  await format.selectOption("basic-memory-v1");
-  await expect(comparison.locator("dd")).toHaveText(["Basic Memory 专用接入", "Basic Memory 专用接入"]);
-  await expect(comparison).toContainText("声明协议与示例一致。");
-  await format.selectOption("agentbridge-memory-v1");
   await expect(picked).toContainText("basic-memory-v1");
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
-  await expect(readiness).toContainText("专用配置目录和项目名称");
-  await expect(readiness).toContainText("工具要求来自清单声明的协议");
-  await expect(readiness).toContainText("实际可用性与授权状态未知");
+  await expect(readiness).toContainText("清单需准备：本地程序、专用配置目录和项目名称。");
+  await expect(readiness).toContainText("示例需准备：本地程序和参数列表（最多 16 项）。");
+  await expect(box.getByRole("table")).toHaveCount(1);
   await expect(matrix.getByRole("row")).toHaveCount(4);
+  await expectTools("查找（搜索和读取）", "清单：bm_search、bm_read", "示例：note_search、note_read");
+  await expectTools("贡献（写入）", "清单：bm_write", "示例：note_write");
+  await expectTools("移除（删除）", "清单：bm_delete", "示例：note_delete");
+  await expect(box).not.toContainText(/PRIVATE|private-name/);
+  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+
+  await format.selectOption("basic-memory-v1");
+  await expect(comparison.locator("dd")).toHaveText(["Basic Memory 专用接入", "Basic Memory 专用接入"]);
+  await expect(comparison).toContainText("声明协议与示例一致。");
+  await expect(picked).toContainText("basic-memory-v1");
+  await expect(status).toContainText("工具可用性未检测，操作权限未验证");
+  await expect(readiness).not.toContainText(/示例需准备|note_/);
   await expectTools("查找（搜索和读取）", "bm_search、bm_read");
   await expectTools("贡献（写入）", "bm_write");
   await expectTools("移除（删除）", "bm_delete");
-  await expect(readiness).not.toContainText("note_");
-  await expect(box).not.toContainText(/PRIVATE|private-name/);
-  await expect(json).toHaveValue(exampleBeforeLoad);
-  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-  await load(exampleBeforeLoad);
-  await expect(box).toContainText("example-memory");
-  await expect(status).toContainText("实际安装状态未知");
+  await format.selectOption("agentbridge-memory-v1");
+  await expectTools("查找（搜索和读取）", "清单：bm_search、bm_read", "示例：note_search、note_read");
   await expect(json).toHaveValue(exampleBeforeLoad);
 
   const replacement = {...value, id:"replacement-memory", protocol:"agentbridge-memory-v1"};
@@ -96,14 +99,27 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(picked).not.toContainText(/fixture-memory|basic-memory-v1/);
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
-  await expect(readiness).toContainText("参数列表（最多 16 项）");
-  await expect(readiness).toContainText("实际可用性与授权状态未知");
+  await expect(readiness).toContainText("清单需准备：本地程序和参数列表（最多 16 项）。");
+  await expect(status).toContainText("工具可用性未检测，操作权限未验证");
   await expect(matrix.getByRole("row")).toHaveCount(4);
   await expectTools("查找（搜索和读取）", "note_search、note_read");
   await expectTools("贡献（写入）", "note_write");
   await expectTools("移除（删除）", "note_delete");
   await expect(readiness).not.toContainText("bm_");
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+
+  await format.selectOption("basic-memory-v1");
+  await expect(readiness).toContainText("示例需准备：本地程序、专用配置目录和项目名称。");
+  await expectTools("查找（搜索和读取）", "清单：note_search、note_read", "示例：bm_search、bm_read");
+  await expect(picked).toContainText("agentbridge-memory-v1");
+  await expect(status).toContainText("工具可用性未检测，操作权限未验证");
+  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await format.selectOption("agentbridge-memory-v1");
+
+  await load(exampleBeforeLoad);
+  await expect(box).toContainText("example-memory");
+  await expect(status).toContainText("实际安装状态未知");
+  await expect(json).toHaveValue(exampleBeforeLoad);
 
   await load(raw.replace('"protocol"','"protocol":"basic-memory-v1","\\u0070rotocol"'));
   await expect(status).toContainText("无法预览");

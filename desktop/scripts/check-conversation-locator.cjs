@@ -57,7 +57,7 @@ async function checkConversationLocator(browser,url){
     await expect(button).toBeEnabled();
     assert.deepEqual(reads,[]);
     await page.locator(".machine-tabs").getByRole("button",{name:a.name,exact:true}).press("Enter");
-    await expect(locator).toContainText("当前机器范围内没有这个会话");
+    await expect(locator.locator("p[role=status]")).toHaveText("已加载列表无法确认定位码的机器和 Agent 来源。");
     await expect(button).toBeDisabled();
     await page.locator(".machine-tabs").getByRole("button",{name:"全部机器",exact:true}).press("Enter");
     await input.fill(token(b.machineId,verification.conversationId,verification.nodeId));
@@ -76,9 +76,13 @@ async function checkConversationLocator(browser,url){
     const readCount=reads.length;
     await expect(status).toHaveText("已确认此来源，可打开审计。 定位码与当前所选记录的机器、会话和 Agent ID 完全一致。");
     await input.fill(token("outside-fixture",right.conversationId,right.nodeId));
-    await expect(status).toHaveText("当前机器范围内没有这个会话。 定位码与当前所选记录的机器 ID 不符。");
+    await expect(status).toHaveText("已加载列表无法确认定位码的机器和 Agent 来源。 定位码与当前所选记录的机器 ID 不符。");
     await input.fill(token(b.machineId,"outside-fixture",right.nodeId));
-    await expect(status).toHaveText("当前机器范围内没有这个会话。 定位码与当前所选记录的会话 ID 不符。");
+    await expect(status).toHaveText("已加载列表中有同一机器和 Agent 的记录，无法确认目标会话。 定位码与当前所选记录的会话 ID 不符。");
+    await expect(button).toBeDisabled();
+    await input.fill(token(b.machineId,"outside-fixture",left.nodeId));
+    await expect(status).toHaveText("已加载列表无法确认定位码的机器和 Agent 来源。 定位码与当前所选记录的会话 ID 不符。");
+    await expect(button).toBeDisabled();
     await input.fill(token(b.machineId,right.conversationId,"wrong-node"));
     await expect(status).toHaveText("当前记录的 Agent 来源与定位码不符。 定位码与当前所选记录的 Agent ID 不符。");
     await input.fill("invalid");

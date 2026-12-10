@@ -5,7 +5,7 @@ const opening = "---\n";
 const closing = "\n---\n";
 const states = new Set(["pending", "publishing", "published", "deleting", "deleted"]);
 
-type Preview = { bytes: number; published: boolean };
+type Preview = { bytes: number; published: boolean; sourceDeclared: boolean };
 type State = Preview | "reading" | "oversize" | "invalid" | null;
 
 function parseNote(bytes: ArrayBuffer): Preview | "invalid" {
@@ -35,7 +35,11 @@ function parseNote(bytes: ArrayBuffer): Preview | "invalid" {
     return "invalid";
   }
 
-  return { bytes: bytes.byteLength, published: state === "published" };
+  return {
+    bytes: bytes.byteLength,
+    published: state === "published",
+    sourceDeclared: Object.prototype.hasOwnProperty.call(header, "sourceRef"),
+  };
 }
 
 export default function MarkdownNotePreview() {
@@ -53,7 +57,7 @@ export default function MarkdownNotePreview() {
     <details className="settings-local-inspection">
       <summary>检查本地记忆 Markdown</summary>
       <section aria-label="记忆 Markdown 文件检查">
-        <p>只读取选择的文件，显示其声明状态和字节数。不显示正文、不导入、不判断实际发布状态。</p>
+        <p>只读取选择的文件，显示字节数、声明状态及是否声明来源引用。不显示正文、不导入、不判断实际发布状态。</p>
         <input
           ref={picker}
           hidden
@@ -96,6 +100,7 @@ export default function MarkdownNotePreview() {
             <dt>格式</dt><dd>AgentBridge Markdown</dd>
             <dt>UTF-8 字节数</dt><dd>{preview.bytes}</dd>
             <dt>文件记录状态</dt><dd>{preview.published ? "已发布" : "其他状态"}</dd>
+            <dt>来源引用</dt><dd>{preview.sourceDeclared ? "已声明，未验证" : "未声明"}</dd>
           </dl>
         )}
       </section>

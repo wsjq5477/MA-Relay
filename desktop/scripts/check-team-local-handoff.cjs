@@ -39,7 +39,9 @@ async function checkTeamLocalHandoff(browser,url){
   const field=draft.getByRole("textbox",{name:"本机交接备注",exact:true});
   const save=draft.getByRole("button",{name:"保存到本机",exact:true});
   const clear=draft.getByRole("button",{name:"清除本机草稿",exact:true});
-  async function select(id){await current.selectOption(id);await draft.locator("summary").press("Enter");await expect(field).toBeEditable();}
+  const recover=draft.getByText("查看并手动复制已保存的备注",{exact:true});
+  const savedField=draft.getByRole("textbox",{name:"已保存的交接备注",exact:true});
+  async function select(id){await current.selectOption(id);await draft.locator(":scope > summary").press("Enter");await expect(field).toBeEditable();}
   await select(a.runId);
   await expect(field).toHaveAccessibleDescription("本机暂无草稿。");
   await field.fill("甲的草稿");
@@ -49,30 +51,60 @@ async function checkTeamLocalHandoff(browser,url){
   await expect(draft.getByRole("status")).toHaveText("已保存到本机。");
   await select(b.runId);
   await expect(field).toHaveValue("");
+  await expect(recover).toHaveCount(0);
   await field.fill("乙的草稿");
   await save.press("Enter");
   await select(a.runId);
   await expect(field).toHaveValue("甲的草稿");
   await expect(field).toHaveAccessibleDescription("已保存到本机。");
   await field.fill("仅编辑，不自动保存");
+  await page.evaluate(()=>{
+   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+    writeText:async()=>{throw new DOMException("Synthetic clipboard denial","NotAllowedError");},
+   }});
+   const focus=HTMLElement.prototype.focus;
+   HTMLElement.prototype.focus=function(...args){
+    if(!this.matches(".team-local-handoff textarea[readonly]"))focus.apply(this,args);
+   };
+  });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(save).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(clear).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(recover).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(savedField).toBeFocused();
+  await expect(savedField).toHaveAttribute("readonly","");
+  await page.keyboard.press("Control+a");
+  const selection=await savedField.evaluate(input=>[input.value,input.selectionStart,input.selectionEnd]);
+  assert.deepEqual(selection,["甲的草稿",0,"甲的草稿".length]);
+  await expect(field).toHaveValue("仅编辑，不自动保存");
+  await expect(field).toHaveAccessibleDescription("尚未保存。");
   outage=true;
   await expect(field).toHaveAttribute("readonly","");
   await expect(save).toBeDisabled();
   await expect(clear).toBeDisabled();
   await expect(draft.getByRole("status")).toContainText("暂时只读");
+  await expect(recover).toHaveCount(0);
   assert.equal(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key(d1,a.runId))).text,"甲的草稿");
   outage=false;
   await expect(field).toBeEditable();
+  await expect(field).toHaveValue("仅编辑，不自动保存");
   directory=d2;
   await expect(current).toHaveValue("");
   await select(a.runId);
   await expect(field).toHaveValue("");
+  await expect(recover).toHaveCount(0);
   directory=d1;
   await expect(current).toHaveValue("");
   await select(a.runId);
   await expect(field).toHaveValue("甲的草稿");
   await clear.press("Enter");
   await expect(field).toHaveValue("");
+  await expect(recover).toHaveCount(0);
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(d1,a.runId)),null);
   assert.equal(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key(d1,b.runId))).text,"乙的草稿");
   assert.deepEqual(unplanned,[]);assert.deepEqual(errors,[]);
