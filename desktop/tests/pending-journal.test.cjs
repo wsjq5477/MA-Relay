@@ -3,6 +3,48 @@ const { recoverJournal } = require("../electron/pending-journal.cjs");
 const row = (extra = {}) => ({ id: "original", op: "continue", state: "unknown", machineId: "wsl", params: { conversationId: "parent" }, ...extra });
 const missing = () => { throw Object.assign(new Error("not found"), { code: "NOT_FOUND" }); };
 
+test("journal reload after an interrupted observation settles only the original row", async () => {
+ const original = row();
+ const unrelated = row({ state: "confirmed", machineId: "windows" });
+ const malformed = { id: original.id, machineId: original.machineId };
+ const receipt = { requestId: original.id, machineId: original.machineId, taskId: "original-task" };
+ const query = ["ipc", { op: "request", requestId: original.id, machineId: original.machineId }];
+ const initial = JSON.stringify([unrelated, malformed, original]);
+ let checkpoint = initial;
+ const calls = [];
+ const settlements = [];
+ const reload = observe => recoverJournal(
+  JSON.parse(checkpoint),
+  async (...args) => {
+   calls.push(args);
+   return observe();
+  },
+  async (entry, state, result) => {
+   settlements.push([entry, state, result]);
+   checkpoint = JSON.stringify(JSON.parse(checkpoint).map(saved =>
+    saved.state === entry.state && saved.id === entry.id && saved.machineId === entry.machineId
+     ? { ...saved, state, result }
+     : saved
+   ));
+   return true;
+  },
+ );
+
+ const interrupted = await reload(() => {
+  throw Object.assign(new Error("observation interrupted"), { code: "DESKTOP_TRANSPORT" });
+ });
+ assert.equal(interrupted.resolved, 0);
+ assert.equal(interrupted.remaining, 1);
+ assert.deepEqual(interrupted.items.map(({ id, code }) => [id, code]), [["original", "DESKTOP_TRANSPORT"]]);
+ assert.equal(checkpoint, initial);
+ assert.deepEqual(settlements, []);
+
+ assert.deepEqual(await reload(() => receipt), { resolved: 1, remaining: 0, items: [] });
+ assert.deepEqual(calls, [query, query]);
+ assert.deepEqual(settlements, [[original, "confirmed", receipt]]);
+ assert.deepEqual(JSON.parse(checkpoint), [unrelated, malformed, { ...original, state: "confirmed", result: receipt }]);
+});
+
 test("repeating journal read-back preserves another pending checkpoint", async () => {
  const original = row();
  const other = row({ id: "other", state: "pending", params: { conversationId: "other-parent" } });

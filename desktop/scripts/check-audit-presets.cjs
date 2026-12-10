@@ -58,6 +58,8 @@ async function checkAuditPresets(browser,url){
   await title.press("Enter");
   await expect(panel.getByRole("status")).toContainText("已重命名");
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(dir())),raw);
+  const range=audit.getByRole("combobox",{name:"时间范围",exact:true});
+  await range.selectOption("7d");
   await search.fill("still in current search");
   const coverage=panel.getByText("缺少可核验的 UTC 覆盖区间时，无法确认某段时间的审计记录是否齐全。空结果也可能来自当前筛选。",{exact:true});
   await expect(coverage).toBeVisible();
@@ -73,6 +75,10 @@ async function checkAuditPresets(browser,url){
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),key(dir())),replacement);
   await page.evaluate(({k,raw})=>localStorage.setItem(k,raw),{k:key(dir()),raw});
   await apply.press("Enter");await expect(attention).toHaveAttribute("aria-pressed","true");await expect(machine).toHaveAttribute("aria-pressed","true");
+  await expect(panel.getByRole("status")).toHaveText(
+   "已应用预设「上板检查」。时间范围保留当前选择。相对范围以本机当前时钟为基准。缺少可核验的 UTC 覆盖区间，无法确认记录是否齐全。"
+  );
+  await expect(range).toHaveValue("7d");
   await expect(search).toHaveValue("still in current search");
   await expect(apply).toBeFocused();
   if(process.env.AUDIT_PRESET_SCREENSHOT)await panel.screenshot({path:process.env.AUDIT_PRESET_SCREENSHOT});

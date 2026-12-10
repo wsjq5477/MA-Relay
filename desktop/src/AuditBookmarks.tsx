@@ -8,29 +8,35 @@ const idsValid = (value: unknown): value is AuditBookmark => Array.isArray(value
   && value.every(field => typeof field === "string" && field.trim() === field && field.length > 0 && field.length <= 4096);
 const identity = (value: AuditBookmark) => JSON.stringify(value);
 
-export function auditBookmarkFor(directory: string, task: Task): AuditBookmark | null {
-  if (task.historical) return null;
+function auditBookmarkIdentityFor(directory: string, task: Task): AuditBookmark | null {
   const candidate = [directory, task.machineId, task.nodeId, task.taskId, task.requestId, task.executionId, task.conversationId];
   return idsValid(candidate) ? candidate : null;
 }
 
-export function matchesAuditBookmark(value: AuditBookmark, directory: string, task: Task): boolean {
-  const current = auditBookmarkFor(directory, task);
+export function auditBookmarkFor(directory: string, task: Task): AuditBookmark | null {
+  return task.historical ? null : auditBookmarkIdentityFor(directory, task);
+}
+
+function matchesAuditBookmarkIdentity(value: AuditBookmark, directory: string, task: Task): boolean {
+  const current = auditBookmarkIdentityFor(directory, task);
   return current !== null && identity(current) === identity(value);
+}
+
+export function matchesAuditBookmark(value: AuditBookmark, directory: string, task: Task): boolean {
+  return !task.historical && matchesAuditBookmarkIdentity(value, directory, task);
 }
 
 type AuditBookmarkMatch =
   | { status: "exact"; task: Task }
-  | { status: "stale" | "absent" | "otherDirectory" };
+  | { status: "historical" | "stale" | "absent" | "otherDirectory" };
 
 function inspectAuditBookmark(value: AuditBookmark, directory: string, tasks: readonly Task[]): AuditBookmarkMatch {
   if (directory !== value[0]) return { status: "otherDirectory" };
   const matches = tasks.filter(task => task.machineId === value[1] && task.taskId === value[3]);
   const first = matches[0];
   if (!first) return { status: "absent" };
-  return matches.length === 1 && matchesAuditBookmark(value, directory, first)
-    ? { status: "exact", task: first }
-    : { status: "stale" };
+  if (matches.length !== 1 || !matchesAuditBookmarkIdentity(value, directory, first)) return { status: "stale" };
+  return first.historical ? { status: "historical" } : { status: "exact", task: first };
 }
 
 export function resolveAuditBookmark(value: AuditBookmark, directory: string, tasks: readonly Task[]): Task | null {
@@ -40,6 +46,7 @@ export function resolveAuditBookmark(value: AuditBookmark, directory: string, ta
 
 const auditBookmarkStatusLabel = {
   exact: "原记录已核对",
+  historical: "已匹配历史记录，原记录当前不可用",
   stale: "同一机器和任务编号下有记录，原引用无法核对",
   absent: "当前范围内未见该任务",
   otherDirectory: "收藏不属于当前目录",

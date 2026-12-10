@@ -59,7 +59,7 @@ async function fixture(t, adapter = 'dsh-web', authStatus = 303) {
   return {directory, host, agent, calls, item, url, sessions, finish, hold:()=>{hold=true;}, drop:()=>{drop=true;}};
 }
 
-test('DSH retries reading the original session after temporary unavailability', async t => {
+test('DSH reads the saved original result across two observer reconnects without replay', async t => {
   const origin = 'https://dsh.test';
   const executable = 'synthetic-dsh-connection.json';
   const sessionId = 'session-original';
@@ -73,7 +73,7 @@ test('DSH retries reading the original session after temporary unavailability', 
   ];
   const sessions = new Map([[sessionId, events]]);
   const pageReads = [];
-  let unavailable = false;
+  let outage = null;
 
   t.mock.method(fs, 'readFileSync', (file, encoding) => {
     assert.equal(file, executable);
@@ -85,7 +85,7 @@ test('DSH retries reading the original session after temporary unavailability', 
     if (url.pathname === '/') {
       assert.equal(url.search, '?token=synthetic-token');
       assert.equal(options.redirect, 'manual');
-      if (unavailable) throw new TypeError('synthetic DSH outage');
+      if (outage === 'auth') throw new TypeError('synthetic DSH authentication outage');
       return new Response(null, {status: 303, headers: {'set-cookie': 'dsh-test=allowed; HttpOnly'}});
     }
 
@@ -97,6 +97,7 @@ test('DSH retries reading the original session after temporary unavailability', 
     assert.equal(method, 'session/page');
     const args = payload.args.request;
     pageReads.push(args);
+    if (outage === 'page') throw new TypeError('synthetic DSH page outage');
     return Response.json({type: 'server-response', rpcId, result: {ok: true, value: sessionPage(sessions, args)}});
   });
 
@@ -107,7 +108,7 @@ test('DSH retries reading the original session after temporary unavailability', 
   };
   assert.equal((await readOriginal()).reason, undefined);
 
-  unavailable = true;
+  outage = 'auth';
   await assert.rejects(readOriginal(), {code: 'DSH_OFFLINE'});
   assert.equal(fetchDsh.mock.callCount(), 3);
   assert.deepEqual(pageReads, [{address: {sessionId}}]);
@@ -116,10 +117,26 @@ test('DSH retries reading the original session after temporary unavailability', 
     {seq: 6, type: 'assistant/message', data: {turn: 2, message: {content: [{type: 'text', text: 'original reply'}]}}},
     {seq: 7, type: 'turn/end', data: {turn: 2, reason: {kind: 'completed'}}},
   );
-  unavailable = false;
-  assert.ok((await readOriginal()).reason, 'the original turn must settle after reconnect');
+  outage = null;
+  const savedOriginal = structuredClone(await readOriginal());
+  assert.ok(savedOriginal.reason, 'the original turn must settle after reconnect');
   assert.equal(fetchDsh.mock.callCount(), 5);
   assert.deepEqual(pageReads, [{address: {sessionId}}, {address: {sessionId}}]);
+
+  for (const [stage, code] of [['page', 'DSH_TRANSPORT'], ['auth', 'DSH_OFFLINE']]) {
+    outage = stage;
+    await assert.rejects(readOriginal(), {code});
+    outage = null;
+    assert.deepEqual(await readOriginal(), savedOriginal);
+  }
+
+  assert.deepEqual(fetchDsh.mock.calls.slice(5).map(call => call.arguments[0].pathname), [
+    '/', '/api/session/page',
+    '/', '/api/session/page',
+    '/',
+    '/', '/api/session/page',
+  ]);
+  assert.deepEqual(pageReads, Array(5).fill({address: {sessionId}}));
 });
 
 for(const adapter of ['dsh-desktop', 'dsh-web']) test(adapter + ' authenticates, discovers, runs and continues the original Session without configuration overrides or duplicate prompts', async t => {

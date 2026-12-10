@@ -72,6 +72,35 @@ test('index preserves actual task/unknown execution states, only current artifac
   for(const secret of ['old-version','private-request','private-session','must-not-project'])assert(!JSON.stringify(x).includes(secret));
   assert.match(x.markdown,/unknown/);assert.match(x.markdown,/blocked/);
 });
+test('material references stay scoped to the current report when artifact IDs collide',async t=>{
+  const f=await fixture(t);
+  const other=await f.call('createRun',{teamId:f.run.teamId,name:'另一工作',goal:'隔离资料',acceptance:'不混用'});
+  const state=f.space.read();
+  const current={artifactId:'shared-artifact',version:'v2',reference:'/synthetic/current',producerId:f.a.agentId};
+  const report=(reportId,round,artifact)=>({
+    reportId,round,outcome:'submitted',summary:'合成材料',evidenceSource:'member_report',artifact
+  });
+  const task={title:'交付',ownerId:f.a.agentId,kind:'delivery',state:'blocked',revision:3,round:3,dependsOn:[]};
+  state.workItems.push(
+    {...task,runId:other.runId,workItemId:'foreign-work-item',currentReportId:'foreign-report',
+      reports:[report('foreign-report',3,{...current,reference:'/synthetic/foreign'})]},
+    {...task,runId:f.run.runId,workItemId:'current-work-item',currentReportId:'current-report',
+      reports:[
+        report('old-version',1,{...current,version:'v1'}),
+        report('old-location',2,{...current,reference:'/synthetic/old-location'}),
+        report('current-report',3,current)
+      ]}
+  );
+  f.space.db.prepare('UPDATE state SET body=? WHERE id=1').run(JSON.stringify(state));
+  const {artifacts}=await f.space.tool(f.bSession,'team_materials');
+  assert.equal(artifacts.length,1);
+  assert.equal(artifacts[0].artifactId,current.artifactId);
+  assert.equal(artifacts[0].version,current.version);
+  assert.equal(artifacts[0].reference,current.reference);
+  const otherIndex=await f.call('materials',{runId:other.runId});
+  assert.equal(otherIndex.artifacts.length,1);
+  assert.equal(otherIndex.artifacts[0].reference,'/synthetic/foreign');
+});
 test('Markdown view quotes untrusted labels and keeps long descriptions bounded',async t=>{
   const f=await fixture(t),view=await f.call('context',{runId:f.run.runId});
   view.run.name='<script>\n# forged';view.members[0].purpose='x'.repeat(2000);view.documents.push({documentId:'doc',title:'[link](javascript:bad)\n```',content:'',revision:1});

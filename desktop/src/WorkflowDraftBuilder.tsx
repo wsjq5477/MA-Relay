@@ -128,7 +128,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
       </label>)}
       <label>
         负责人角色绑定
-        <select value={draft.binding} style={fieldStyle}
+        <select value={draft.binding} style={fieldStyle} aria-describedby={`${draftId}-binding-note`}
           onChange={event => edit({
             binding: event.currentTarget.value === "team" ? "team" : "invoker",
           })}>
@@ -136,6 +136,11 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           <option value="team">小队</option>
         </select>
       </label>
+      <p id={`${draftId}-binding-note`} aria-live="polite">
+        两步共用负责人角色，实际执行者待定。运行时需确认{draft.binding === "invoker"
+          ? "发起调用的 Agent。"
+          : "由哪位小队成员承担该角色。"}
+      </p>
       <label>
         <input type="checkbox" checked={draft.handoff}
           onChange={event => edit({ handoff: event.currentTarget.checked })} />

@@ -33,6 +33,19 @@ test('reads structuredContent when the MCP server advertises an output schema', 
   assert.deepEqual(extractToolPayload({ content: [], structuredContent: payload }), payload)
 })
 
+test('keeps an empty structured result when the JSON text lists an agent', () => {
+  const result = {
+    structuredContent: { schema: 1, readOnly: true, items: [] },
+    content: [{
+      type: 'text',
+      text: JSON.stringify({ schema: 1, readOnly: true, items: [upstreamItem()] }),
+    }],
+  }
+  const view = toConnectionsView(extractToolPayload(result), SOURCE)
+  assert.deepEqual(view.totals, { agents: 0, machines: 0 })
+  assert.deepEqual(view.machines, [])
+})
+
 test('falls back to the JSON text block', () => {
   const payload = { readOnly: true, items: [] }
   assert.deepEqual(extractToolPayload({ content: [{ type: 'text', text: JSON.stringify(payload) }] }), payload)

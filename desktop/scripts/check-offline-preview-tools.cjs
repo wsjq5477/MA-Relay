@@ -883,6 +883,10 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const groups = issues.locator(":scope > li");
   const order = draft.getByRole("list", {name:"草稿步骤顺序", exact:true}).getByRole("listitem");
   const textOrder = ["输出文本", "输出文本（无产物依赖）"];
+  const binding = draft.getByRole("combobox", {name:"负责人角色绑定", exact:true});
+  const invokerNote = "两步共用负责人角色，实际执行者待定。运行时需确认发起调用的 Agent。";
+  await expect(binding).toHaveAccessibleDescription(invokerNote);
+  await expect(draft.getByText(invokerNote, {exact:true})).toBeVisible();
   await expect(order).toHaveText(textOrder);
   await expect(show).toBeDisabled();
   await expect(status).toHaveText("");
@@ -933,7 +937,10 @@ async function checkWorkflowDraftBuilder(browser, url) {
   assert.deepEqual(JSON.parse(await output.inputValue()), textDraft);
   await expect(draft.locator("b")).toHaveCount(0);
 
-  await draft.getByRole("combobox", {name:"负责人角色绑定", exact:true}).selectOption("team");
+  await binding.selectOption("team");
+  const teamNote = "两步共用负责人角色，实际执行者待定。运行时需确认由哪位小队成员承担该角色。";
+  await expect(binding).toHaveAccessibleDescription(teamNote);
+  await expect(draft.getByText(teamNote, {exact:true})).toBeVisible();
   await expect(output).toHaveCount(0);
   const handoff = draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true});
   await handoff.press("Space");

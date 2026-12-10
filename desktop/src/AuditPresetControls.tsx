@@ -83,7 +83,7 @@ function DirectoryAuditPresetControls({directory, filters, validScope, scopeLabe
       if (!item) { setMessage("预设已删除或无法识别。"); return; }
       if (!validScope(item.machineFilter)) { setMessage("预设中的机器不在当前目录，筛选未改变。"); return; }
       onApply({ taskStatus: item.taskStatus, machineFilter: item.machineFilter });
-      setMessage("已应用预设。");
+      setMessage(`已应用预设「${item.name}」。时间范围保留当前选择。相对范围以本机当前时钟为基准。缺少可核验的 UTC 覆盖区间，无法确认记录是否齐全。`);
     } catch { setMessage("无法读取该预设，筛选未改变。"); }
   }
   function remove(nameToRemove: string) {
