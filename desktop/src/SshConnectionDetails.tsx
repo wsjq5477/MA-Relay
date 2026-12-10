@@ -41,6 +41,13 @@ const nextSetupEvidence: Readonly<Partial<Record<SshConnectionState | "unknown",
   handshaking: "远端后台身份确认结果",
   online: "当前 Agent 身份与可用性记录",
 };
+const localSettingToReview: Readonly<Partial<Record<SshConnectionState, string>>> = {
+  validating_host: "本机对此连接的主机信任设置",
+  awaiting_host_trust: "本机对此连接的主机信任设置",
+  authenticating: "本机为此连接选择的 SSH 凭据",
+  needs_credentials: "本机为此连接选择的 SSH 凭据",
+};
+const faultEvidence = "仅凭阶段记录无法确认是否已报告故障。";
 const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[a-z\d]+(?:[.-][a-z\d]+)*)?$/i;
 
 export function selectSshDetails(rows: readonly Machine[] | undefined, selected: SshDetailsSelection): SelectionProjection | null {
@@ -84,6 +91,7 @@ function SshConnectionDetailsModal({ recorded, stale, onClose }: {
     : stale ? "上次保留的记录" : "最新读取的记录";
   const stage = display?.stage && knownStages.has(display.stage) ? display.stage : "unknown";
   const handoffFocus = stage === "unknown" ? undefined : stageHandoffFocus[stage];
+  const localSetting = !retained && stage !== "unknown" ? localSettingToReview[stage] : undefined;
   const nextEvidence = retained
     ? "原连接的最新阶段记录"
     : nextSetupEvidence[stage] ?? "可定位接入进度的阶段记录";
@@ -91,7 +99,7 @@ function SshConnectionDetailsModal({ recorded, stale, onClose }: {
   const stageEvidence = !display
     ? "没有可用于交接的原连接记录。"
     : handoffFocus ? `阶段来自${stageSource}。` : `${stageSource}没有可识别的阶段。`;
-  const support = ["SSH 连接诊断", "记录来源：" + evidence, "连接阶段：" + stage].join("\n");
+  const support = ["SSH 连接诊断", "记录来源：" + evidence, "最后记录阶段：" + stage, faultEvidence].join("\n");
   const result = copied?.value === support ? copied : null;
   async function copy(trigger: HTMLButtonElement) {
     const attempt = ++copyAttempt.current;
@@ -114,12 +122,14 @@ function SshConnectionDetailsModal({ recorded, stale, onClose }: {
         <section aria-label="端点阶段摘要">
           <h3>端点阶段摘要</h3>
           <p>{stageEvidence}</p>
-          {handoffFocus && <p>交接关注{handoffFocus}。</p>}
+          <p>{faultEvidence}</p>
+          {localSetting ? <p>建议核对{localSetting}。</p>
+            : handoffFocus && <p>交接关注{handoffFocus}。</p>}
           <p>建议下一步核对：{nextEvidence}。</p>
         </section>
         {display ? (
           <dl aria-label={retained ? "上次保留的详情" : "已读取的详情"}>
-            <dt>连接阶段</dt><dd>{display.stage ? sshStageLabel(display.stage) : "未记录"}</dd>
+            <dt>最后记录阶段</dt><dd>{display.stage ? sshStageLabel(display.stage) : "未记录"}</dd>
             <dt>远端后台版本</dt><dd>{display.version ?? "未记录"}</dd>
             <dt>机器上次同步（UTC）</dt><dd>{display.synced ?? "未记录"}</dd>
           </dl>
