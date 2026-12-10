@@ -5,6 +5,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
   const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
   const member={agentId:"approval-fixture-member",kind:"mcp",entryKey:"fixture-member",name:"模拟成员",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false,role:"leader"};
   const run={runId:"approval-fixture",teamId:"approval-team",name:"验收状态测试",goal:"核对",acceptance:"完成标准",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
+  const otherRun={...run,runId:"approval-fixture-other",name:"另一项工作",acceptance:"核对另一项工作的交付清单"};
   const item=(workItemId,title,state)=>({workItemId,title,state,description:"合成描述",ownerId:member.agentId,kind:"delivery",dependsOn:[],revision:1,round:1,reports:[]});
   const items=[item("accepted","已通过复验","completed"),item("review","复核测试报告","review"),
     item("blocked","暂未拿到产物","blocked"),item("wait","等待前置的任务","waiting"),item("unknown","状态未识别","undefined-stage")];
@@ -16,6 +17,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
   ]});
   const artifactRow=artifact=>({...artifact,workItemId:items[0].workItemId,access:"reference-not-checked"});
   let artifacts=[artifactRow(currentArtifact)];
+  let wrongIndexRun=false;
   const unexpected=[],errors=[];let series="normal";
   try {
     await page.addInitScript(()=>{ window.teamReceiptCopies=[];window.blockTeamClipboard=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText: async text=>{ if(window.blockTeamClipboard)throw Error("fixture denied");
@@ -27,17 +29,20 @@ async function checkTeamAcceptanceReceipt(browser,url) {
       if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
       if(u.pathname!=="/rpc")return route.continue();
       const {method,params={}}=req.postDataJSON();let result;
+      const requestedRun=[run,otherRun].find(candidate=>candidate.runId===params.runId);
       if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
       if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
-      if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
-      if(method==="team.refresh"&&params.runId===run.runId){
+      if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run,otherRun]};
+      if(method==="team.refresh"&&requestedRun){
         if(series==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
-        result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],
-          workItems:series==="dupe"?[items[0],items[0]]:series==="valid"?items.slice(0,4):items,handoffGrants:[],handoffs:[],acceptance: series==="valid"?{acceptedAt:"2031-01-10T00:00:00Z",acceptedBy:"fixture private member",summary:"fixture private summary only"}:null};
+        result={run:requestedRun,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],
+          workItems:requestedRun===otherRun?[]:series==="dupe"?[items[0],items[0]]:series==="valid"?items.slice(0,4):items,handoffGrants:[],handoffs:[],acceptance: requestedRun===run&&series==="valid"?{acceptedAt:"2031-01-10T00:00:00Z",acceptedBy:"fixture private member",summary:"fixture private summary only"}:null};
       }
-      if(method==="team.materials"&&params.runId===run.runId)
-        result={schema:1,readOnly:true,snapshotId:"receipt-fixture-index",markdown:"",run:{runId:run.runId,name:run.name,state:run.state},
-          documents:{items:[],total:0,hasMore:false,next:null},artifacts};
+      if(method==="team.materials"&&requestedRun){
+        const indexRun=wrongIndexRun?run:requestedRun;
+        result={schema:1,readOnly:true,snapshotId:"receipt-fixture-index",markdown:"",run:{runId:indexRun.runId,name:indexRun.name,state:indexRun.state},
+          documents:{items:[],total:0,hasMore:false,next:null},artifacts:indexRun===run?artifacts:[]};
+      }
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
     });
@@ -63,19 +68,48 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const indexDetails=materials.getByText("当前产物引用（未检查可达性）",{exact:true});
     const currentReference=materials.getByText("当前报告中的产物引用 · 已通过复验",{exact:true});
     const refreshMaterials=materials.getByRole("button",{name:"刷新材料索引",exact:true});
-    await materials.getByRole("button",{name:"打开材料索引",exact:true}).press("Enter");
+    const openMaterials=materials.getByRole("button",{name:"打开材料索引",exact:true});
+    const checklist=materials.getByRole("region",{name:"本次工作复核清单",exact:true});
+    const criterion=checklist.getByRole("checkbox",{name:"已对照本次完成标准",exact:true});
+    await openMaterials.press("Enter");
     await indexDetails.press("Enter");
     await expect(currentReference).toBeVisible();
+    await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：1 条");
+    await expect(checklist).toContainText(currentArtifact.reference);
+    await expect(checklist).toContainText("产物的可达性和内容仍需人工核对。");
+    await expect(checklist.getByText(run.acceptance,{exact:true})).toBeVisible();
+    await criterion.check();
+    await expect(criterion).toBeChecked();
+
+    series="stale";
+    await refresh.press("Enter");
+    await expect(checklist.getByRole("status")).toHaveText("当前工作记录未确认，请刷新工作后继续复核。");
+    await expect(checklist.getByRole("checkbox")).toHaveCount(0);
+    await expect(checklist).not.toContainText(currentArtifact.reference);
+    series="valid";
+    await refresh.press("Enter");
+    await expect(checklist).toContainText(currentArtifact.reference);
+    await expect(criterion).not.toBeChecked();
 
     artifacts=[artifactRow(priorArtifact)];
     await refreshMaterials.press("Enter");
     await expect(materials.getByText("查看来源 · 已通过复验",{exact:true})).toHaveCount(1);
     await expect(currentReference).toHaveCount(0);
+    await expect(checklist).toContainText("缺少可核对引用的交付任务：已通过复验");
+    await expect(checklist).not.toContainText(priorArtifact.reference);
 
     artifacts=[artifactRow({...currentArtifact,reference:"fixture/mismatch.md"})];
     await refreshMaterials.press("Enter");
     await expect(materials.getByText("查看关联任务 · 已通过复验",{exact:true})).toHaveCount(1);
     await expect(currentReference).toHaveCount(0);
+    await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：0 条");
+    await expect(checklist).not.toContainText("fixture/mismatch.md");
+
+    artifacts=[artifactRow(currentArtifact),artifactRow({...currentArtifact,reference:"fixture/conflict.md"})];
+    await refreshMaterials.press("Enter");
+    await expect(materials).toContainText("索引中的产物引用：2 条（未检查文件可达性）");
+    await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：0 条");
+    await expect(checklist).not.toContainText(currentArtifact.reference);
 
     artifacts=[];
     await refreshMaterials.press("Enter");
@@ -108,6 +142,30 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(status).not.toContainText("已复制小队验收摘要");
     await expect(box).toHaveCount(0);
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expected]);
+
+    series="valid";
+    artifacts=[artifactRow(currentArtifact)];
+    await refresh.press("Enter");
+    await expect(copy).toBeVisible();
+    await refreshMaterials.press("Enter");
+    await expect(checklist).toContainText(currentArtifact.reference);
+    await criterion.check();
+    const runPicker=team.getByRole("combobox",{name:"当前工作",exact:true});
+    await runPicker.selectOption(otherRun.runId);
+    await expect(team.getByRole("heading",{name:otherRun.name,exact:true})).toBeVisible();
+    await expect(checklist).toHaveCount(0);
+    wrongIndexRun=true;
+    await openMaterials.press("Enter");
+    await expect(materials.getByRole("alert")).toContainText("后台未返回本工作的材料索引");
+    await expect(checklist.getByRole("checkbox")).toHaveCount(0);
+    await expect(checklist).not.toContainText(currentArtifact.reference);
+    wrongIndexRun=false;
+    await refreshMaterials.press("Enter");
+    await expect(checklist.getByText(otherRun.acceptance,{exact:true})).toBeVisible();
+    await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：0 条");
+    await expect(checklist.getByText(run.acceptance,{exact:true})).toHaveCount(0);
+    await expect(checklist).not.toContainText(currentArtifact.reference);
+    await expect(criterion).not.toBeChecked();
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

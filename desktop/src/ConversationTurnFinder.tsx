@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { streamingAnswer } from "./api";
 import type { Task, ToolKind } from "./types";
 
@@ -22,6 +22,36 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const [input, setInput] = useState("");
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState(false);
+  const returnPoint = useRef<{ button: HTMLButtonElement; recordId: string; turn: HTMLElement | null } | null>(null);
+
+  useEffect(() => {
+    const trackFocus = (event: FocusEvent) => {
+      const jump = returnPoint.current;
+      if (!jump) return;
+      const target = event.target;
+      if (!jump.turn && target instanceof HTMLElement && target.matches(".workspace-turns .workspace-turn") && target.dataset.turnRecord === jump.recordId) {
+        jump.turn = target;
+      } else if (target !== jump.turn) {
+        returnPoint.current = null;
+      }
+    };
+    const returnToResult = (event: KeyboardEvent) => {
+      const jump = returnPoint.current;
+      if (!jump?.turn || event.target !== jump.turn || event.key !== "Escape" || event.defaultPrevented ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      returnPoint.current = null;
+      if (!jump.button.isConnected || !jump.button.closest("details")?.open) return;
+      event.preventDefault();
+      jump.button.focus();
+    };
+    document.addEventListener("focusin", trackFocus);
+    document.addEventListener("keydown", returnToResult);
+    return () => {
+      document.removeEventListener("focusin", trackFocus);
+      document.removeEventListener("keydown", returnToResult);
+    };
+  }, []);
+
   const needle = input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
     if (!needle) return { rows: [], unavailable: 0 };
@@ -46,9 +76,15 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * pageSize;
   const shown = results.rows.slice(start, start + pageSize);
-  const locateResult = (recordId: string) => setFailed(!locate(recordId));
+  const locateResult = (recordId: string, button: HTMLButtonElement) => {
+    returnPoint.current = { button, recordId, turn: null };
+    const located = locate(recordId);
+    if (!located) returnPoint.current = null;
+    setFailed(!located);
+  };
   const changePage = (nextPage: number) => {
     if (nextPage < 0 || nextPage > lastPage) return;
+    returnPoint.current = null;
     setPage(nextPage);
     setFailed(false);
   };
@@ -57,7 +93,12 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     <summary>查找本会话轮次</summary>
     <label htmlFor={listId}>搜索当前会话文字</label>
     <input id={listId} type="search" maxLength={120} value={input}
-      onChange={event => { setInput(event.currentTarget.value); setPage(0); setFailed(false); }}
+      onChange={event => {
+        returnPoint.current = null;
+        setInput(event.currentTarget.value);
+        setPage(0);
+        setFailed(false);
+      }}
       placeholder="问题或回答中的词" />
     <p role="status">
       {!needle && "仅搜索当前已显示的会话内容，不隐藏任何轮次。"}
@@ -67,6 +108,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
       {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条可定位结果。`}
       {failed && " 原轮次已变化，请重新选择。"}
+      {shown.length > 0 && " 定位后按 Esc 返回该搜索结果。"}
     </p>
     {lastPage > 0 && <div role="group" aria-label="匹配轮次分页">
       <button type="button" className="text-btn" aria-disabled={currentPage === 0}
@@ -79,7 +121,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       </button>
     </div>}
     {!!shown.length && <ul aria-label="匹配轮次">{shown.map(result => <li key={result.id}>
-      <button type="button" className="text-btn" onClick={() => locateResult(result.id)}>
+      <button type="button" className="text-btn" onClick={event => locateResult(result.id, event.currentTarget)}>
         第 {result.turn} 轮 · 记录 {result.position} · {result.text}
       </button>
     </li>)}</ul>}

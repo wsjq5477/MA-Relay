@@ -82,6 +82,52 @@ function compare(before: Preview, after: Preview) {
     });
 }
 
+function compatibilityLines(side: Side, preview: Preview) {
+  const steps = preview.stepShapes;
+  const choiceInputs = preview.inputChoiceCounts.filter(count => count > 0);
+  const outputs = starterKinds.flatMap(kind => {
+    const count = steps.filter(step => step.output === kind).length;
+    return count ? [`${outputNames[kind]} ${count}`] : [];
+  });
+  const artifactSources = preview.dataflowEdges.filter(edge => edge.role === "artifactSource").length;
+  const checkedArtifacts = preview.dataflowEdges.filter(edge => edge.role === "checkedArtifact").length;
+  return [
+    side,
+    `步骤 ${preview.stepCount} · 条件 ${steps.filter(step => step.condition).length} · 事前审查 ${steps.filter(step => step.review).length} · 独占输入 ${steps.filter(step => step.exclusive).length}`,
+    `角色声明 · 调用方 ${preview.roleBindings.filter(binding => binding === "invoker").length} · 小队 ${preview.roleBindings.filter(binding => binding === "team").length}`,
+    `输入声明 · 自由文本 ${preview.inputChoiceCounts.length - choiceInputs.length} · 选择 ${choiceInputs.length}（共 ${choiceInputs.reduce((total, count) => total + count, 0)} 项）`,
+    `产物声明 · ${outputs.join(" · ") || "未声明"}`,
+    `产物交接 · 产物引用 ${artifactSources} · 核对结果引用 ${checkedArtifacts} · 声明产物根目录 ${preview.artifactRootCount}`,
+  ];
+}
+
+function CompatibilitySummary({ old, next }: { old: Preview | null; next: Preview | null }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  const text = [
+    "工作流兼容性摘要",
+    "仅统计定义声明。实际角色、产物目录和可运行性未核验。",
+    ...(old ? ["", ...compatibilityLines("旧版", old)] : []),
+    ...(next ? ["", ...compatibilityLines("新版", next)] : []),
+  ].join("\n");
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyStatus("已复制摘要。");
+    } catch {
+      setCopyStatus("无法写入剪贴板。可在文本框内手动复制。");
+    }
+  }
+
+  return <>
+    <label>摘要（只读）<textarea rows={5} readOnly spellCheck={false}
+      style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }} value={text} />
+    </label>
+    <button className="btn small" type="button" onClick={copy}>复制摘要</button>
+    <div aria-live="polite">{copyStatus}</div>
+  </>;
+}
+
 function ReproducibilityRequirements({ side, preview }: { side: Side; preview: Preview }) {
   const inputs = preview.inputChoiceCounts.map((count, index) =>
     `输入 ${index + 1}（${count ? `${count} 项选择` : "自由文本"}）`,
@@ -348,6 +394,10 @@ export default function WorkflowRecipePreview() {
       {!!diff?.length && <ul aria-label="步骤位置差异">
         {diff.map(change => <li key={change}>{change}</li>)}
       </ul>}
+      {(old || next) && <details>
+        <summary>工作流兼容性摘要</summary>
+        <CompatibilitySummary key={`${panes.旧版.revision}:${panes.新版.revision}`} old={old} next={next} />
+      </details>}
       {dataflowPanes.length > 0 && <section aria-label="工作流数据流清单">
         <h3>工作流数据流清单</h3>
         <p>仅供逻辑审阅，此处未核验产物或核对结果。</p>

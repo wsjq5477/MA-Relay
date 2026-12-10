@@ -183,6 +183,7 @@ export function previewWorkflowRecipe(paste: string) {
   const stepShapes: { binding: "invoker" | "team"; output: Output | undefined; review: boolean; condition: boolean; exclusive: boolean }[] = [];
   const stepConditions: (StepCondition | null)[] = [];
   const stepExclusiveInputs: (number | null)[] = [];
+  let artifactRootCount = 0;
   for (const { key, row } of steps) {
     const position = stepShapes.length + 1;
     const role = id(row.role);
@@ -193,7 +194,10 @@ export function previewWorkflowRecipe(paste: string) {
       ? null
       : inputs.get(id(row.exclusiveInput));
     requireValid(exclusiveInput !== undefined, "unknown-dependency");
-    if (row.artifactRoot !== undefined) string(row.artifactRoot, 1024);
+    if (row.artifactRoot !== undefined) {
+      string(row.artifactRoot, 1024);
+      artifactRootCount++;
+    }
     requireValid(row.reviewBefore === undefined || row.reviewBefore === true);
     requireValid(row.reportFailure === undefined || row.reportFailure === true);
 
@@ -246,6 +250,7 @@ export function previewWorkflowRecipe(paste: string) {
     stepExclusiveInputs,
     outputKinds: [...outputs],
     stepCount: steps.length,
+    artifactRootCount,
     stepShapes,
     dataflowEdges,
   };

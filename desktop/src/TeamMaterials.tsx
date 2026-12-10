@@ -53,6 +53,47 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
   </details>;
 }
 
+function TeamReviewChecklist({ run, items, artifacts, origins }: {
+  run: TeamContext['run'];
+  items: TeamWorkItem[];
+  artifacts: ArtifactRow[];
+  origins: ReturnType<typeof artifactOrigin>[];
+}) {
+  const references = artifacts.flatMap((row, position) => {
+    const origin = origins[position];
+    const report = origin?.report;
+    if (!origin || !report || report.reportId !== origin.item.currentReportId ||
+      !Number.isSafeInteger(report.round) || report.round < 1 || report.round !== origin.item.round) return [];
+    const matches = artifacts.filter(candidate => candidate.workItemId === row.workItemId &&
+      candidate.artifactId === row.artifactId && candidate.version === row.version);
+    return matches.length === 1 ? [{ row, item: origin.item, report }] : [];
+  });
+  const referencedItems = new Set(references.map(({ item }) => item.workItemId));
+  const gaps = items.filter(item => item.kind === 'delivery' && !referencedItems.has(item.workItemId));
+  const checklistKey = JSON.stringify([
+    run.runId, run.revision, run.acceptance,
+    items.map(item => [item.workItemId, item.revision, item.state, item.round, item.currentReportId]),
+    references.map(({ row, report }) => [row.workItemId, report.reportId, row.artifactId, row.version, row.reference]),
+  ]);
+
+  return <fieldset key={checklistKey}>
+    <legend>复核步骤</legend>
+    <p className="team-meta">勾选仅保留在当前清单中。</p>
+    <label className="team-check"><input type="checkbox"/>已对照本次完成标准</label>
+    <pre>{hasText(run.acceptance) ? run.acceptance : '本次工作未提供完成标准。'}</pre>
+    <label className="team-check"><input type="checkbox"/>已核对当前报告的产物引用和缺口</label>
+    <p>当前报告与所读索引一致的产物引用：{references.length} 条</p>
+    {references.length > 0 && <ul>{references.map(({ row, item, report }) =>
+      <li key={item.workItemId}><strong>{item.title}</strong> · 第 {report.round} 轮 · {report.reportId}
+        <br/>{row.version} · {row.reference}</li>
+    )}</ul>}
+    {gaps.length > 0 && <p>缺少可核对引用的交付任务：{gaps.map(item => item.title).join('、')}</p>}
+    <p className="team-meta">产物的可达性和内容仍需人工核对。可从下方读取共享文档的指定版本。</p>
+    <label className="team-check"><input type="checkbox"/>已人工核对所需材料的访问、版本与内容</label>
+    <label className="team-check"><input type="checkbox"/>已在任务板核对复验结果与未解决事项</label>
+  </fieldset>;
+}
+
 type TeamMaterialsProps = { runId: string; workContext?: TeamContext };
 export default function TeamMaterials(props: TeamMaterialsProps) {
   return <TeamMaterialsForRun key={props.runId} {...props} />;
@@ -120,6 +161,12 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
       {busy && <p role="status">正在读取材料索引…</p>}
       {error && <p className="notice-banner" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
+      <section aria-label="本次工作复核清单">
+        <h3>本次工作复核清单</h3>
+        {!index ? <p role="status">读取本次工作的材料索引后可开始复核。</p>
+          : !source || !workContext ? <p role="status">当前工作记录未确认，请刷新工作后继续复核。</p>
+          : <TeamReviewChecklist run={workContext.run} items={source} artifacts={index.artifacts} origins={indexedOrigins} />}
+      </section>
       {index && <>
         <p className="team-meta">读取于 {time(readAt)} · 刷新从首页重新读取。</p>
         <section aria-label="材料交接概览">

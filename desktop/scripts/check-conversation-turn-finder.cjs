@@ -75,9 +75,19 @@ async function checkConversationTurnFinder(browser,url){
   await page.keyboard.press("Enter");
   await expect(turns.nth(116)).toBeFocused();
   await expect(turns.nth(116)).toContainText("回执：turn-finder-a / 117");
-  await result.last().press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(result.first()).toBeFocused();
+  await expect(status).toContainText("当前显示第 26 至 27 条可定位结果");
+  await page.keyboard.press("Tab");
+  await expect(result.last()).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(turns.nth(117)).toBeFocused();
   await expect(turns.nth(117)).toContainText("回执：turn-finder-a / 118");
+  await page.keyboard.press("Escape");
+  await expect(result.last()).toBeFocused();
+  await expect(result.last()).toBeInViewport();
+  await expect(input).toHaveValue(" 同一条关键词 ");
+  await expect(status).toContainText("当前显示第 26 至 27 条可定位结果");
   await previous.press("Enter");
   await expect(result).toHaveCount(25);
   await result.first().press("Enter");
@@ -89,10 +99,16 @@ async function checkConversationTurnFinder(browser,url){
   await input.fill("不存在的关键词");
   await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);
+  await input.fill(" 同一条关键词 ");
+  await result.first().press("Enter");
+  await expect(turns.first()).toBeFocused();
   assert.deepEqual(reads.slice(0,readsBeforeSearch.length),readsBeforeSearch);
   assert.ok(reads.slice(readsBeforeSearch.length).every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id)); // The mounted conversation may poll its existing source.
   await list.getByRole("button",{name:/乙的原会话/}).press("Enter");
   await expect(turns).toHaveCount(2);
+  await turns.first().focus();
+  await page.keyboard.press("Escape");
+  await expect(turns.first()).toBeFocused();
   await finder.locator("summary").press("Enter");
   await expect(input).toHaveValue("");
   await input.fill("同一条关键词");
@@ -100,6 +116,9 @@ async function checkConversationTurnFinder(browser,url){
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
   await expect(turns.first()).toContainText("回执：turn-finder-b / 1");
+  await page.keyboard.press("Escape");
+  await expect(result.first()).toBeFocused();
+  await expect(input).toHaveValue("同一条关键词");
   assert.ok(reads.some(([machineId,conversationId])=>machineId===b.machineId&&conversationId===id));
   assert.deepEqual(unplanned,[]);
   assert.deepEqual(errors,[]);

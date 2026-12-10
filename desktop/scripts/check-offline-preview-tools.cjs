@@ -263,6 +263,69 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(input).toHaveValue("");
 
+  const summaryToggle = box.getByText("工作流兼容性摘要", {exact:true});
+  const summaryText = box.getByRole("textbox", {name:"摘要（只读）", exact:true});
+  const copySummary = box.getByRole("button", {name:"复制摘要", exact:true});
+  const sourceSummary = [
+    "工作流兼容性摘要",
+    "仅统计定义声明。实际角色、产物目录和可运行性未核验。",
+    "",
+    "旧版",
+    "步骤 3 · 条件 1 · 事前审查 0 · 独占输入 0",
+    "角色声明 · 调用方 1 · 小队 1",
+    "输入声明 · 自由文本 1 · 选择 1（共 2 项）",
+    "产物声明 · 产物与 SHA-256 1 · 核对前序产物 1",
+    "产物交接 · 产物引用 1 · 核对结果引用 1 · 声明产物根目录 1",
+  ].join("\n");
+  await page.evaluate(() => {
+    window.workflowCompatibilityCopies = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {writeText: async text => { window.workflowCompatibilityCopies.push(text); }},
+    });
+  });
+  await summaryToggle.press("Enter");
+  await expect(summaryText).toHaveValue(sourceSummary);
+  await expect(summaryText).toHaveJSProperty("readOnly", true);
+  await paste(JSON.stringify({
+    ...value,
+    steps: value.steps.map((step, index) => ({
+      ...step, artifactRoot: undefined, reviewBefore: index === 0 ? true : undefined,
+    })),
+  }), next);
+  const comparedSummary = [
+    sourceSummary,
+    "",
+    "新版",
+    "步骤 3 · 条件 1 · 事前审查 1 · 独占输入 0",
+    "角色声明 · 调用方 1 · 小队 1",
+    "输入声明 · 自由文本 1 · 选择 1（共 2 项）",
+    "产物声明 · 产物与 SHA-256 1 · 核对前序产物 1",
+    "产物交接 · 产物引用 1 · 核对结果引用 1 · 声明产物根目录 0",
+  ].join("\n");
+  await expect(summaryText).toHaveValue(comparedSummary);
+  assert.deepEqual(await page.evaluate(() => window.workflowCompatibilityCopies), []);
+  await summaryToggle.focus();
+  await page.keyboard.press("Tab");
+  await expect(summaryText).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(copySummary).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(box.getByText("已复制摘要。", {exact:true})).toBeVisible();
+  assert.deepEqual(await page.evaluate(() => window.workflowCompatibilityCopies), [comparedSummary]);
+  assert.ok(await box.evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("Clipboard unavailable"); };
+  });
+  await copySummary.press("Enter");
+  const copyFailure = box.getByText("无法写入剪贴板。可在文本框内手动复制。", {exact:true});
+  await expect(copyFailure).toBeVisible();
+  await expect(summaryText).toHaveValue(comparedSummary);
+  await paste("not-json", next);
+  await expect(summaryText).toHaveValue(sourceSummary);
+  await expect(copyFailure).toHaveCount(0);
+  await summaryToggle.press("Space");
+
   const portableInputFixture = exclusiveInput => JSON.stringify({
     ...value,
     steps: value.steps.map((step, index) => index === 2 ? { ...step, exclusiveInput } : step),
