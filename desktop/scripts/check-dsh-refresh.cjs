@@ -170,11 +170,25 @@ async function checkDshRefresh(browser, previewOrigin) {
       await save.evaluate(element => element.click());
     }
 
+    async function expectOfflineChecklist() {
+      await expect(section.getByText("这里显示 DSH 连接配置的读取状态。原会话读回需要实际观察记录。", { exact: true })).toBeVisible();
+      const summary = section.getByText("核对原会话读回", { exact: true });
+      const items = section.getByRole("listitem");
+      await summary.click();
+      await expect(items).toHaveText([
+        "只有历史配置或本次读取失败时，将当前配置记为待核实。",
+        "用已有的原会话标识核对读回记录，再比对当前配置与读回中都明确记录的机器、DSH 类型和服务地址。",
+        "读回缺失、过期或无法确认会话标识时，记为待核实。有明确差异时，记录不匹配的字段。",
+      ]);
+      await summary.click();
+    }
+
     async function expectHistory() {
       await expect(history).toBeVisible();
       await expect(historicalSelection).toBeVisible();
       await expect(enabledRow).toBeVisible();
       await expectReadOnly();
+      await expectOfflineChecklist();
     }
 
     async function expectConfirmed(row, toggle) {
@@ -188,12 +202,14 @@ async function checkDshRefresh(browser, previewOrigin) {
       await expect(save).toBeEnabled();
       await expect(toggles).toHaveCount(1);
       await expect(toggle).toBeEnabled();
+      await expectOfflineChecklist();
     }
 
     await expect(liveStatus).toHaveText("初次读取连接状态失败，请刷新核对。");
     await expect(history).toHaveCount(0);
     await expect(enabledRow).toHaveCount(0);
     await expectReadOnly();
+    await expectOfflineChecklist();
 
     await refreshTo(2);
     await expectConfirmed(enabledRow, disable);

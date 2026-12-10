@@ -181,6 +181,8 @@ function resultOf(pane: Pane) {
 export default function WorkflowRecipePreview() {
   const generations = useRef<Record<Side, number>>({ 旧版: 0, 新版: 0 });
   const pickers = useRef<Record<Side, HTMLInputElement | null>>({ 旧版: null, 新版: null });
+  const draftStart = useRef<HTMLElement>(null);
+  const [showExample, setShowExample] = useState(false);
   const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number; starter?: StarterKind }>>({
     旧版: { pane: null, revision: 0 },
     新版: { pane: null, revision: 0 },
@@ -233,7 +235,23 @@ export default function WorkflowRecipePreview() {
 
   return <details className="settings-local-inspection">
     <summary>预览工作流定义</summary>
-    <WorkflowDraftBuilder result={draftResult} onResultChange={updateDraftResult} />
+    <button className="btn small" type="button" aria-expanded={showExample}
+      onClick={() => setShowExample(current => !current)}>
+      查看内置文本工作流示例（含提示词）
+    </button>
+    {showExample && <section aria-label="内置文本工作流示例">
+      <p>此处只显示内置示例的 JSON 和步骤提示词，不读取草稿，不创建或运行工作流。</p>
+      <label>示例 JSON（只读）<textarea rows={8} readOnly spellCheck={false}
+        style={{ inlineSize: "100%", boxSizing: "border-box" }}
+        value={workflowRecipeStarterJson("text")} /></label>
+      <button className="btn small" type="button" onClick={() => {
+        setShowExample(false);
+        draftStart.current?.focus();
+      }}>返回草稿</button>
+    </section>}
+    <section aria-label="工作流草稿" ref={draftStart} tabIndex={-1}>
+      <WorkflowDraftBuilder result={draftResult} onResultChange={updateDraftResult} />
+    </section>
     <section aria-label="工作流离线预览">
       <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较对应步骤。不保存原文，不导入或执行。</p>
       {sides.map(side => {

@@ -69,6 +69,15 @@ export default function DshSettings({node,disabled=false,onBusyChange}:{node:Age
    {last.row&&<p>{last.row.origin?last.row.origin+' · ':''}{last.row.label}</p>}
   </div>}
   {phase==='confirmed'&&connection&&<div className="settings-row"><span>{connection.origin} · {connection.error?'配置损坏':connection.enabled?'已启用':'已停用'}</span><button className="btn" disabled={busy||disabled||!writable} onClick={()=>void save(true)}>{connection.enabled?'停用连接':'启用连接'}</button></div>}
+  <p className="settings-footnote">这里显示 DSH 连接配置的读取状态。原会话读回需要实际观察记录。</p>
+  <details>
+   <summary>核对原会话读回</summary>
+   <ul>
+    <li>只有历史配置或本次读取失败时，将当前配置记为待核实。</li>
+    <li>用已有的原会话标识核对读回记录，再比对当前配置与读回中都明确记录的机器、DSH 类型和服务地址。</li>
+    <li>读回缺失、过期或无法确认会话标识时，记为待核实。有明确差异时，记录不匹配的字段。</li>
+   </ul>
+  </details>
   <p className="settings-footnote">停用保留历史和原请求。服务重启后若 token 变化，请更新原地址；更换服务地址会形成新连接。Desktop、Web 和 CLI 会话分别归属。</p>
   {phase==='confirmed'&&notice&&<p role="status">{notice}</p>}
  </section>;
