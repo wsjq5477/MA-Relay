@@ -5,12 +5,18 @@ async function checkTeamReviewByOwner(browser,url) {
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const member=(agentId,role)=>({agentId,entryKey:agentId+"-fixture",name:"同名成员",kind:"mcp",role,purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false});
  const a=member("fixture-owner-A","leader"),b=member("fixture-owner-B","member"),c=member("fixture-owner-C","member");
+ const d=member("fixture-owner-D","member");
  const members=[a,b,c];
  const run={runId:"owner-fixture",teamId:"owner-team",name:"负责人验收测试",goal:"核对",acceptance:"完成条件",charter:"",leaderId:a.agentId,memberIds:members.map(entry=>entry.agentId),state:"active",paused:false,revision:1};
+ const nextMembers=[a,c,d];
+ const nextRun={...run,runId:"owner-fixture-next",memberIds:nextMembers.map(entry=>entry.agentId)};
  const item=(workItemId,title,state,ownerId)=>({workItemId,title,state,ownerId,description:"合成工作项",kind:"delivery",dependsOn:[],revision:1,round:1,reports:[]});
  const items=[item("review-a","甲的待验收","review",a.agentId),item("done-a","甲已完成","completed",a.agentId),
    item("blocked-b","乙的受阻","blocked",b.agentId),item("review-b","乙的待验收","review",b.agentId),
    item("review-unlisted","名单外的待验收","review","fixture-unlisted")];
+ const nextItems=[item("next-review-d","乙的待验收","review",d.agentId),
+   item("next-done-a","甲已完成","completed",a.agentId),
+   item("next-review-b","名单外的待验收","review",b.agentId)];
  const unexpected=[],errors=[];
  let phase="current";
  try{
@@ -22,10 +28,12 @@ async function checkTeamReviewByOwner(browser,url) {
    const {method,params={}}=req.postDataJSON();let result;
    if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
-   if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:members,teams:[],runs:[run]};
-   if(method==="team.refresh"&&params.runId===run.runId){
-    if(phase==="stale")return route.fulfill({json:{ok:false,error:{code:"OFFLINE",message:"fixture unavailable"}}});
-    result={run,members:phase==="ambiguous"?[...members,{...b}]:members,documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:items,handoffGrants:[],handoffs:[],acceptance:null};
+   if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[...members,d],teams:[],runs:[run,nextRun]};
+   if(method==="team.refresh"&&(params.runId===run.runId||params.runId===nextRun.runId)){
+    const isNextRun=params.runId===nextRun.runId;
+    if(!isNextRun&&phase==="stale")return route.fulfill({json:{ok:false,error:{code:"OFFLINE",message:"fixture unavailable"}}});
+    const refreshedMembers=phase==="ambiguous"?[...members,{...b}]:members;
+    result={run:isNextRun?nextRun:run,members:isNextRun?nextMembers:refreshedMembers,documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:isNextRun?nextItems:items,handoffGrants:[],handoffs:[],acceptance:null};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unexpected.push(method);return route.abort();
@@ -33,7 +41,8 @@ async function checkTeamReviewByOwner(browser,url) {
   await page.goto(url);
   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
   const team=page.locator(".team-workspace");
-  await team.getByRole("combobox",{name:"当前工作",exact:true}).selectOption(run.runId);
+  const runPicker=team.getByRole("combobox",{name:"当前工作",exact:true});
+  await runPicker.selectOption(run.runId);
   const board=team.getByRole("region",{name:"任务板",exact:true});
   const rows=board.locator(".team-task:visible");
   const owner=board.getByRole("combobox",{name:"按负责人看待验收或受阻任务",exact:true});
@@ -70,6 +79,17 @@ async function checkTeamReviewByOwner(browser,url) {
   await expect(rows).toHaveCount(0);
   await owner.selectOption("");
   await expect(rows).toHaveCount(5);
+
+  await owner.selectOption(a.agentId);
+  await expect(rows.getByRole("heading")).toHaveText(["甲的待验收"]);
+  await runPicker.selectOption(nextRun.runId);
+  await expect(owner).toHaveValue("");
+  await expect(rows).toHaveCount(3);
+  await expect(options).toHaveText([
+   "所有任务","同名成员 · fixture-owner-A · 0 项","同名成员 · fixture-owner-C · 0 项","同名成员 · fixture-owner-D · 1 项",
+  ]);
+  await owner.selectOption(d.agentId);
+  await expect(rows.getByRole("heading")).toHaveText(["乙的待验收"]);
   assert.ok(await owner.evaluate(e=>e.getBoundingClientRect().right<=innerWidth));
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);

@@ -65,6 +65,23 @@ async function checkInventoryFavorites(browser,url) {
     await expect(only).toHaveAttribute("aria-pressed","false");
     await only.press("Enter");
     await expect(cards).toHaveCount(1);
+    const source=nodes.shift();
+    await refresh.press("Enter");
+    await expect(cards).toHaveCount(0);
+    await only.press("Enter");
+    await expect(cards).toHaveCount(2);
+
+    nodes.unshift({...source,nodeId:"replacement-agent"});
+    await refresh.press("Enter");
+    await expect(cards).toHaveCount(3);
+    await expect(cards.filter({hasText:source.name})).toHaveCount(1);
+    await only.press("Enter");
+    await expect(cards).toHaveCount(0);
+    assert.deepEqual(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),mainKey)),[["favorite-A","same-agent"]]);
+
+    nodes[0]=source;
+    await refresh.press("Enter");
+    await expect(cards).toHaveCount(1);
     await menu("源甲 Codex").press("Enter");
     await inv.getByRole("button",{name:"取消收藏 Agent",exact:true}).press("Enter");
     await expect(only).toBeFocused();

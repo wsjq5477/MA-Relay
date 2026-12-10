@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import { decodeTaskLocator, encodeTaskLocator, maxTaskLocatorLength } from "./task-locator";
 import type { Task } from "./types";
@@ -10,6 +10,7 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
   const [feedback, setFeedback] = useState<{ code: string; good: boolean } | null>(null);
+  const entryStatusId = useId();
   const entryField = useRef<HTMLTextAreaElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef(0);
@@ -40,7 +41,8 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
       setNotice("");
       onOpen(identity);
     }}>
-      <label>粘贴任务定位码<textarea rows={2} ref={entryField} value={input} spellCheck={false} onChange={event => {
+      <label>粘贴任务定位码<textarea rows={2} ref={entryField} value={input} spellCheck={false}
+        aria-describedby={entryStatusId} aria-invalid={current && Boolean(notice)} onChange={event => {
         const value = event.currentTarget.value;
         const tooLong = value.length > maxTaskLocatorLength;
         setInput(tooLong ? "" : value);
@@ -48,7 +50,7 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
       }}/></label>
       <button className="btn small" type="submit" disabled={!current || !input.trim()}>打开任务审计</button>
     </form>
-    <p role="status">{!current ? "当前快照未验证，暂不能打开定位码。" : notice}</p>
+    <p id={entryStatusId} role="status">{!current ? "当前快照未验证，暂不能打开定位码。" : notice}</p>
     {code && (notice || result?.good === false) && <button type="button" className="btn small" onClick={() => {
       setInput(code);
       setNotice("");

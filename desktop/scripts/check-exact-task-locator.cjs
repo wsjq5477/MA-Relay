@@ -67,8 +67,9 @@ async function checkExactTaskLocator(browser,url) {
   assert.deepEqual(calls,[]);
   await entry.fill(expected.replace("ma-relay-task/v1","ma-relay-task/v9"));
   await open.press("Enter");
-  await expect(panel).toContainText("任务定位码格式无效");
   await expect(entry).toBeFocused();
+  await expect(entry).toHaveAttribute("aria-invalid","true");
+  await expect(entry).toHaveAccessibleDescription("任务定位码格式无效。");
   await page.keyboard.press("Tab");
   await expect(open).toBeFocused();
   await page.keyboard.press("Tab");
@@ -76,6 +77,8 @@ async function checkExactTaskLocator(browser,url) {
   await page.keyboard.press("Enter");
   await expect(entry).toBeFocused();
   await expect(entry).toHaveValue(expected);
+  await expect(entry).toHaveAttribute("aria-invalid","false");
+  await expect(entry).toHaveAccessibleDescription("");
   assert.deepEqual(calls,[]);
   await entry.fill("a".repeat(1601));
   await expect(entry).toHaveValue("");
