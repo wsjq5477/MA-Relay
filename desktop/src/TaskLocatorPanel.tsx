@@ -10,6 +10,7 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
   const [feedback, setFeedback] = useState<{ code: string; good: boolean } | null>(null);
+  const entryField = useRef<HTMLTextAreaElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef(0);
   const code = current && selected && resolveAuditBookmark(selected, directory, tasks) ? encodeTaskLocator(selected) : null;
@@ -26,15 +27,20 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
       event.preventDefault();
       if (!current) return;
       const identity = decodeTaskLocator(input, directory);
-      if (!identity) { setNotice("任务定位码格式无效。"); return; }
+      if (!identity) {
+        setNotice("任务定位码格式无效。");
+        entryField.current?.focus();
+        return;
+      }
       if (!resolveAuditBookmark(identity, directory, tasks)) {
         setNotice("当前筛选范围内不能唯一核对这条任务。可切换到全部机器后再试。");
+        entryField.current?.focus();
         return;
       }
       setNotice("");
       onOpen(identity);
     }}>
-      <label>粘贴任务定位码<textarea rows={2} value={input} spellCheck={false} onChange={event => {
+      <label>粘贴任务定位码<textarea rows={2} ref={entryField} value={input} spellCheck={false} onChange={event => {
         const value = event.currentTarget.value;
         const tooLong = value.length > maxTaskLocatorLength;
         setInput(tooLong ? "" : value);
@@ -43,6 +49,12 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
       <button className="btn small" type="submit" disabled={!current || !input.trim()}>打开任务审计</button>
     </form>
     <p role="status">{!current ? "当前快照未验证，暂不能打开定位码。" : notice}</p>
+    {code && (notice || result?.good === false) && <button type="button" className="btn small" onClick={() => {
+      setInput(code);
+      setNotice("");
+      setFeedback(null);
+      entryField.current?.focus();
+    }}>填入当前任务定位码</button>}
     {code ? <div>
       <label>当前任务定位码<textarea rows={2} ref={copyField} readOnly value={code}/></label>
       <button type="button" className="btn small" onClick={async event => {

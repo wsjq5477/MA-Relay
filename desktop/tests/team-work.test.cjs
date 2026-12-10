@@ -29,6 +29,50 @@ async function deliver(f,version='X',handoff=false) {
   return f.report(f.a,f.d.workItemId,{outcome:'submitted',summary:'implemented '+version,version,reference:'artifact://test/'+version,...(handoff?{handoffTaskId:f.v.workItemId,targetRevision:(await f.item(f.v.workItemId)).revision}:{})});
 }
 
+test('materials identify the current delivery when an older round shares its artifact ID', async t => {
+  const f = await setup(t);
+  const workItemId = f.d.workItemId;
+  const { report: first } = await deliver(f, 'X');
+
+  await f.grant(f.v.workItemId, workItemId, 1);
+  await f.claim(f.b, f.v.workItemId);
+  await f.report(f.b, f.v.workItemId, {
+    outcome: 'failed',
+    summary: 'X fails compilation',
+    artifactId: first.artifact.artifactId,
+    handoffTaskId: workItemId,
+    targetRevision: (await f.item(workItemId)).revision
+  });
+  const { report: current } = await deliver(f, 'Y');
+
+  f.space.transaction(state => {
+    const delivery = state.workItems.find(item => item.workItemId === workItemId);
+    const stale = delivery.reports.find(report => report.reportId === first.reportId);
+    stale.artifact.artifactId = current.artifact.artifactId;
+    return null;
+  });
+
+  const context = await f.space.call('team.context', { runId: f.run.runId });
+  const delivery = context.workItems.find(item => item.workItemId === workItemId);
+  const stale = delivery.reports.find(report => report.reportId === first.reportId);
+  const selected = delivery.reports.find(report => report.reportId === delivery.currentReportId);
+  assert.equal(stale.round, 1);
+  assert.deepEqual(stale.artifact, { ...first.artifact, artifactId: current.artifact.artifactId });
+  assert.equal(delivery.round, 2);
+  assert.equal(delivery.currentReportId, current.reportId);
+  assert.equal(selected.round, delivery.round);
+  assert.deepEqual(selected.artifact, current.artifact);
+
+  const materials = await f.space.call('team.materials', { runId: f.run.runId });
+  assert.equal(materials.run.runId, f.run.runId);
+  assert.equal(materials.readOnly, true);
+  const rows = materials.artifacts.filter(row => row.workItemId === workItemId &&
+    row.artifactId === current.artifact.artifactId && row.version === current.artifact.version);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].reference, current.artifact.reference);
+  assert.equal(rows[0].access, 'reference-not-checked');
+});
+
 test('native work-item claim stays exclusive in its original run after reopening', async t => {
   let executions = 0;
   const f = await setup(t, {
