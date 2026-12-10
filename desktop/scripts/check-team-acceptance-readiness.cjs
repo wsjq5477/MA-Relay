@@ -79,6 +79,12 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
     });
+    // This fixture drives refresh explicitly. Defer only the Team passive polling interval.
+    await page.addInitScript(() => {
+      const startInterval = window.setInterval.bind(window);
+      window.setInterval = (callback, delay, ...args) =>
+        startInterval(callback, delay === 2500 ? 1_000_000 : delay, ...args);
+    });
     await page.goto(url);
     await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
     const team=page.locator(".team-workspace");
@@ -136,7 +142,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await locateArtifact.press("Enter");
     await expect(artifact).toBeFocused();
     await expect(search).toHaveValue(member.name);
-    assert.deepEqual(teamReads.slice(readsBeforeJump).filter(method=>method!=="team.snapshot"),[]); // Passive board polling may occur while focus moves.
+    assert.deepEqual(teamReads.slice(readsBeforeJump),[]);
     await search.fill("");
 
     for(const [fixture,reasons] of [
@@ -189,7 +195,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await locatePredecessor.press("Enter");
     await expect(board.getByRole("heading",{name:"首个未验收前置任务",exact:true})).toBeFocused();
     await expect(search).toHaveValue(member.name);
-    assert.deepEqual(teamReads.slice(readsBeforePredecessor).filter(method=>method!=="team.snapshot"),[]);
+    assert.deepEqual(teamReads.slice(readsBeforePredecessor),[]);
     const unavailable=board.getByRole("article",{name:"任务：前置不可定位",exact:true});
     await unavailable.getByText("追踪未完成的依赖路径",{exact:true}).press("Enter");
     await expect(unavailable.getByText("依赖未找到。",{exact:true})).toBeVisible();

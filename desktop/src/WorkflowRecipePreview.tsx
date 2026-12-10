@@ -100,6 +100,11 @@ function ReproducibilityRequirements({ side, preview }: { side: Side; preview: P
         ? `${edgeNames.artifactSource} ${artifactSources} 处、${edgeNames.checkedArtifact} ${checkedArtifacts} 处`
         : "未声明"}</li>
       <li>分支条件 · {conditions.join("、") || "未声明"}</li>
+      {preview.stepExclusiveInputs.map((input, index) => input === null ? null :
+        <li key={index}>
+          {`独占输入 · 第 ${index + 1} 步引用输入 ${input}${preview.stepConditions[index] ? "（有条件）" : ""}`}
+        </li>,
+      )}
     </ul>
   </section>;
 }

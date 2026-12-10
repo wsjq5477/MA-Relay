@@ -8,7 +8,7 @@ async function checkTeamRecentWork(browser, url) {
  const stableRuns = Array.from({length:7},(_,i)=>make(i+1));
  const d1 = "E:\\Synthetic-Team-Recent-1", d2 = "E:\\Synthetic-Team-Recent-2";
  const calls = [], unexpected = [], errors = [];
- let directory = d1, outage = false, duplicate = false, wrong = false;
+ let directory = d1, outage = false, duplicate = false, wrong = false, unmatched = false;
  try {
   page.on("pageerror", error=>errors.push(error.message));
   await page.route("**/*",async route=>{
@@ -22,7 +22,8 @@ async function checkTeamRecentWork(browser, url) {
    if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
    if(method==="team.snapshot"){
     if(outage)return route.fulfill({json:{ok:false,error:{code:"BACKEND_UNAVAILABLE",message:"合成断线"}}});
-    result={stage:"I07C1",automaticCoordination:false,agents:[agent],teams:[],runs:duplicate?[...stableRuns,make(6)]:stableRuns};
+    const runs = unmatched ? [make(1), make(3), make(3)] : stableRuns;
+    result={stage:"I07C1",automaticCoordination:false,agents:[agent],teams:[],runs:duplicate?[...runs,make(6)]:runs};
    }
    if(method==="team.refresh"){
     calls.push(params.runId);
@@ -97,6 +98,47 @@ async function checkTeamRecentWork(browser, url) {
   await open();
   await expect(current).toHaveValue("");
   await expect(recentItem(3)).toBeVisible();
+
+  const status = recent.getByRole("status");
+  const refreshesBeforeRecovery = calls.length;
+  const readSaved = scope => page.evaluate(directory =>
+   localStorage.getItem("agentbridge.team.recent-work.v1:" + JSON.stringify(directory)), scope);
+  const saved = await readSaved(d1);
+  assert.ok(JSON.parse(saved).includes(make(3).runId));
+
+  outage = true;
+  await expect(status).toHaveText("工作列表暂不可用。可刷新后重试。");
+  await expect(recent.getByRole("button")).toHaveCount(0);
+  await expect(current).toHaveValue("");
+  assert.equal(await readSaved(d1), saved);
+  assert.equal(calls.length, refreshesBeforeRecovery);
+  outage = false;
+  await open();
+  await expect(recentItem(3)).toBeVisible();
+
+  unmatched = true;
+  await expect(status).toHaveText("当前列表中没有可确认的最近工作。可从「当前工作」选择。");
+  await expect(recent.getByRole("button")).toHaveCount(0);
+  await expect(current).toHaveValue("");
+
+  directory = d2;
+  await open();
+  await expect(current.locator(`option[value="${make(1).runId}"]`)).toHaveCount(1);
+  await expect(current).toHaveValue("");
+  await expect(recent).toHaveCount(0);
+  assert.equal(await readSaved(d2), null);
+  directory = d1;
+  await open();
+  await expect(status).toHaveText("当前列表中没有可确认的最近工作。可从「当前工作」选择。");
+  assert.equal(await readSaved(d1), saved);
+  assert.equal(calls.length, refreshesBeforeRecovery);
+
+  await current.selectOption(make(1).runId);
+  await expect(recent.getByRole("button", {name:/^同名工作(?: · recent-fixture-1)?$/})).toBeVisible();
+  await expect(status).toHaveCount(0);
+  const recoveryCalls = calls.slice(refreshesBeforeRecovery);
+  assert.ok(recoveryCalls.length > 0);
+  assert.ok(recoveryCalls.every(id => id === make(1).runId));
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

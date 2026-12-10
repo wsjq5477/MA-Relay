@@ -182,13 +182,17 @@ export function previewWorkflowRecipe(paste: string) {
   const outputs = new Set<Output>();
   const stepShapes: { binding: "invoker" | "team"; output: Output | undefined; review: boolean; condition: boolean; exclusive: boolean }[] = [];
   const stepConditions: (StepCondition | null)[] = [];
+  const stepExclusiveInputs: (number | null)[] = [];
   for (const { key, row } of steps) {
     const position = stepShapes.length + 1;
     const role = id(row.role);
     const usage = roles.get(role);
     requireValid(usage !== undefined, "unknown-dependency");
     string(row.prompt, 8192);
-    if (row.exclusiveInput !== undefined) requireValid(inputs.has(id(row.exclusiveInput)), "unknown-dependency");
+    const exclusiveInput = row.exclusiveInput === undefined
+      ? null
+      : inputs.get(id(row.exclusiveInput));
+    requireValid(exclusiveInput !== undefined, "unknown-dependency");
     if (row.artifactRoot !== undefined) string(row.artifactRoot, 1024);
     requireValid(row.reviewBefore === undefined || row.reviewBefore === true);
     requireValid(row.reportFailure === undefined || row.reportFailure === true);
@@ -221,12 +225,13 @@ export function previewWorkflowRecipe(paste: string) {
 
     if (condition === null) usage.unconditionalSteps++; else usage.conditionalSteps++;
     stepConditions.push(condition);
+    stepExclusiveInputs.push(exclusiveInput?.ordinal ?? null);
     stepShapes.push({
       binding: usage.binding,
       output,
       review: row.reviewBefore === true,
       condition: condition !== null,
-      exclusive: row.exclusiveInput !== undefined,
+      exclusive: exclusiveInput !== null,
     });
     earlier.set(key, { role, output, position });
     if (output !== undefined) outputs.add(output);
@@ -238,6 +243,7 @@ export function previewWorkflowRecipe(paste: string) {
     roleUsage: [...roles.values()],
     inputChoiceCounts: [...inputs.values()].map(({ choices }) => choices.length),
     stepConditions,
+    stepExclusiveInputs,
     outputKinds: [...outputs],
     stepCount: steps.length,
     stepShapes,

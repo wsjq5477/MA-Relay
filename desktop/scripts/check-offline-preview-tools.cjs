@@ -221,6 +221,29 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(box).not.toContainText(/SECRET-|alpha|beta/);
   await expect(input).toHaveValue("");
 
+  const portableInputFixture = exclusiveInput => JSON.stringify({
+    ...value,
+    steps: value.steps.map((step, index) => index === 2 ? { ...step, exclusiveInput } : step),
+  });
+  const oldRequirements = requirementBox("旧版").getByRole("listitem");
+  const newRequirements = requirementBox("新版").getByRole("listitem");
+  await paste(portableInputFixture("notes"));
+  await paste(portableInputFixture("mode"), next);
+  await expect(oldRequirements).toHaveText([
+    ...expectedRequirements,
+    "独占输入 · 第 3 步引用输入 2（有条件）",
+  ]);
+  await expect(newRequirements).toHaveText([
+    ...expectedRequirements,
+    "独占输入 · 第 3 步引用输入 1（有条件）",
+  ]);
+  await expect(box).not.toContainText(/SECRET-|\b(?:mode|notes|alpha|beta)\b/);
+  await paste(portableInputFixture("missing-input"), next);
+  await expect(requirementBox("新版")).toHaveCount(0);
+  await expect(box).not.toContainText("missing-input");
+  await paste(valid);
+  await expect(oldRequirements).toHaveText(expectedRequirements);
+
   const catalogPane = box.getByRole("group", { name: "新版", exact: true });
   const catalogSummary = catalogPane.getByText("查看产物声明步骤", { exact: true });
   const catalog = catalogPane.getByRole("list", { name: "新版产物声明步骤", exact: true });

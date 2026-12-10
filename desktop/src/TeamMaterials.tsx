@@ -135,10 +135,12 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
           {!source && <p role="status">当前工作记录未确认，暂无法核对产物来源。</p>}
           <ul className="team-artifact-sources">{index.artifacts.map((row, position) => {
             const origin = indexedOrigins[position] ?? null;
+            const isCurrentReport = origin?.report && origin.report.reportId === origin.item.currentReportId &&
+              Number.isSafeInteger(origin.report.round) && origin.report.round === origin.item.round;
             return <li key={JSON.stringify([row.workItemId, row.artifactId, row.version, position])}>
               <p>{row.version} · {row.reference}</p>
               {origin ? <details key={origin.report?.reportId ?? "task-only"}>
-                <summary>{origin.report ? "查看来源" : "查看关联任务"} · {origin.item.title}</summary>
+                <summary>{isCurrentReport ? "当前报告中的产物引用" : origin.report ? "查看来源" : "查看关联任务"} · {origin.item.title}</summary>
                 <p>原任务 ID：{origin.item.workItemId}</p>
                 {origin.report ? <>
                   <p>报告 ID：{origin.report.reportId} · 第 {origin.report.round} 轮</p>

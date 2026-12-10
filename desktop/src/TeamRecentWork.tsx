@@ -118,38 +118,47 @@ function RecentWork({
   directory, runs, selected, current, onOpen, exact, confirmed,
 }: Props & RunValidity) {
   const key = keyFor(directory);
-  const [ids, setIds] = useState<string[] | null>(() => directory ? readRecent(key) : null);
+  const [recent, setRecent] = useState(() => ({
+    key, ids: directory ? readRecent(key) : null,
+  }));
   useEffect(() => {
     if (!directory || !confirmed) return;
     const before = readRecent(key);
-    if (!before) { setIds(null); return; }
+    if (!before) { setRecent({ key, ids: null }); return; }
     if (before[0] === confirmed) {
-      setIds(previous => previous?.length === before.length && previous.every((id, index) => id === before[index]) ? previous : before);
+      setRecent(previous => previous.key === key && previous.ids?.length === before.length
+        && previous.ids.every((id, index) => id === before[index]) ? previous : { key, ids: before });
       return;
     }
     const next = [confirmed, ...before.filter(id => id !== confirmed)].slice(0, limit);
     try {
       window.localStorage.setItem(key, JSON.stringify(next));
-      setIds(next);
+      setRecent({ key, ids: next });
     } catch {
-      setIds(null);
+      setRecent({ key, ids: null });
     }
   }, [confirmed, directory, key]);
 
-  if (!current || !ids?.length) return null;
-  const matches = ids.flatMap(id => {
+  const ids = recent.key === key ? recent.ids : null;
+  if (!directory || !ids?.length) return null;
+  const matches = current ? ids.flatMap(id => {
     const run = exact.get(id);
     return run ? [run] : [];
-  });
-  if (!matches.length) return null;
+  }) : [];
+  let status = '当前列表中没有可确认的最近工作。';
+  if (!current) {
+    status = '工作列表暂不可用。可刷新后重试。';
+  } else if (exact.size > 0) {
+    status += '可从「当前工作」选择。';
+  }
   const label = (run: Run) => runs.filter(item => item.name === run.name).length > 1 ? run.name + ' · ' + run.runId : run.name;
   return <section className="team-card team-recent-work" aria-label="最近打开的工作">
     <header><h3>最近打开的工作</h3><small>只在本机保留</small></header>
-    <ul>
+    {matches.length ? <ul>
       {matches.map(run => <li key={run.runId}>
         <button type="button" className="btn small" aria-current={selected === run.runId ? 'true' : undefined}
           onClick={() => { if (current && exact.has(run.runId)) onOpen(run.runId); }}>{label(run)}</button>
       </li>)}
-    </ul>
+    </ul> : <p className="team-meta" role="status">{status}</p>}
   </section>;
 }

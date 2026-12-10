@@ -10,6 +10,8 @@ async function checkExactTaskLocator(browser,url) {
   createdAt:"2031-02-01T00:00:00Z",updatedAt:"2031-02-01T00:00:00Z"};
  const expected=JSON.stringify(["ma-relay-task/v1",machine.machineId,task.nodeId,task.taskId,task.requestId,task.executionId,task.conversationId]);
  const replacement={...task,executionId:"loc-exec-different",message:"不能打开替代任务"};
+ const otherMachine={...machine,machineId:"locator-other-machine",name:"另一台定位机器"};
+ const otherTask={...task,machineId:otherMachine.machineId};
  let mode="valid",badReply=false;
  try{
   await page.addInitScript(()=>{
@@ -26,7 +28,8 @@ async function checkExactTaskLocator(browser,url) {
    if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot"){
     if(mode==="stale")return route.fulfill({json:{ok:false,error:{code:"BACKEND_UNAVAILABLE",message:"locator fixture outage"}}});
-    result={directory,configured:true,machines:[machine],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:mode==="duplicate"?[task,replacement]:[task],conversations:[]};
+    const snapshot={directory,configured:true,machines:[machine],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:mode==="duplicate"?[task,replacement]:[task],conversations:[]};
+    result=mode==="other-machine"?{...snapshot,machines:[otherMachine],tasks:[otherTask]}:snapshot;
    }
    if(method==="graphPending")result=[];
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -80,6 +83,18 @@ async function checkExactTaskLocator(browser,url) {
   badReply=false;await open.press("Enter");
   await expect(drawer).toContainText(task.message);
   assert.ok(calls.length&&calls.every(c=>c[0]===machine.machineId&&c[1]===task.taskId));
+  const callsBeforeScopeChange=calls.slice();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  mode="other-machine";await refresh.press("Enter");
+  await expect(audit.getByRole("button",{name:"生成定位码："+otherMachine.machineId+" / "+otherTask.taskId,exact:true})).toBeVisible();
+  await expect(source).toHaveCount(0);
+  await entry.fill(expected);
+  await expect(open).toBeEnabled();
+  await open.press("Enter");
+  await expect(panel.getByRole("status")).toHaveText("当前筛选范围内不能唯一核对这条任务。可切换到全部机器后再试。");
+  await expect(drawer).toBeHidden();
+  assert.deepEqual(calls,callsBeforeScopeChange);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

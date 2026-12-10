@@ -8,6 +8,14 @@ async function checkTeamAcceptanceReceipt(browser,url) {
   const item=(workItemId,title,state)=>({workItemId,title,state,description:"合成描述",ownerId:member.agentId,kind:"delivery",dependsOn:[],revision:1,round:1,reports:[]});
   const items=[item("accepted","已通过复验","completed"),item("review","复核测试报告","review"),
     item("blocked","暂未拿到产物","blocked"),item("wait","等待前置的任务","waiting"),item("unknown","状态未识别","undefined-stage")];
+  const priorArtifact={artifactId:"receipt-artifact",version:"v1",reference:"fixture/v1.md"};
+  const currentArtifact={...priorArtifact,version:"v2",reference:"fixture/v2.md"};
+  Object.assign(items[0],{round:2,currentReportId:"report-v2",reports:[
+    {reportId:"report-v1",round:1,outcome:"submitted",summary:"上一轮产出",reporterId:member.agentId,artifact:priorArtifact},
+    {reportId:"report-v2",round:2,outcome:"submitted",summary:"本轮产出",reporterId:member.agentId,artifact:currentArtifact},
+  ]});
+  const artifactRow=artifact=>({...artifact,workItemId:items[0].workItemId,access:"reference-not-checked"});
+  let artifacts=[artifactRow(currentArtifact)];
   const unexpected=[],errors=[];let series="normal";
   try {
     await page.addInitScript(()=>{ window.teamReceiptCopies=[];window.blockTeamClipboard=false;Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText: async text=>{ if(window.blockTeamClipboard)throw Error("fixture denied");
@@ -27,6 +35,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
         result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],
           workItems:series==="dupe"?[items[0],items[0]]:series==="valid"?items.slice(0,4):items,handoffGrants:[],handoffs:[],acceptance: series==="valid"?{acceptedAt:"2031-01-10T00:00:00Z",acceptedBy:"fixture private member",summary:"fixture private summary only"}:null};
       }
+      if(method==="team.materials"&&params.runId===run.runId)
+        result={schema:1,readOnly:true,snapshotId:"receipt-fixture-index",markdown:"",run:{runId:run.runId,name:run.name,state:run.state},
+          documents:{items:[],total:0,hasMore:false,next:null},artifacts};
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
     });
@@ -48,6 +59,29 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const expected=["小队工作验收摘要","总任务：4","已验收：1","待验收：1","受阻：1","总工作验收记录：已记录"].join("\n");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected]);
     await expect(status).toContainText("fixture private summary only");
+    const materials=team.getByRole("region",{name:"公共材料阅读",exact:true});
+    const indexDetails=materials.getByText("当前产物引用（未检查可达性）",{exact:true});
+    const currentReference=materials.getByText("当前报告中的产物引用 · 已通过复验",{exact:true});
+    const refreshMaterials=materials.getByRole("button",{name:"刷新材料索引",exact:true});
+    await materials.getByRole("button",{name:"打开材料索引",exact:true}).press("Enter");
+    await indexDetails.press("Enter");
+    await expect(currentReference).toBeVisible();
+
+    artifacts=[artifactRow(priorArtifact)];
+    await refreshMaterials.press("Enter");
+    await expect(materials.getByText("查看来源 · 已通过复验",{exact:true})).toHaveCount(1);
+    await expect(currentReference).toHaveCount(0);
+
+    artifacts=[artifactRow({...currentArtifact,reference:"fixture/mismatch.md"})];
+    await refreshMaterials.press("Enter");
+    await expect(materials.getByText("查看关联任务 · 已通过复验",{exact:true})).toHaveCount(1);
+    await expect(currentReference).toHaveCount(0);
+
+    artifacts=[];
+    await refreshMaterials.press("Enter");
+    await expect(materials).toContainText("索引中的产物引用：0 条（未检查文件可达性）");
+    await expect(indexDetails).toHaveCount(0);
+    await expect(currentReference).toHaveCount(0);
     await page.evaluate(()=>{window.blockTeamClipboard=true});
     await copy.press("Enter");
     const box=status.getByRole("textbox",{name:"小队验收摘要文本",exact:true});
