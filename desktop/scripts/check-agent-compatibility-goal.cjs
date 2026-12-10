@@ -11,6 +11,7 @@ async function checkAgentCompatibilityGoal(browser,url){
   {...base,nodeId:"execution-missing",name:"执行能力缺证据",connectionCapabilities:{bridgeMcp:true,delegation:true}},
  ];
  nodes.push({...nodes[0],connectionCapabilities:{...nodes[0].connectionCapabilities,resume:true}});
+ let snapshotNodes=nodes;
  const unexpected=[],errors=[];let stale=false,reads=0;
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -19,7 +20,7 @@ async function checkAgentCompatibilityGoal(browser,url){
    if(u.pathname!=="/rpc")return route.continue();
    const {method}=request.postDataJSON();let result;
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
-   if(method==="snapshot"){reads++;if(stale)return route.abort();result={directory:"",configured:true,machines:[machine],nodes,agents:{items:[],connected:true,revision:1},tasks:[],conversations:[]};}
+   if(method==="snapshot"){reads++;if(stale)return route.abort();result={directory:"",configured:true,machines:[machine],nodes:snapshotNodes,agents:{items:[],connected:true,revision:1},tasks:[],conversations:[]};}
    if(method==="graphPending")result=[];
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
@@ -59,12 +60,12 @@ async function checkAgentCompatibilityGoal(browser,url){
   await expect(card.getByRole("listitem")).toHaveCount(1);
 
   await select.selectOption("2");
-  const empty=card.getByText("当前能力目标没有已记录支持的 Agent。已记录不支持 1 · 未确认（缺少能力声明） 2",{exact:true});
+  const empty=card.getByText(/^当前能力目标没有已记录支持的 Agent。/);
   await expect(goal).toContainText("已记录支持 0 · 已记录不支持 1 · 未确认 3");
   await expect(empty).toHaveCount(0);
   await only.check();
   await expect(card.getByRole("listitem")).toHaveCount(0);
-  await expect(empty).toBeVisible();
+  await expect(empty).toHaveText("当前能力目标没有已记录支持的 Agent。已记录不支持 1 · 未确认 3（其中缺少能力声明 2）");
 
   const before=reads;stale=true;await page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
   await expect.poll(()=>reads).toBeGreaterThan(before);
@@ -74,6 +75,20 @@ async function checkAgentCompatibilityGoal(browser,url){
   await expect(card.getByText(missing,{exact:true})).toHaveCount(0);
   await expect(empty).toHaveCount(0);
   assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+
+  stale=false;
+  for (const [nodeId, message] of [
+   ["no","已记录不支持 1 · 未确认 0"],
+   ["yes","已记录不支持 0 · 未确认 1"],
+  ]) {
+   snapshotNodes=nodes.filter(node=>node.nodeId===nodeId);
+   await page.reload();
+   await card.locator("summary").press("Enter");
+   await select.selectOption("2");
+   await only.check();
+   await expect(card.getByRole("listitem")).toHaveCount(0);
+   await expect(empty).toHaveText(`当前能力目标没有已记录支持的 Agent。${message}`);
+  }
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

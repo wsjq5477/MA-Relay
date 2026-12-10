@@ -6,6 +6,7 @@ async function checkConversationTurnFinder(browser,url){
  const errors=[],unplanned=[],reads=[];
  const machine=(machineId,name)=>({machineId,name,kind:"windows",platform:"win32",online:true});
  const a=machine("turn-finder-a","轮次机器甲"),b=machine("turn-finder-b","轮次机器乙");
+ const c=machine("turn-finder-c","轮次机器丙");
  const id="same-recorded-conversation";
  const build=(m,title,length)=>({machineId:m.machineId,nodeId:"agent-for-"+m.machineId,conversationId:id,
   title,updatedAt:"2031-01-01T01:00:00.000Z",turns:length,canContinue:false,items:Array.from({length},(_,index)=>{
@@ -16,8 +17,14 @@ async function checkConversationTurnFinder(browser,url){
       result:{message:"回执："+m.machineId+" / "+turn},updatedAt:"2031-01-01T01:00:00.000Z"};
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
+ const empty=build(c,"丙的原会话",1);
+ empty.items[0].message="";
+ empty.items[0].result.message="";
  first.items[25].turn=25;
- const conversations=[first,second];
+ const duplicate=first.items[39];
+ first.items[40]={...first.items[40],taskId:duplicate.taskId,
+  requestId:duplicate.requestId,executionId:duplicate.executionId};
+ const conversations=[first,second,empty];
  const listed=conversations.map(({items,...row})=>row);
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -101,6 +108,10 @@ async function checkConversationTurnFinder(browser,url){
   await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
   await expect(result).toHaveCount(0);
   await expect(finder.getByRole("listitem")).toHaveText("第 25 轮 · 记录 26 · 回答 · 无法唯一定位");
+  await input.fill("合成问题 40");
+  await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
+  await expect(result).toHaveCount(0);
+  await expect(finder.getByRole("listitem")).toHaveText("第 40 轮 · 记录 40 · 问题 · 无法唯一定位");
   await input.fill("不存在的关键词");
   await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);
@@ -126,6 +137,13 @@ async function checkConversationTurnFinder(browser,url){
   await expect(result.first()).toBeFocused();
   await expect(input).toHaveValue("同一条关键词");
   assert.ok(reads.some(([machineId,conversationId])=>machineId===b.machineId&&conversationId===id));
+  await list.getByRole("button",{name:/丙的原会话/}).press("Enter");
+  await expect(turns).toHaveCount(1);
+  await finder.locator("summary").press("Enter");
+  await input.fill("同一条关键词");
+  await expect(status).toHaveText("当前没有已加载的问题或回答可供搜索。");
+  await expect(result).toHaveCount(0);
+  assert.ok(reads.some(([machineId,conversationId])=>machineId===c.machineId&&conversationId===id));
   assert.deepEqual(unplanned,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

@@ -601,6 +601,27 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(difference).toHaveText("3 个步骤位置有差异。");
   await expect(newRehearsal).not.toContainText(/SECRET-|fixture-|alpha|beta|gamma|delta/);
 
+  const decisionsOnly = newRehearsal.getByRole("checkbox", { name: "仅显示分支决策", exact: true });
+  const unusedPicker = newRehearsal.getByRole("combobox", { name: "输入 4", exact: true });
+  await expect(decisionsOnly).not.toBeChecked();
+  await unusedPicker.selectOption("2");
+  await decisionsOnly.press("Space");
+  await expect(decisionsOnly).toBeChecked();
+  await expect(branchSteps).toHaveText([
+    "第 5 步 · 条件符合", "第 6 步 · 待定", "第 7 步 · 待定",
+  ]);
+  await expect(detailPicker).toHaveValue("2");
+  await expect(unusedPicker).toHaveValue("2");
+  await newPicker.selectOption("2");
+  await expect(branchSteps).toHaveText([
+    "第 5 步 · 条件符合", "第 6 步 · 条件未满足", "第 7 步 · 条件符合",
+  ]);
+  await expect(oldOnly.getByRole("listitem")).toHaveCount(5);
+  assert.ok(await newRehearsal.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  await decisionsOnly.press("Space");
+  await expect(branchSteps).toHaveCount(7);
+  await expect(newPicker).toHaveValue("2");
+
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");
   await box.getByRole("button",{name:"清空旧版",exact:true}).press("Enter");
   await expect(box.getByRole("status")).toHaveCount(0);

@@ -74,15 +74,19 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
 
   const needle = input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
-    if (!needle) return { rows: [], unavailable: 0 };
+    if (!needle) return { rows: [], unavailable: 0, hasSearchableText: false };
     const ids = records.map(turnRecordId);
     const count = new Map<string, number>();
     for (const id of ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
     const rows: Array<{ id: string | null; position: number; turn: number | null; text: string }> = [];
     let unavailable = 0;
+    let hasSearchableText = false;
     records.forEach((task, index) => {
-      const question = (task.message ?? "").toLocaleLowerCase().includes(needle);
-      const answer = (renderedTurnAnswer(task, adapter) ?? "").toLocaleLowerCase().includes(needle);
+      const questionText = task.message ?? "";
+      const answerText = renderedTurnAnswer(task, adapter) ?? "";
+      hasSearchableText ||= questionText.trim() !== "" || answerText.trim() !== "";
+      const question = questionText.toLocaleLowerCase().includes(needle);
+      const answer = answerText.toLocaleLowerCase().includes(needle);
       if (!question && !answer) return;
       const candidate = ids[index];
       const id = candidate && count.get(candidate) === 1 ? candidate : null;
@@ -90,8 +94,11 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       rows.push({ id, position: index + 1, turn: loaded.ordinals[index] ?? null,
         text: question && answer ? "问题与回答" : question ? "问题" : "回答" });
     });
-    return { rows, unavailable };
+    return { rows, unavailable, hasSearchableText };
   }, [records, adapter, needle, loaded]);
+  const emptySearchStatus = results.hasSearchableText
+    ? "已加载内容中没有匹配。"
+    : "当前没有已加载的问题或回答可供搜索。";
   const pageSize = 25;
   const lastPage = Math.max(0, Math.ceil(results.rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
@@ -132,7 +139,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     <p role="status">
       {needle && (results.rows.length
         ? `已加载内容中 ${results.rows.length - results.unavailable} 条可定位`
-        : "已加载内容中没有匹配。")}
+        : emptySearchStatus)}
       {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
       {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条匹配结果。`}
       {failed && " 原轮次已变化，请重新选择。"}

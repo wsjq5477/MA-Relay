@@ -214,6 +214,7 @@ function rehearsalStatus(
 
 function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview }) {
   const [selected, setSelected] = useState<Selection>({});
+  const [decisionsOnly, setDecisionsOnly] = useState(false);
   const missingInputs = [...new Set(
     preview.stepConditions.flatMap(condition =>
       condition && selected[condition.input] === undefined ? [condition.input] : [],
@@ -246,10 +247,16 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
         </label>
       </div>;
     })}
+    <label>
+      <input type="checkbox" checked={decisionsOnly}
+        onChange={event => setDecisionsOnly(event.currentTarget.checked)} />
+      仅显示分支决策
+    </label>
     <ul aria-live="polite">
-      {preview.stepConditions.map((condition, index) =>
-        <li key={index}>{`第 ${index + 1} 步 · ${rehearsalStatus(condition, selected)}`}</li>
-      )}
+      {preview.stepConditions.map((condition, index) => {
+        if (decisionsOnly && condition === null) return null;
+        return <li key={index}>{`第 ${index + 1} 步 · ${rehearsalStatus(condition, selected)}`}</li>;
+      })}
     </ul>
   </section></details>;
 }

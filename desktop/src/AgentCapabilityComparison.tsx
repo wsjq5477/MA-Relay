@@ -169,8 +169,9 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
           </section>
           {data?.conflicts && <p>有重复的 Agent 记录不一致。冲突项显示为未确认，身份冲突的记录不列出。</p>}
           {!stale && data && <CompareSelectedAgents key={filter} groups={data.result} />}
-          {!count && <p role="status">{supportOnly && goalCounts && goalCounts[1] > 0 && goalCounts[3] > 0
-            ? `当前能力目标没有已记录支持的 Agent。已记录不支持 ${goalCounts[1]} · 未确认（缺少能力声明） ${goalCounts[3]}`
+          {!count && <p role="status">{supportOnly && goalCounts && goalCounts[1] + goalCounts[2] > 0
+            ? `当前能力目标没有已记录支持的 Agent。已记录不支持 ${goalCounts[1]} · 未确认 ${goalCounts[2]}${
+              goalCounts[3] > 0 ? `（其中缺少能力声明 ${goalCounts[3]}）` : ""}`
             : "当前范围没有可对比的 Agent。"}</p>}
           {filtered?.map(({ machine, rows }) => {
             if (remaining <= 0) return null;
