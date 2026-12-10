@@ -134,10 +134,12 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
   const [cursor, setCursor] = useState<string | undefined>(), [back, setBack] = useState<(string | undefined)[]>([]);
   const [chosen, setChosen] = useState<Materials['documents']['items'][number] | null>(null);
   const [revision, setRevision] = useState(''), [document, setDocument] = useState<PinnedTeamDocument | null>(null);
+  const [referenceType, setReferenceType] = useState('all');
   const alive = useRef(true), generation = useRef(0), documentGeneration = useRef(0);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; documentGeneration.current++; }; }, []);
   async function load(next?: string, previous: (string | undefined)[] = []) {
     const seq = ++generation.current; documentGeneration.current++;
+    setReferenceType('all');
     setBusy(true); setError(''); setNotice(''); setIndex(null); setChosen(null); setDocument(null); setReading(false);
     try {
       const value = await call<Materials>('team.materials', { runId, ...(next ? { documentAfter: next } : {}) });
@@ -201,11 +203,19 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
           <p className="team-meta">共享文档：本页 {index.documents.items.length} 份，{totalKnown ? '共 '+countTotal+' 份' : '总数未确认'}</p>
           <p className="team-meta">索引中的产物引用：{index.artifacts.length} 条（未检查文件可达性）</p>
           <p className="team-meta">{source ? '可核对的独立产出报告：'+exactSources.size+' 份' : '当前工作记录未确认，暂不统计产出报告。'}</p>
+          {index.documents.items.length > 0 && index.artifacts.length > 0 &&
+            <label>引用类型 <select value={referenceType} onChange={event => setReferenceType(event.currentTarget.value)}>
+              <option value="all">全部</option>
+              <option value="document">共享文档</option>
+              <option value="artifact">产物引用</option>
+            </select></label>}
         </section>
-        <div className="team-material-documents">{index.documents.items.map(d => <article key={d.documentId}><h3>{d.title}</h3><span className="team-meta">索引指定第 {d.revision} 版</span><button className="btn small" disabled={busy || reading} onClick={() => void read(d, d.revision)} aria-label={'阅读文档：' + d.title}>阅读此版本</button></article>)}</div>
-        {!index.documents.items.length && <p>本页没有共享文档。</p>}
-        <nav className="team-actions" aria-label="材料文档分页"><button className="btn small" disabled={busy || !back.length} onClick={() => void load(back.at(-1), back.slice(0, -1))}>上一页文档</button><button className="btn small" disabled={busy || !index.documents.hasMore || !index.documents.next} onClick={() => void load(index.documents.next!, [...back, cursor])}>下一页文档</button></nav>
-        {!!index.artifacts.length && <details>
+        <div hidden={referenceType === 'artifact'}>
+          <div className="team-material-documents">{index.documents.items.map(d => <article key={d.documentId}><h3>{d.title}</h3><span className="team-meta">索引指定第 {d.revision} 版</span><button className="btn small" disabled={busy || reading} onClick={() => void read(d, d.revision)} aria-label={'阅读文档：' + d.title}>阅读此版本</button></article>)}</div>
+          {!index.documents.items.length && <p>本页没有共享文档。</p>}
+          <nav className="team-actions" aria-label="材料文档分页"><button className="btn small" disabled={busy || !back.length} onClick={() => void load(back.at(-1), back.slice(0, -1))}>上一页文档</button><button className="btn small" disabled={busy || !index.documents.hasMore || !index.documents.next} onClick={() => void load(index.documents.next!, [...back, cursor])}>下一页文档</button></nav>
+        </div>
+        {!!index.artifacts.length && <details hidden={referenceType === 'document'}>
           <summary>当前产物引用（未检查可达性）</summary>
           {!source && <p role="status">当前工作记录未确认，暂无法核对产物来源。</p>}
           <ul className="team-artifact-sources">{index.artifacts.map((row, position) => {

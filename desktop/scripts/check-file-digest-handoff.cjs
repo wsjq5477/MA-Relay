@@ -63,7 +63,8 @@ async function checkFileDigestHandoff(browser,url) {
   await file.setInputFiles(f(truth));
   await expect(verify).toBeDisabled();
   await digest.fill(malformed);
-  await expect(region.getByText("请输入 64 位十六进制校验值。",{exact:true})).toBeVisible();
+  await expect(digest).toHaveAttribute("aria-invalid","true");
+  await expect(region.getByText("预期 SHA-256 只能包含数字 0–9 和字母 A–F（不区分大小写）。",{exact:true})).toBeVisible();
   await expect(verify).toBeDisabled();
   await region.locator("form").evaluate(form=>form.requestSubmit());
   assert.equal(await page.evaluate(()=>window.digestFileReads),0);

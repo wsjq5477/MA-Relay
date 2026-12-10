@@ -16,7 +16,11 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     {reportId:"report-v2",round:2,outcome:"submitted",summary:"本轮产出",reporterId:member.agentId,artifact:currentArtifact},
   ]});
   const artifactRow=artifact=>({...artifact,workItemId:items[0].workItemId,access:"reference-not-checked"});
+  const filterDocument={documentId:"filter-document",title:"筛选测试文档",revision:1,contentSha256:"0".repeat(64)};
+  const otherArtifact=artifactRow({artifactId:"other-fixture-artifact",version:"v1",reference:"fixture/other.md"});
   let artifacts=[artifactRow(currentArtifact)];
+  let documents=[];
+  let materialReads=0;
   let wrongIndexRun=false;
   const unexpected=[],errors=[];let series="normal";
   try {
@@ -39,9 +43,10 @@ async function checkTeamAcceptanceReceipt(browser,url) {
           workItems:requestedRun===otherRun?[]:series==="dupe"?[items[0],items[0]]:series==="valid"?items.slice(0,4):items,handoffGrants:[],handoffs:[],acceptance: requestedRun===run&&series==="valid"?{acceptedAt:"2031-01-10T00:00:00Z",acceptedBy:"fixture private member",summary:"fixture private summary only"}:null};
       }
       if(method==="team.materials"&&requestedRun){
+        materialReads++;
         const indexRun=wrongIndexRun?run:requestedRun;
         result={schema:1,readOnly:true,snapshotId:"receipt-fixture-index",markdown:"",run:{runId:indexRun.runId,name:indexRun.name,state:indexRun.state},
-          documents:{items:[],total:0,hasMore:false,next:null},artifacts:indexRun===run?artifacts:[]};
+          documents:{items:documents,total:documents.length,hasMore:false,next:null},artifacts:indexRun===run?artifacts:[otherArtifact]};
       }
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
@@ -179,11 +184,34 @@ async function checkTeamAcceptanceReceipt(browser,url) {
 
     series="valid";
     artifacts=[artifactRow(currentArtifact)];
+    documents=[filterDocument];
     await refresh.press("Enter");
     await expect(copy).toBeVisible();
     await refreshMaterials.press("Enter");
     await expect(checklist).toContainText(currentArtifact.reference);
     await criterion.check();
+    const typeFilter=materials.getByRole("combobox",{name:"引用类型",exact:true});
+    const overview=materials.getByRole("region",{name:"材料交接概览",exact:true});
+    const readFixtureDocument=materials.getByRole("button",{name:`阅读文档：${filterDocument.title}`,exact:true});
+    await expect(typeFilter).toHaveValue("all");
+    await expect(readFixtureDocument).toBeVisible();
+    await expect(indexDetails).toBeVisible();
+    const readsBeforeFilter=materialReads;
+    const counts=await overview.locator("p").allTextContents();
+    await typeFilter.selectOption("document");
+    await expect(readFixtureDocument).toBeVisible();
+    await expect(indexDetails).toBeHidden();
+    await expect(overview.locator("p")).toHaveText(counts);
+    await typeFilter.selectOption("artifact");
+    await expect(readFixtureDocument).toBeHidden();
+    await expect(indexDetails).toBeVisible();
+    await expect(overview.locator("p")).toHaveText(counts);
+    await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：1 条");
+    assert.equal(materialReads,readsBeforeFilter);
+    await refreshMaterials.press("Enter");
+    await expect(typeFilter).toHaveValue("all");
+    await typeFilter.selectOption("artifact");
+    await expect(readFixtureDocument).toBeHidden();
     const runPicker=team.getByRole("combobox",{name:"当前工作",exact:true});
     await runPicker.selectOption(otherRun.runId);
     await expect(team.getByRole("heading",{name:otherRun.name,exact:true})).toBeVisible();
@@ -196,6 +224,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     wrongIndexRun=false;
     await refreshMaterials.press("Enter");
     await expect(checklist.getByText(otherRun.acceptance,{exact:true})).toBeVisible();
+    await expect(typeFilter).toHaveValue("all");
+    await expect(readFixtureDocument).toBeVisible();
+    await expect(indexDetails).toBeVisible();
     await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：0 条");
     await expect(reviewCopy).toHaveCount(0);
     await expect(checklist.getByText(run.acceptance,{exact:true})).toHaveCount(0);

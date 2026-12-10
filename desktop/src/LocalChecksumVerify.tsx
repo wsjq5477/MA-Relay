@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 const maxBytes = 128 * 1024 * 1024;
 const sha = /^[0-9a-f]{64}$/i;
@@ -16,12 +16,20 @@ export default function LocalChecksumVerify() {
   const [busy, setBusy] = useState(false);
   const [computed, setComputed] = useState<{ generation: number; digest: string } | null>(null);
   const [copyStatus,setCopyStatus] = useState('');
+  const formatHintId = useId();
   const panel = useRef<HTMLDetailsElement>(null);
   const digestField = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
   const normalized = expected.trim();
   const formatValid = sha.test(normalized);
+  const formatInvalid = normalized !== '' && !formatValid;
+  let formatHint = '';
+  if (formatInvalid) {
+    formatHint = /[^0-9a-f]/i.test(normalized)
+      ? '预期 SHA-256 只能包含数字 0–9 和字母 A–F（不区分大小写）。'
+      : `预期 SHA-256 需要 64 位，当前为 ${normalized.length} 位。`;
+  }
   const oversized = file !== null && file.size > maxBytes;
   function current(ticket: number) {
     return ticket === generation.current && panel.current?.isConnected === true && panel.current.open;
@@ -75,8 +83,9 @@ export default function LocalChecksumVerify() {
       <p>可计算校验值给同事，或核对对方提供的校验值。不上传、打开或运行文件，也不验证产物来源。单个文件不超过 128 MiB。</p>
       <form onSubmit={event => { event.preventDefault(); void operation('verify'); }}>
         <label>预期 SHA-256<input type="text" value={expected} spellCheck={false} autoComplete="off" autoCapitalize="none" maxLength={128}
+          aria-invalid={formatInvalid || undefined} aria-describedby={formatInvalid ? formatHintId : undefined}
           onChange={event => { invalidate(); setExpected(event.currentTarget.value); }}/></label>
-        {!!normalized && !formatValid && <p>请输入 64 位十六进制校验值。</p>}
+        <div id={formatHintId} aria-live="polite" aria-atomic="true">{formatHint}</div>
         <label>选择本机文件<input type="file" onChange={event => {
           invalidate(); setFile(event.currentTarget.files?.[0] ?? null);
         }}/></label>
