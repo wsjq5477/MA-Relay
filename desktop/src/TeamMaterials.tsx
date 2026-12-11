@@ -1,5 +1,5 @@
 import LocalChecksumVerify from './LocalChecksumVerify';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { call, time } from './api';
 import type { PinnedTeamDocument, TeamContext, TeamWorkItem, TeamWorkReport, TeamMaterials as Materials } from './team-types';
 import { documentMarkdown, downloadMarkdown, materialFilename, verifyPinnedDocument } from './team-material-transfer';
@@ -67,7 +67,7 @@ function ArtifactVersionComparison({ item, index, selection, onSelect }: {
   </details>;
 }
 
-function TeamReviewHandoff({ referenceCount }: { referenceCount: number }) {
+function TeamReviewHandoff({ referenceCount, locked }: { referenceCount: number; locked: boolean }) {
   const [status, setStatus] = useState<'copying' | 'copied' | 'failed'>();
 
   async function copySummary(fieldset: HTMLFieldSetElement | null) {
@@ -86,18 +86,19 @@ function TeamReviewHandoff({ referenceCount }: { referenceCount: number }) {
     }
   }
   return <div className="team-actions">
-    <button type="button" className="btn small" disabled={status === 'copying'}
+    <button type="button" className="btn small" disabled={locked || status === 'copying'}
       onClick={event => void copySummary(event.currentTarget.closest('fieldset'))}>复制复核摘要</button>
     {status === 'copied' && <p role="status">已复制复核摘要。</p>}
     {status === 'failed' && <p role="status">复制复核摘要失败。</p>}
   </div>;
 }
 
-function TeamReviewChecklist({ run, items, artifacts, origins }: {
+function TeamReviewChecklist({ run, items, artifacts, origins, locked }: {
   run: TeamContext['run'];
   items: TeamWorkItem[];
   artifacts: ArtifactRow[];
   origins: ReturnType<typeof artifactOrigin>[];
+  locked: boolean;
 }) {
   const references = artifacts.flatMap((row, position) => {
     const origin = origins[position];
@@ -147,41 +148,55 @@ function TeamReviewChecklist({ run, items, artifacts, origins }: {
     <label className="team-check"><input type="checkbox"/>已人工核对所需材料的访问、版本与内容</label>
     <label className="team-check"><input type="checkbox"/>已在任务板核对复验结果与未解决事项</label>
     {references.length > 0 && Number.isSafeInteger(run.revision) && run.revision > 0 &&
-      <TeamReviewHandoff referenceCount={references.length} />}
+      <TeamReviewHandoff key={String(locked)} referenceCount={references.length} locked={locked} />}
   </fieldset>;
 }
 
 type TeamMaterialsProps = { runId: string; workContext?: TeamContext };
+type PageRequest = { after?: string; back: (string | undefined)[] };
+type ConfirmedPage = { index: Materials; request: PageRequest; readAt: string; generation: number };
 export default function TeamMaterials(props: TeamMaterialsProps) {
   return <TeamMaterialsForRun key={props.runId} {...props} />;
 }
 
 function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
-  const [open, setOpen] = useState(false), [index, setIndex] = useState<Materials | null>(null);
+  const [open, setOpen] = useState(false), [confirmed, setConfirmed] = useState<ConfirmedPage | null>(null);
   const [busy, setBusy] = useState(false), [reading, setReading] = useState(false);
-  const [notice, setNotice] = useState(''), [error, setError] = useState(''), [readAt, setReadAt] = useState('');
-  const [cursor, setCursor] = useState<string | undefined>(), [back, setBack] = useState<(string | undefined)[]>([]);
+  const [notice, setNotice] = useState(''), [error, setError] = useState('');
+  const [failedPage, setFailedPage] = useState<PageRequest | null>(null);
   const [chosen, setChosen] = useState<Materials['documents']['items'][number] | null>(null);
   const [revision, setRevision] = useState(''), [document, setDocument] = useState<PinnedTeamDocument | null>(null);
   const [referenceType, setReferenceType] = useState('all');
   const [comparisonSelections, setComparisonSelections] = useState(() => new Map<string, ComparisonSelection>());
   const alive = useRef(true), generation = useRef(0), documentGeneration = useRef(0);
+  const indexLock = useRef(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const panelHeading = useRef<HTMLHeadingElement>(null);
+  const index = confirmed?.index;
+  const locked = busy || failedPage !== null;
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; documentGeneration.current++; }; }, []);
-  async function load(next?: string, previous: (string | undefined)[] = []) {
+  async function load(request: PageRequest = { back: [] }) {
+    if (indexLock.current) return;
+    indexLock.current = true;
     const seq = ++generation.current; documentGeneration.current++;
-    setReferenceType('all');
-    setBusy(true); setError(''); setNotice(''); setIndex(null); setChosen(null); setDocument(null); setReading(false);
+    setBusy(true); setError(''); setNotice(''); setChosen(null); setDocument(null); setReading(false);
     try {
-      const value = await call<Materials>('team.materials', { runId, ...(next ? { documentAfter: next } : {}) });
+      const value = await call<Materials>('team.materials', { runId, ...(request.after === undefined ? {} : { documentAfter: request.after }) });
       if (value?.run?.runId !== runId || value.schema !== 1 || value.readOnly !== true || typeof value.markdown !== 'string' || !Array.isArray(value.documents?.items) || !Array.isArray(value.artifacts))
         throw new Error('后台未返回本工作的材料索引，请升级后台后重试。');
       if (!alive.current || seq !== generation.current) return;
-      setIndex(value); setCursor(next); setBack(previous); setReadAt(new Date().toISOString());
+      if (globalThis.document.activeElement === retryButton.current) panelHeading.current?.focus();
+      setConfirmed({ index: value, request, readAt: new Date().toISOString(), generation: seq });
+      setFailedPage(null); setReferenceType('all');
     } catch (e) {
-      if (alive.current && seq === generation.current) setError((e as Error).message + ' 原共享工作文档仍可阅读。');
-    } finally { if (alive.current && seq === generation.current) setBusy(false); }
+      if (alive.current && seq === generation.current) {
+        setFailedPage(request);
+        setError((e as Error).message);
+      }
+    } finally { if (alive.current && seq === generation.current) { indexLock.current = false; setBusy(false); } }
   }
   async function read(item: NonNullable<typeof chosen>, wanted: number) {
+    if (locked) return;
     const seq = ++documentGeneration.current;
     setChosen(item); setRevision(String(wanted)); setReading(true); setDocument(null); setError(''); setNotice('');
     try {
@@ -195,11 +210,14 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
     finally { if (alive.current && seq === documentGeneration.current) setReading(false); }
   }
   async function copy(content: string) {
+    if (locked) return;
+    const indexSeq = generation.current, documentSeq = documentGeneration.current;
     setNotice('');
-    try { await navigator.clipboard.writeText(content); if (alive.current) setNotice('已复制 Markdown。'); }
-    catch { if (alive.current) setNotice('复制失败，请从下方 Markdown 文本框手动复制。'); }
+    try { await navigator.clipboard.writeText(content); if (alive.current && indexSeq === generation.current && documentSeq === documentGeneration.current) setNotice('已复制 Markdown。'); }
+    catch { if (alive.current && indexSeq === generation.current && documentSeq === documentGeneration.current) setNotice('复制失败，请从下方 Markdown 文本框手动复制。'); }
   }
   function download(content: string, filename: string) {
+    if (locked) return;
     try { downloadMarkdown(content, filename); setNotice('已发起 MD 下载，请在本机下载记录中确认文件。'); }
     catch { setNotice('下载未发起，请复制下方 Markdown 文本。'); }
   }
@@ -211,24 +229,31 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
   const countTotal = index?.documents.total;
   const totalKnown = index && Number.isSafeInteger(countTotal) && countTotal! >= index.documents.items.length;
   return <section className="team-card team-materials" aria-label="公共材料阅读">
-    <div className="team-row"><div><h2>公共材料</h2><p className="team-meta">按需读取工作索引和指定文档版本，复制或下载为 Markdown。</p></div>
-      <button className="btn small" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !index && !busy) void load(); }}>{open ? '收起材料索引' : '打开材料索引'}</button></div>
+    <div className="team-row"><div><h2 ref={panelHeading} tabIndex={-1}>公共材料</h2><p className="team-meta">按需读取工作索引和指定文档版本，复制或下载为 Markdown。</p></div>
+      <button className="btn small" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !index && !locked) void load(); }}>{open ? '收起材料索引' : '打开材料索引'}</button></div>
     <LocalChecksumVerify key={runId} />
     {open && <>
       <p className="team-meta">材料是读取时的快照。索引仅含当前页文档目录；文档正文单独读取。下载是本机副本，任务状态和成员权限仍以 Bridge 为准。</p>
-      <div className="team-actions"><button className="btn small" disabled={busy} onClick={() => void load()}>刷新材料索引</button>
-        {index && <><button className="btn small" disabled={busy} onClick={() => void copy(index.markdown)}>复制当前页索引</button><button className="btn small" disabled={busy} onClick={() => download(index.markdown, materialFilename(index.run.name, '索引'))}>下载当前页索引 MD</button></>}</div>
+      <div className="team-actions">
+        {failedPage && index && <button ref={retryButton} className="btn small" aria-disabled={busy}
+          onClick={() => { if (!busy) void load(failedPage); }}>重试失败页</button>}
+        <button className="btn small" disabled={busy} onClick={() => void load()}>
+          刷新材料索引
+        </button>
+        {index && <><button className="btn small" disabled={locked} onClick={() => void copy(index.markdown)}>复制当前页索引</button><button className="btn small" disabled={locked} onClick={() => download(index.markdown, materialFilename(index.run.name, '索引'))}>下载当前页索引 MD</button></>}
+      </div>
       {busy && <p role="status">正在读取材料索引…</p>}
       {error && <p className="notice-banner" role="alert">{error}</p>}
+      {failedPage && index && <p role="status">显示上次确认的索引快照。</p>}
       {notice && <p role="status">{notice}</p>}
       <section aria-label="本次工作复核清单">
         <h3>本次工作复核清单</h3>
         {!index ? <p role="status">读取本次工作的材料索引后可开始复核。</p>
           : !source || !workContext ? <p role="status">当前工作记录未确认，请刷新工作后继续复核。</p>
-          : <TeamReviewChecklist run={workContext.run} items={source} artifacts={index.artifacts} origins={indexedOrigins} />}
+          : <TeamReviewChecklist key={confirmed?.generation} run={workContext.run} items={source} artifacts={index.artifacts} origins={indexedOrigins} locked={locked} />}
       </section>
-      {index && <>
-        <p className="team-meta">读取于 {time(readAt)} · 刷新从首页重新读取。</p>
+      {index && confirmed && <Fragment key={confirmed.generation}>
+        <p className="team-meta">读取于 {time(confirmed.readAt)} · 刷新从首页重新读取。</p>
         <section aria-label="材料交接概览">
           <p className="team-meta">共享文档：本页 {index.documents.items.length} 份，{totalKnown ? '共 '+countTotal+' 份' : '总数未确认'}</p>
           <p className="team-meta">索引中的产物引用：{index.artifacts.length} 条（未检查文件可达性）</p>
@@ -241,9 +266,14 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
             </select></label>}
         </section>
         <div hidden={referenceType === 'artifact'}>
-          <div className="team-material-documents">{index.documents.items.map(d => <article key={d.documentId}><h3>{d.title}</h3><span className="team-meta">索引指定第 {d.revision} 版</span><button className="btn small" disabled={busy || reading} onClick={() => void read(d, d.revision)} aria-label={'阅读文档：' + d.title}>阅读此版本</button></article>)}</div>
+          <div className="team-material-documents">{index.documents.items.map(d => <article key={d.documentId}><h3>{d.title}</h3><span className="team-meta">索引指定第 {d.revision} 版</span><button className="btn small" disabled={locked || reading} onClick={() => void read(d, d.revision)} aria-label={'阅读文档：' + d.title}>阅读此版本</button></article>)}</div>
           {!index.documents.items.length && <p>本页没有共享文档。</p>}
-          <nav className="team-actions" aria-label="材料文档分页"><button className="btn small" disabled={busy || !back.length} onClick={() => void load(back.at(-1), back.slice(0, -1))}>上一页文档</button><button className="btn small" disabled={busy || !index.documents.hasMore || !index.documents.next} onClick={() => void load(index.documents.next!, [...back, cursor])}>下一页文档</button></nav>
+          <nav className="team-actions" aria-label="材料文档分页">
+            <button className="btn small" disabled={locked || !confirmed.request.back.length}
+              onClick={() => void load({ after: confirmed.request.back.at(-1), back: confirmed.request.back.slice(0, -1) })}>上一页文档</button>
+            <button className="btn small" disabled={locked || !index.documents.hasMore || !index.documents.next}
+              onClick={() => void load({ after: index.documents.next!, back: [...confirmed.request.back, confirmed.request.after] })}>下一页文档</button>
+          </nav>
         </div>
         {!!index.artifacts.length && <details hidden={referenceType === 'document'}>
           <summary>当前产物引用（未检查可达性）</summary>
@@ -269,10 +299,10 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
             </li>;
           })}</ul>
         </details>}
-        <details><summary>当前页索引 Markdown</summary><label>索引 Markdown<textarea aria-label="索引 Markdown" readOnly rows={12} value={index.markdown}/></label></details>
-      </>}
+        {!locked && <details><summary>当前页索引 Markdown</summary><label>索引 Markdown<textarea aria-label="索引 Markdown" readOnly rows={12} value={index.markdown}/></label></details>}
+      </Fragment>}
       {chosen && <article className="team-material-reader" aria-label="文档版本阅读">
-        <h3>{chosen.title}</h3><form className="team-material-revision" onSubmit={e => { e.preventDefault(); void read(chosen, Number(revision)); }}><label>指定文档修订<input aria-label="指定文档修订" type="number" min={1} step={1} required value={revision} onChange={e => setRevision(e.target.value)}/></label><button className="btn small" disabled={reading || busy}>读取指定版本</button></form>
+        <h3>{chosen.title}</h3><form className="team-material-revision" onSubmit={e => { e.preventDefault(); void read(chosen, Number(revision)); }}><label>指定文档修订<input aria-label="指定文档修订" type="number" min={1} step={1} required value={revision} onChange={e => setRevision(e.target.value)}/></label><button className="btn small" disabled={reading || locked}>读取指定版本</button></form>
         {reading && <p role="status">正在核对指定文档版本…</p>}
         {document && <><p>正在阅读第 {document.revision} 版 · 读取时最新为第 {document.currentRevision} 版</p><pre>{document.content}</pre><div className="team-actions"><button className="btn small" onClick={() => void copy(documentMarkdown(document))}>复制此版本文档</button><button className="btn small" onClick={() => download(documentMarkdown(document), materialFilename(document.title, '第' + document.revision + '版'))}>下载此版本 MD</button></div><details><summary>此版本文档 Markdown</summary><label>文档 Markdown<textarea aria-label="文档 Markdown" readOnly rows={12} value={documentMarkdown(document)}/></label></details></>}
       </article>}

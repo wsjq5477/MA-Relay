@@ -16,7 +16,17 @@ async function checkTeamArtifactProvenance(browser,url) {
   const items=[item("origin-a",[old,newest,sameMetadata],newest.reportId),item("origin-b",[other],other.reportId)];
   const art=(artifactId,workItemId,version,reference)=>({artifactId,workItemId,version,reference,access:"reference-not-checked"});
   const artifacts=[art("mat-a1","origin-a","v1",ref1),art("mat-a2","origin-a","v2","E:/only-synthetic/wrong-reference.zip"),art("unknown-art","missing-item","v3","E:/only-synthetic/missing.zip")];
-  let stale=false,materialReads=0,workItems=items;
+  const otherRun={...run,runId:"artifact-other-run",name:"另一工作"};
+  const firstPage={runId:run.runId},secondPage={runId:run.runId,documentAfter:"fixture-page-2"},otherPage={runId:otherRun.runId};
+  const firstDoc={documentId:"fixture-doc-1",title:"首页文档",revision:1};
+  const secondDoc={documentId:"fixture-doc-2",title:"第二页文档",revision:1};
+  const otherDoc={documentId:"fixture-doc-other",title:"另一工作文档",revision:1};
+  const exactDocument={runId:run.runId,documentId:firstDoc.documentId,revision:firstDoc.revision};
+  let stale=false,materialReads=0,workItems=items,nextFailures=0,firstFailures=0,holdNext=false;
+  let releaseDocument,releasePage;
+  const documentGate=new Promise(resolve=>{releaseDocument=resolve;});
+  const pageGate=new Promise(resolve=>{releasePage=resolve;});
+  const materialRequests=[],documentRequests=[];
   const unexpected=[],errors=[];
   try{
     page.on("pageerror",e=>errors.push(e.message));
@@ -27,15 +37,32 @@ async function checkTeamArtifactProvenance(browser,url) {
       const {method,params={}}=req.postDataJSON();let result;
       if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
       if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
-      if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
-      if(method==="team.refresh"&&params.runId===run.runId){
-        if(stale)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
-        result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems,handoffGrants:[],handoffs:[],acceptance:null};
+      if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run,otherRun]};
+      if(method==="team.refresh"&&(params.runId===run.runId||params.runId===otherRun.runId)){
+        if(stale&&params.runId===run.runId)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
+        const activeRun=params.runId===run.runId?run:otherRun;
+        result={run:activeRun,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:activeRun===run?workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
       }
-      if(method==="team.materials"&&params.runId===run.runId){
-        materialReads++;
-        const indexedArtifacts=materialReads===1?artifacts:[artifacts[1],artifacts[0],artifacts[2]];
-        result={schema:1,readOnly:true,snapshotId:"fixture-index",markdown:"# only synthetic",run:{runId:run.runId,name:run.name,state:run.state},documents:{items:[],total:0,hasMore:false,next:null},artifacts:indexedArtifacts};
+      if(method==="team.materials"&&(params.runId===run.runId||params.runId===otherRun.runId)){
+        const read=++materialReads;
+        materialRequests.push(params);
+        const isOther=params.runId===otherRun.runId,isNext=params.documentAfter===secondPage.documentAfter;
+        if(params.documentAfter!==undefined&&(!isNext||isOther)){unexpected.push("team.materials cursor");return route.abort();}
+        if(!isOther&&(isNext?nextFailures:firstFailures)>0){
+          if(isNext)nextFailures--;else firstFailures--;
+          return route.fulfill({json:{ok:false,error:{code:"FIXTURE_PAGE",message:isNext?"第 2 页暂不可读":"首页暂不可读"}}});
+        }
+        if(isNext&&holdNext)await pageGate;
+        const activeRun=isOther?otherRun:run;
+        const doc=isOther?otherDoc:isNext?secondDoc:firstDoc;
+        const indexedArtifacts=isOther?[]:read===1?artifacts:[artifacts[1],artifacts[0],artifacts[2]];
+        result={schema:1,readOnly:true,snapshotId:"fixture-index-"+read,markdown:"# "+doc.title,run:{runId:activeRun.runId,name:activeRun.name,state:activeRun.state},
+          documents:{items:[doc],total:isOther?1:2,hasMore:!isOther&&!isNext,next:!isOther&&!isNext?secondPage.documentAfter:null},artifacts:indexedArtifacts};
+      }
+      if(method==="team.document"&&params.runId===run.runId){
+        documentRequests.push(params);
+        await documentGate;
+        return route.fulfill({json:{ok:false,error:{code:"FIXTURE_LATE_DOCUMENT",message:"上一个索引的文档读取失败"}}});
       }
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
@@ -48,7 +75,7 @@ async function checkTeamArtifactProvenance(browser,url) {
     await panel.getByRole("button",{name:"打开材料索引",exact:true}).press("Enter");
     await panel.getByText("当前产物引用（未检查可达性）",{exact:true}).press("Enter");
     const handoff=panel.getByRole("region",{name:"材料交接概览",exact:true});
-    await expect(handoff).toContainText("本页 0 份，共 0 份");
+    await expect(handoff).toContainText("本页 1 份，共 2 份");
     await expect(handoff).toContainText("索引中的产物引用：3 条");
     await expect(handoff).toContainText("可核对的独立产出报告：1 份");
     await expect(handoff).not.toContainText("E:/only-synthetic");
@@ -114,8 +141,100 @@ async function checkTeamArtifactProvenance(browser,url) {
     await expect(panel.getByText("第一版的交付结果",{exact:true})).toHaveCount(0);
     await expect(comparison).toHaveCount(0);
     assert.equal(materialReads,2);
+
+    async function finishRead(method,params,release){
+      const response=page.waitForResponse(r=>{
+        const req=r.request();
+        if(new URL(r.url()).pathname!=="/rpc"||req.method()!=="POST")return false;
+        const body=req.postDataJSON();
+        return body.method===method&&Object.entries(params).every(([key,value])=>body.params?.[key]===value);
+      });
+      release();
+      await (await response).finished();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    }
+    const next=panel.getByRole("button",{name:"下一页文档",exact:true});
+    const previous=panel.getByRole("button",{name:"上一页文档",exact:true});
+    const retry=panel.getByRole("button",{name:"重试失败页",exact:true});
+    const restart=panel.getByRole("button",{name:"刷新材料索引",exact:true});
+    const copy=panel.getByRole("button",{name:"复制当前页索引",exact:true});
+    const download=panel.getByRole("button",{name:"下载当前页索引 MD",exact:true});
+    const readFirst=panel.getByRole("button",{name:"阅读文档："+firstDoc.title,exact:true});
+    nextFailures=2;
+    await readFirst.press("Enter");
+    await expect.poll(()=>documentRequests).toEqual([exactDocument]);
+    await next.press("Enter");
+    await expect(panel.getByRole("alert")).toContainText("第 2 页暂不可读");
+    await expect(panel.getByText("显示上次确认的索引快照。",{exact:true})).toBeVisible();
+    await expect(readFirst).toBeVisible();
+    for(const button of [readFirst,copy,download,next,previous])await expect(button).toBeDisabled();
+    await expect(panel.getByText("当前页索引 Markdown",{exact:true})).toHaveCount(0);
+    await panel.getByRole("button",{name:"收起材料索引",exact:true}).press("Enter");
+    await panel.getByRole("button",{name:"打开材料索引",exact:true}).press("Enter");
+    assert.deepEqual(materialRequests,[firstPage,firstPage,secondPage]);
+    await retry.focus();
+    await page.keyboard.press("Tab");
+    await expect(restart).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(retry).toBeFocused();
+    assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+    await page.keyboard.press("Enter");
+    await expect.poll(()=>materialRequests.length).toBe(4);
+    await expect(panel.getByRole("alert")).toContainText("第 2 页暂不可读");
+    await expect(retry).toBeEnabled();
+    await expect(readFirst).toBeDisabled();
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    const readSecond=panel.getByRole("button",{name:"阅读文档："+secondDoc.title,exact:true});
+    await expect(readSecond).toBeEnabled();
+    await expect(panel.getByRole("heading",{name:"公共材料",exact:true})).toBeFocused();
+    await expect(previous).toBeEnabled();
+    await expect(next).toBeDisabled();
+    await expect(copy).toBeEnabled();
+    await expect(download).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+    await finishRead("team.document",exactDocument,releaseDocument);
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(panel.getByRole("article",{name:"文档版本阅读"})).toHaveCount(0);
+    assert.deepEqual(materialRequests,[firstPage,firstPage,secondPage,secondPage,secondPage]);
+
+    firstFailures=1;
+    await previous.press("Enter");
+    await expect(panel.getByRole("alert")).toContainText("首页暂不可读");
+    await expect(readSecond).toBeDisabled();
+    await retry.press("Enter");
+    await expect(readFirst).toBeEnabled();
+    await expect(previous).toBeDisabled();
+    await expect(next).toBeEnabled();
+    nextFailures=1;
+    await next.press("Enter");
+    await expect(retry).toBeEnabled();
+    await restart.press("Enter");
+    await expect(readFirst).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+    assert.deepEqual(materialRequests.slice(5),[firstPage,firstPage,secondPage,firstPage]);
+
+    nextFailures=1;
+    await next.press("Enter");
+    await expect(retry).toBeEnabled();
+    holdNext=true;
+    await retry.press("Enter");
+    await expect.poll(()=>materialRequests.length).toBe(11);
+    await team.getByRole("combobox",{name:"当前工作",exact:true}).selectOption(otherRun.runId);
+    await expect(panel.getByRole("button",{name:"打开材料索引",exact:true})).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await panel.getByRole("button",{name:"打开材料索引",exact:true}).press("Enter");
+    await expect(panel.getByRole("button",{name:"阅读文档："+otherDoc.title,exact:true})).toBeEnabled();
+    await finishRead("team.materials",secondPage,releasePage);
+    await expect(readSecond).toHaveCount(0);
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    await expect(previous).toBeDisabled();
+    await expect(next).toBeDisabled();
+    assert.deepEqual(materialRequests.slice(9),[secondPage,secondPage,otherPage]);
+    assert.deepEqual(documentRequests,[exactDocument]);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
-  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+  }finally{releaseDocument();releasePage();await page.unrouteAll({behavior:"wait"});await page.close();}
 }
 module.exports={checkTeamArtifactProvenance};

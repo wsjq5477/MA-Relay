@@ -21,6 +21,59 @@ function originalTurnAnswer(task: Task) {
   return typeof message === "string" ? message : "";
 }
 
+type PreviewSource = { field: "问题" | "原始回答"; source: string };
+
+function firstMatchSnippet(source: string, needle: string) {
+  const folded = source.toLocaleLowerCase();
+  const offsets = new Map<number, number>();
+  if (folded.length !== source.length) {
+    let original = 0;
+    let lowered = 0;
+    offsets.set(0, 0);
+    for (const character of source) {
+      original += character.length;
+      lowered += character.toLocaleLowerCase().length;
+      offsets.set(lowered, original);
+    }
+    if (lowered !== folded.length) return null;
+  }
+  for (let hit = folded.indexOf(needle); hit >= 0; hit = folded.indexOf(needle, hit + 1)) {
+    const end = hit + needle.length;
+    const first = offsets.size ? offsets.get(hit) : hit;
+    const last = offsets.size ? offsets.get(end) : end;
+    if (first === undefined || last === undefined) continue;
+    const match = source.slice(first, last);
+    if (offsets.size && match.toLocaleLowerCase() !== needle) continue;
+    const before = source.slice(Math.max(0, first - 12), first).split(/[\r\n\u2028\u2029]/).at(-1) ?? "";
+    const after = source.slice(last, last + 12).split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
+    return {
+      before: (first > before.length ? "…" : "") + before,
+      match,
+      after: after + (last + after.length < source.length ? "…" : ""),
+    };
+  }
+  return null;
+}
+
+function TurnMatchPreview({ field, source, needle, label }: PreviewSource & { needle: string; label: string }) {
+  const id = useId();
+  const [openedSource, setOpenedSource] = useState<string | null>(null);
+  const expanded = openedSource === source;
+  const snippet = useMemo(() => expanded ? firstMatchSnippet(source, needle) : null, [expanded, source, needle]);
+  useLayoutEffect(() => {
+    if (openedSource !== null && !expanded) setOpenedSource(null);
+  }, [expanded, openedSource]);
+  return <>
+    <button type="button" className="text-btn" aria-label={`匹配预览，${label}`}
+      aria-controls={id} aria-expanded={expanded} onClick={() => setOpenedSource(expanded ? null : source)}>
+      匹配预览
+    </button>
+    <p id={id} hidden={!expanded} style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+      {expanded && (snippet ? <>{field}：{snippet.before}<mark>{snippet.match}</mark>{snippet.after}</> : "无法在原文准确标记此匹配。")}
+    </p>
+  </>;
+}
+
 export default function ConversationTurnFinder({ records, adapter, locate }: {
   records: Task[];
   adapter?: ToolKind;
@@ -125,13 +178,15 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     const ids = records.map(turnRecordId);
     const count = new Map<string, number>();
     for (const id of ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
-    const rows: Array<{ id: string | null; position: number; turn: number | null; text: string }> = [];
+    const rows: Array<{ id: string | null; position: number; turn: number | null; text: string;
+      preview: PreviewSource | null }> = [];
     let unavailable = 0;
     let hasSearchableText = false;
     records.forEach((task, index) => {
       const questionText = scope === "answer" ? "" : task.message ?? "";
+      const originalAnswer = originalTurnAnswer(task);
       const answerText = scope === "question" ? ""
-        : scope === "answer" ? originalTurnAnswer(task) : renderedTurnAnswer(task, adapter) ?? "";
+        : scope === "answer" ? originalAnswer : renderedTurnAnswer(task, adapter) ?? "";
       hasSearchableText ||= questionText.trim() !== "" || answerText.trim() !== "";
       const question = questionText.toLocaleLowerCase().includes(needle);
       const answer = answerText.toLocaleLowerCase().includes(needle);
@@ -139,8 +194,11 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       const candidate = ids[index];
       const id = candidate && count.get(candidate) === 1 ? candidate : null;
       if (!id) unavailable++;
+      const preview: PreviewSource | null = question ? { field: "问题", source: questionText }
+        : answer && originalAnswer && (scope === "answer" || !task.error?.message)
+          ? { field: "原始回答", source: originalAnswer } : null;
       rows.push({ id, position: index + 1, turn: loaded.ordinals[index] ?? null,
-        text: question && answer ? "问题与回答" : question ? "问题" : "回答" });
+        text: question && answer ? "问题与回答" : question ? "问题" : "回答", preview });
     });
     return { rows, unavailable, hasSearchableText };
   }, [records, adapter, needle, loaded, scope]);
@@ -261,20 +319,24 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         下一页
       </button>
     </div>}
-    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, text }) => {
+    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, text, preview }) => {
       const ordinal = turn === null ? "轮次编号未知" : `第 ${turn} 轮`;
       const label = `${ordinal} · 记录 ${position} · ${text}`;
       return <li key={id ?? position}>
         {id === null ? <span>{label} · 无法唯一定位</span>
-          : <button type="button" className="text-btn"
+          : <>
+            <button type="button" className="text-btn"
               ref={button => {
                 if (button) resultButtons.current.set(id, button);
                 else resultButtons.current.delete(id);
               }}
               onKeyDown={event => moveResult(event, id)}
               onClick={event => locateResult(id, event.currentTarget)}>
-            {label}
-          </button>}
+              {label}
+            </button>
+            {preview && <TurnMatchPreview key={JSON.stringify([input, scope, currentPage, preview.field])}
+              {...preview} needle={needle} label={label} />}
+          </>}
       </li>;
     })}</ul>}
   </details>;

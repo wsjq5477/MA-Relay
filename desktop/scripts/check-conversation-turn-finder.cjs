@@ -17,6 +17,8 @@ async function checkConversationTurnFinder(browser,url){
       result:{message:"回执："+m.machineId+" / "+turn},updatedAt:"2031-01-01T01:00:00.000Z"};
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
+ first.items[0].message="甲侧敏感合成字段\n<b>甲</b> 同一条关键词 同一条关键词"+"延".repeat(40)+"甲尾敏感合成字段";
+ first.items[1].message="乙 同一条关键词";
  const empty=build(c,"丙的原会话",1);
  empty.items[0].turn=0;
  empty.items[0].message="";
@@ -24,6 +26,8 @@ async function checkConversationTurnFinder(browser,url){
  first.items[25].turn=25;
  first.items[26].result.message="";
  first.items[26].lastSummary="仅用于显示的摘要";
+ first.items[28].result.message="原始答复 · 重复回执";
+ first.items[28].error={message:"合成错误说明 · 重复回执"};
  const duplicate=first.items[39];
  first.items[40]={...first.items[40],taskId:duplicate.taskId,
   requestId:duplicate.requestId,executionId:duplicate.executionId};
@@ -45,6 +49,8 @@ async function checkConversationTurnFinder(browser,url){
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unplanned.push(method+":"+ (params.op||""));return route.abort();
   });
+  await page.clock.install({time:new Date("2031-01-01T00:00:00Z")});
+  await page.clock.pauseAt(new Date("2031-01-01T00:01:00Z"));
   await page.goto(url);
   await page.locator(".sidebar").getByRole("button",{name:"会话审计",exact:true}).press("Enter");
   const list=page.locator(".workspace-conversation-choices");
@@ -62,7 +68,10 @@ async function checkConversationTurnFinder(browser,url){
   assert.ok(reads.every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id));
   const readsBeforeSearch=reads.slice();
   await input.fill(" 同一条关键词 ");
-  const result=finder.getByRole("list",{name:"匹配轮次"}).getByRole("button");
+  const matches=finder.getByRole("list",{name:"匹配轮次"});
+  const result=matches.getByRole("button",{name:/^(第 \d+ 轮|轮次编号未知) · 记录 /});
+  const preview=matches.getByRole("button",{name:/^匹配预览，/});
+  const excerpt=matches.locator("p:has(mark)");
   await expect(result).toHaveCount(25);
   await expect(input).toBeFocused();
   const status=finder.getByRole("status");
@@ -72,11 +81,46 @@ async function checkConversationTurnFinder(browser,url){
   const previous=navigation.getByRole("button",{name:"上一页",exact:true});
   const next=navigation.getByRole("button",{name:"下一页",exact:true});
   await expect(previous).toHaveAttribute("aria-disabled","true");
+  const readsBeforePreview=reads.slice();
+  await expect(excerpt).toHaveCount(0);
+  await result.first().focus();
+  await page.keyboard.press("Tab");
+  await expect(preview.first()).toBeFocused();
+  await expect(preview.first()).toHaveAttribute("aria-expanded","false");
+  await page.keyboard.press("Space");
+  await expect(preview.first()).toHaveAttribute("aria-expanded","true");
+  await expect(excerpt).toHaveText("问题：…<b>甲</b> 同一条关键词 同一条关键词"+"延".repeat(5)+"…");
+  await expect(excerpt.locator("mark")).toHaveText(["同一条关键词"]);
+  await expect(excerpt.locator("b")).toHaveCount(0);
+  for(const control of [preview.first(),excerpt]){
+   const bounds=await control.boundingBox();
+   assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=390,JSON.stringify(bounds));
+  }
+  await page.keyboard.press("Enter");
+  await expect(preview.first()).toBeFocused();
+  await expect(preview.first()).toHaveAttribute("aria-expanded","false");
+  await expect(excerpt).toHaveCount(0);
+  await preview.nth(1).press("Enter");
+  await expect(excerpt).toHaveText("问题：乙 同一条关键词");
+  await input.fill("同一条关键词");
+  await expect(excerpt).toHaveCount(0);
+  await input.fill(" 同一条关键词 ");
+  await preview.nth(1).press("Enter");
+  await role.press("ArrowDown");
+  await expect(role).toHaveValue("question");
+  await expect(excerpt).toHaveCount(0);
+  await role.press("Home");
+  await expect(role).toHaveValue("both");
+  await preview.nth(1).press("Enter");
+  await expect(excerpt).toHaveText("问题：乙 同一条关键词");
+  assert.deepEqual(reads,readsBeforePreview);
+  await page.clock.resume();
   await next.press("Enter");
   await expect(next).toBeFocused();
   await expect(next).toHaveAttribute("aria-disabled","true");
   await expect(result).toHaveText(["第 117 轮 · 记录 117 · 问题","第 118 轮 · 记录 118 · 问题"]);
   await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
+  await expect(excerpt).toHaveCount(0);
   await expect(finder.getByRole("listitem").first()).toHaveText("第 25 轮 · 记录 26 · 问题 · 无法唯一定位");
   for(const control of [previous,next,result.first(),result.last()]){
    const bounds=await control.evaluate(element=>{
@@ -119,6 +163,7 @@ async function checkConversationTurnFinder(browser,url){
   await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
   await previous.press("Enter");
   await expect(result).toHaveCount(25);
+  await expect(preview.nth(1)).toHaveAttribute("aria-expanded","false");
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
   await expect(turns.first()).toContainText("回执：turn-finder-a / 1");
@@ -145,18 +190,28 @@ async function checkConversationTurnFinder(browser,url){
   await expect(turns.nth(116)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(result.first()).toBeFocused();
+  await input.fill("重复回执");
+  await preview.first().press("Enter");
+  await expect(excerpt).toHaveText("原始回答：原始答复 · 重复回执");
+  await expect(excerpt.locator("mark")).toHaveText(["重复回执"]);
   await role.press("Home");
   await expect(role).toHaveValue("both");
+  await expect(result).toHaveText(["第 29 轮 · 记录 29 · 回答"]);
+  await expect(preview).toHaveCount(0);
+  await expect(excerpt).toHaveCount(0);
   await input.fill("仅用于显示的摘要");
   await expect(result).toHaveCount(1);
+  await expect(preview).toHaveCount(0);
   await input.fill("turn-finder-a / 26");
   await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
   await expect(result).toHaveCount(0);
   await expect(finder.getByRole("listitem")).toHaveText("第 25 轮 · 记录 26 · 回答 · 无法唯一定位");
+  await expect(preview).toHaveCount(0);
   await input.fill("合成问题 40");
   await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
   await expect(result).toHaveCount(0);
   await expect(finder.getByRole("listitem")).toHaveText("第 40 轮 · 记录 40 · 问题 · 无法唯一定位");
+  await expect(preview).toHaveCount(0);
   await input.fill("不存在的关键词");
   await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);

@@ -26,20 +26,76 @@ test('event pages retain original sequence while excluding bindings, credentials
 });
 
 test('missing retained history is reported as a cursor gap without fabricated events',()=>{
-  const task={taskId:'retained-task',lastSeq:8,detailsTruncated:true,events:[row(4,{kind:'progress',text:'Retained'}),row(8,{kind:'completed',result:{message:'Done'}})]};
-  const view=taskEventView(task,{afterSeq:0});assert.deepEqual(view.items.map(item=>item.seq),[4,8]);
+  const task={taskId:'retained-task',lastSeq:11,detailsTruncated:true,events:[row(4,{kind:'progress',text:'Retained'}),row(8,{kind:'completed',result:{message:'Done'}})]};
+  const stopped=taskEventView(task,{afterSeq:0,limit:1});
+  assert.deepEqual(stopped.items.map(item=>item.seq),[4]);
+  assert.equal(stopped.cursor,4);
+  assert.equal(stopped.hasMore,true);
+  assert.deepEqual(stopped.missingSeqRanges,[{fromSeq:1,toSeq:3}]);
+  assert.equal(stopped.missingSeqRangesTruncated,false);
+
+  const view=taskEventView(task,{afterSeq:0,limit:2});assert.deepEqual(view.items.map(item=>item.seq),[4,8]);
   assert.equal(view.cursorGap,true);assert.equal(view.detailsTruncated,true);assert.equal(view.cursor,8);
-  assert.equal(taskEventView({taskId:'unsupported'},{afterSeq:4}).supported,false);
-  assert.deepEqual(taskEventView({taskId:'unsupported'},{afterSeq:4}).items,[]);
-  assert.throws(()=>taskEventView(task,{afterSeq:9}),{code:'TASK_EVENT_CURSOR'});
+  assert.equal(view.hasMore,false);
+  assert.equal(view.highestObservedSeq,11);
+  assert.deepEqual(view.missingSeqRanges,[{fromSeq:1,toSeq:3},{fromSeq:5,toSeq:7},{fromSeq:9,toSeq:11}]);
+  assert.equal(view.missingSeqRangesTruncated,false);
+  assert.deepEqual(taskEventView({taskId:'unsupported'},{afterSeq:4}),{
+    schema:1,supported:false,source:'original-task-events',reason:'backend-events-unavailable',
+    taskId:'unsupported',afterSeq:4,cursor:4,items:[],hasMore:false,
+  });
+  assert.throws(()=>taskEventView(task,{afterSeq:12}),{code:'TASK_EVENT_CURSOR'});
 });
 
 test('UTF8 output is bounded and pagination limits event bytes independently of native execution',()=>{
-  const task={taskId:'large-task',lastSeq:8,events:Array.from({length:8},(_,i)=>row(i+1,{kind:'output',text:'中文🌏'.repeat(10000)}))};
+  const output={kind:'output',text:'中文🌏'.repeat(10000)};
+  const task={taskId:'large-task',lastSeq:8,events:[1,2,3,6].map(seq=>row(seq,output))};
   const view=taskEventView(task,{afterSeq:0,limit:100});
-  assert.ok(view.items.length>0&&view.items.length<8);assert.equal(view.hasMore,true);assert.equal(view.detailsTruncated,true);
+  assert.deepEqual(view.items.map(item=>item.seq),[1,2,3]);
+  assert.equal(view.cursor,3);assert.equal(view.hasMore,true);assert.equal(view.detailsTruncated,true);
+  assert.equal(view.cursorGap,false);
+  assert.equal(Object.hasOwn(view,'missingSeqRanges'),false);
+  assert.equal(Object.hasOwn(view,'missingSeqRangesTruncated'),false);
   for(const item of view.items){assert.ok(Buffer.byteLength(item.event.text)<=32768);assert.equal(item.event.text.includes('\ufffd'),false);}
   assert.ok(Buffer.byteLength(JSON.stringify(view.items))<132000);
+  const next=taskEventView(task,{afterSeq:view.cursor,limit:100});
+  assert.equal(next.cursor,6);
+  assert.equal(next.hasMore,false);
+  assert.deepEqual(next.missingSeqRanges,[{fromSeq:4,toSeq:5},{fromSeq:7,toSeq:8}]);
+});
+
+test('event gap evidence is capped independently of the event page',()=>{
+  const task={taskId:'sparse-task',lastSeq:67,events:Array.from({length:33},(_,i)=>row(2*i+2,{kind:'progress'}))};
+  const expected=Array.from({length:32},(_,i)=>({fromSeq:2*i+1,toSeq:2*i+1}));
+  const exact=taskEventView(task,{afterSeq:0,limit:32});
+  assert.deepEqual(exact.missingSeqRanges,expected);
+  assert.equal(exact.missingSeqRangesTruncated,false);
+  const capped=taskEventView(task,{afterSeq:0});
+  assert.deepEqual(capped.missingSeqRanges,expected);
+  assert.equal(capped.missingSeqRangesTruncated,true);
+  assert.equal(capped.cursorGap,true);
+  assert.equal(capped.items.length,33);
+  assert.equal(capped.cursor,66);
+  assert.equal(capped.hasMore,false);
+});
+
+test('event gap evidence preserves inclusive endpoints at the safe integer boundary',()=>{
+  const max=Number.MAX_SAFE_INTEGER;
+  const task={taskId:'safe-seq-task',lastSeq:max,events:[row(max-2,{kind:'accepted'}),row(max,{kind:'progress'})]};
+  const view=taskEventView(task,{afterSeq:max-4});
+  assert.deepEqual(view.missingSeqRanges,[{fromSeq:max-3,toSeq:max-3},{fromSeq:max-1,toSeq:max-1}]);
+  assert.equal(view.cursor,max);
+  const exhausted=taskEventView(task,{afterSeq:max});
+  assert.equal(exhausted.cursor,max);
+  assert.equal(exhausted.cursorGap,false);
+  assert.equal(Object.hasOwn(exhausted,'missingSeqRanges'),false);
+  const tail=taskEventView({...task,events:task.events.slice(0,1)},{afterSeq:max-1});
+  assert.deepEqual(tail.items,[]);
+  assert.equal(tail.cursor,max-1);
+  assert.equal(tail.hasMore,false);
+  assert.deepEqual(tail.missingSeqRanges,[{fromSeq:max,toSeq:max}]);
+  assert.throws(()=>taskEventView(task,{afterSeq:max+1}),{code:'TASK_EVENT_CURSOR'});
+  assert.throws(()=>taskEventView({...task,lastSeq:max+1},{afterSeq:max}),{code:'TASK_EVENT_STATE'});
 });
 
 test('invalid cursors and corrupt source sequences fail without replacing the original task',()=>{

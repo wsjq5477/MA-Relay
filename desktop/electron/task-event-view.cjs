@@ -1,5 +1,6 @@
 const fail=(code,message)=>Object.assign(new Error(message),{code});
 const plain=value=>value&&typeof value==='object'&&!Array.isArray(value);
+const MAX_MISSING_SEQ_RANGES=32;
 function clipped(value,limit=32768){
   if(typeof value!=='string')return undefined;
   const bytes=Buffer.from(value);
@@ -56,16 +57,23 @@ function taskEventView(task,args){
   const last=Number.isSafeInteger(task.lastSeq)&&task.lastSeq>=previous?task.lastSeq:previous;
   if(Number.isSafeInteger(task.lastSeq)&&task.lastSeq<previous)throw fail('TASK_EVENT_STATE','原事件上限与序列不匹配。');
   if(after>last)throw fail('TASK_EVENT_CURSOR','游标超过原任务事件上限，请保留原Task查询，不能换任务续接。');
-  const available=task.events.filter(row=>row.seq>after),items=[];let bytes=0,cursor=after,gap=false;
+  const available=task.events.filter(row=>row.seq>after),items=[],missingSeqRanges=[];
+  let bytes=0,cursor=after,missingSeqRangesTruncated=false;
+  const recordGap=toSeq=>{
+    if(missingSeqRanges.length<MAX_MISSING_SEQ_RANGES)missingSeqRanges.push({fromSeq:cursor+1,toSeq});
+    else missingSeqRangesTruncated=true;
+  };
   for(const row of available){
     const item=eventView(row),size=Buffer.byteLength(JSON.stringify(item));
     if(items.length>=limit||items.length&&bytes+size>131072)break;
-    if(row.seq!==cursor+1)gap=true;
+    if(row.seq-1>cursor)recordGap(row.seq-1);
     items.push(item);bytes+=size;cursor=row.seq;
   }
   const hasMore=available.some(row=>row.seq>cursor);
-  if(!hasMore&&cursor<last)gap=true;
+  if(!hasMore&&cursor<last)recordGap(last);
   return {schema:1,supported:true,source:'original-task-events',taskId:task.taskId,afterSeq:after,cursor,highestObservedSeq:last,
-    items,hasMore,cursorGap:gap,detailsTruncated:task.detailsTruncated===true||items.some(row=>row.truncated||row.event.truncated||row.event.result?.truncated||row.event.error?.messageTruncated||row.event.waiting?.summaryTruncated)};
+    items,hasMore,cursorGap:missingSeqRanges.length>0,
+    ...(missingSeqRanges.length?{missingSeqRanges,missingSeqRangesTruncated}:{}),
+    detailsTruncated:task.detailsTruncated===true||items.some(row=>row.truncated||row.event.truncated||row.event.result?.truncated||row.event.error?.messageTruncated||row.event.waiting?.summaryTruncated)};
 }
 module.exports={taskEventView,validateCursor};
