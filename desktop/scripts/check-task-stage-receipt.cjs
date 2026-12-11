@@ -15,6 +15,9 @@ async function checkTaskStageReceipt(browser,url){
    ["任务记录为终态且缺少终态事件",[accepted],"succeeded",accepted.seq],
    ["任务记录为运行中且缺少终态事件",[accepted],"running",accepted.seq],
    ["已有开始事件且缺少终态事件",[accepted,begun],"running",begun.seq],
+   ["再次接收后才记录终态",[accepted,begun,row(3,"accepted","2031-01-09T10:00:02.000Z"),terminal]],
+   ["阶段内缺少事件时间",[accepted,begun,row(3,"progress",""),terminal]],
+   ["阶段内事件时间倒退",[row(4,"progress","2031-01-09T10:00:02.000Z"),accepted,begun,row(3,"progress","2031-01-09T10:00:03.000Z"),row(5,"completed",end)]],
  ];
  const tasks=fixtures.map(([message,events,status="succeeded",lastSeq=5],i)=>({taskId:"observed-fixture-task-"+i,requestId:"observed-fixture-req-"+i,executionId:"fixture-exec-"+i,
    machineId:machine.machineId,message,events,status,updatedAt:end,createdAt:zero,lastSeq}));
@@ -64,7 +67,8 @@ async function checkTaskStageReceipt(browser,url){
   await expect(timeline.locator('[data-timeline-seq="1"]')).toBeFocused();
   await jump.getByRole("button",{name:"定位开始到终态终点",exact:true}).press("Enter");
   await expect(timeline.locator('[data-timeline-seq="4"]')).toBeFocused();
-  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61007 毫秒","接收到终态：62257 毫秒","仅根据已记录事件计算，不代表实际运行或计费时长。"].join("\n");
+  const sourceLimitation="仅根据已记录事件计算，不代表实际运行或计费时长。记录可能不完整，无法确认端点属于同一次执行尝试。";
+  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61007 毫秒","接收到终态：62257 毫秒",sourceLimitation].join("\n");
   const preview=spans.getByRole("button",{name:"查看可复制的阶段间隔",exact:true});
   await preview.press("Enter");
   await expect(field).toHaveValue(expected);
@@ -117,7 +121,7 @@ async function checkTaskStageReceipt(browser,url){
     "已记录的阶段间隔",
     "接收到终态：62257 毫秒",
     "未测得的间隔：接收到开始、开始到终态",
-    "仅根据已记录事件计算，不代表实际运行或计费时长。",
+    sourceLimitation,
   ].join("\n"));
   const missingTerminalEvidence=timeline.getByText(
     "当前任务记录为终态，执行记录中缺少终态事件。",
@@ -148,11 +152,29 @@ async function checkTaskStageReceipt(browser,url){
     "已记录的阶段间隔",
     "接收到开始：1250 毫秒",
     "未测得的间隔：开始到终态、接收到终态",
-    "仅根据已记录事件计算，不代表实际运行或计费时长。",
+    sourceLimitation,
   ].join("\n");
   await page.evaluate(()=>{window.stageClipboardBad=false});
   await copy.press("Enter");
   assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected,partialExpected]);
+  await close();
+
+  await open(7);
+  await expandCoverage();
+  await expect(coverage).toContainText("开始到终态");
+  await expect(spans).toHaveCount(0);
+  await close();
+
+  for (const i of [8,9]) {
+    await open(i);
+    await expandCoverage();
+    await expect(coverage).toContainText("开始到终态");
+    await spans.locator("summary").press("Enter");
+    await expect(spans.locator("dt")).toHaveText(["接收到开始"]);
+    await preview.press("Enter");
+    await expect(field).toHaveValue(partialExpected);
+    await close();
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

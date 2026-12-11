@@ -10,7 +10,7 @@ export function stageDurationReceipt(spans: readonly Span[]): string | null {
     "已记录的阶段间隔",
     ...valid.map(span => span.name + "：" + span.millis + " 毫秒"),
     ...(unmeasured.length ? ["未测得的间隔：" + unmeasured.join("、")] : []),
-    "仅根据已记录事件计算，不代表实际运行或计费时长。",
+    "仅根据已记录事件计算，不代表实际运行或计费时长。记录可能不完整，无法确认端点属于同一次执行尝试。",
   ].join("\n");
 }
 

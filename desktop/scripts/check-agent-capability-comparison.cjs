@@ -72,16 +72,19 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     const second = pair.getByRole("combobox", { name: "Agent 2" });
     const result = pair.locator("dl");
     const firstOption = `${a.name} · 调用不支持`;
+    const secondOption = `${b.name} · 使用旧字段调用`;
+    const emptyFirst = await first.inputValue();
     await first.selectOption({ label: firstOption });
     await expect(result).toHaveCount(0);
     await expect(second.locator("option:disabled").filter({ hasText: firstOption })).toHaveCount(1);
-    await second.selectOption({ label: `${b.name} · 使用旧字段调用` });
+    await second.selectOption({ label: secondOption });
     await expect(result.locator("dt")).toHaveText(["调用 Bridge MCP", "接收 Bridge 委派", "支持会话恢复"]);
-    await expect(result.locator("dd")).toHaveText([
+    const recordedComparison = [
       "不同 · Agent 1：已记录不支持 · Agent 2：已记录支持",
       "不同 · Agent 1：已记录支持 · Agent 2：已记录不支持",
       "证据不足 · Agent 1：未确认 · Agent 2：已记录支持",
-    ]);
+    ];
+    await expect(result.locator("dd")).toHaveText(recordedComparison);
     await second.selectOption({ label: `${b.name} · 旧版只有执行字段` });
     await expect(result.locator("dd")).toHaveText([
       "证据不足 · Agent 1：已记录不支持 · Agent 2：未确认（缺少能力声明）",
@@ -90,13 +93,39 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     ]);
     assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     if (screenshot) await comparison.screenshot({ path: screenshot });
-    await toggle.press("Space");
-    await expect(comparison.getByRole("listitem")).toHaveCount(0);
+    await page.getByRole("searchbox", { name: "搜索机器与 Agent" }).fill("");
+    await second.selectOption({ label: secondOption });
+    const firstValue = await first.inputValue();
+    const secondValue = await second.inputValue();
+    assert.notEqual(firstValue, secondValue);
+
+    const status = page.getByRole("group", { name: "Agent 状态筛选" });
+    await status.getByRole("button", { name: "待设置或异常" }).click();
+    await expect(page.locator(".inventory-node")).toHaveCount(0);
+    await expect(first).toHaveValue(firstValue);
+    await expect(second).toHaveValue(secondValue);
+    await expect(result.locator("dd")).toHaveText(recordedComparison);
+    assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+
+    await first.focus();
+    await expect(first).toBeFocused();
+    await first.selectOption(emptyFirst);
+    await expect(first).toHaveValue(emptyFirst);
+    await expect(second).toHaveValue(secondValue);
+    await expect(result).toHaveCount(0);
+    await first.selectOption({ label: firstOption });
+    await expect(result.locator("dd")).toHaveText(recordedComparison);
+
     await page.locator(".machine-tabs").getByRole("button", { name: b.name, exact: true }).click();
-    await toggle.press("Enter");
+    if (!(await toggle.evaluate(el => el.closest("details").open))) await toggle.press("Enter");
     await expect(groupA).toHaveCount(0);
     await expect(groupB.getByRole("listitem")).toHaveCount(3);
-    await expect(first.locator("option").filter({ hasText: firstOption })).toHaveCount(0);
+    await expect(first).toHaveValue("");
+    await expect(second).toHaveValue("");
+    await expect(first.locator("option").filter({hasText:firstOption})).toHaveCount(0);
+    await expect(result).toHaveCount(0);
+    await toggle.press("Space");
+    await expect(comparison.getByRole("listitem")).toHaveCount(0);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);
   } finally {

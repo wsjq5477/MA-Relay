@@ -59,9 +59,29 @@ async function checkTeamReviewByOwner(browser,url) {
   await search.fill("乙的受阻");await expect(rows).toHaveCount(1);
   await expect(board.getByText("显示 1 / 2 项待验收或受阻任务。",{exact:true})).toBeVisible();
   await expect(owner.locator("option:checked")).toHaveText("同名成员 · fixture-owner-B · 2 项");
-  await search.clear();
+  await search.fill("甲的待验收");
+  await expect(rows).toHaveCount(0);
+  const clearOwner=board.getByRole("button",{name:"清除负责人筛选",exact:true});
+  const clearSearch=board.getByRole("button",{name:"清除搜索",exact:true});
+  const recovery=board.getByRole("status").filter({hasText:"当前负责人筛选隐藏了与搜索匹配的任务。"});
+  await expect(recovery).toContainText("当前搜索隐藏了筛选范围内的任务。");
+  await clearOwner.press("Enter");
+  await expect(owner).toHaveValue("");
+  await expect(search).toHaveValue("甲的待验收");
+  await expect(search).toBeFocused();
+  await expect(rows.getByRole("heading")).toHaveText(["甲的待验收"]);
+  await expect(clearOwner).toHaveCount(0);
+  await owner.selectOption(b.agentId);
+  await clearSearch.press("Enter");
+  await expect(owner).toHaveValue(b.agentId);
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(rows.getByRole("heading")).toHaveText(["乙的受阻","乙的待验收"]);
+  await expect(clearSearch).toHaveCount(0);
+  await expect(runPicker).toHaveValue(run.runId);
   await board.getByRole("button",{name:"定位待验收任务",exact:true}).press("Enter");
   await expect(board.getByRole("heading",{name:"乙的待验收",exact:true})).toBeFocused();
+  await search.fill("甲的待验收");
   phase="stale";
   await team.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
   await expect(board.getByText("工作记录未刷新，暂不确认负责人范围。",{exact:true})).toBeVisible();
@@ -69,6 +89,9 @@ async function checkTeamReviewByOwner(browser,url) {
    "所有任务","同名成员 · fixture-owner-A","同名成员 · fixture-owner-B","同名成员 · fixture-owner-C",
   ]);
   await expect(rows).toHaveCount(0);
+  await expect(clearOwner).toHaveCount(0);
+  await expect(clearSearch).toHaveCount(0);
+  await expect(search).toHaveValue("甲的待验收");
   phase="ambiguous";
   await team.getByRole("button",{name:"重试读取",exact:true}).press("Enter");
   await expect(board.getByText("所选负责人不可确认，未展示对应记录。",{exact:true})).toBeVisible();
@@ -77,6 +100,7 @@ async function checkTeamReviewByOwner(browser,url) {
   ]);
   await expect(owner).toHaveValue(b.agentId);
   await expect(rows).toHaveCount(0);
+  await search.clear();
   await owner.selectOption("");
   await expect(rows).toHaveCount(5);
 

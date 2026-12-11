@@ -185,10 +185,16 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       ownerCounts.set(item.ownerId, (ownerCounts.get(item.ownerId) ?? 0) + 1);
     }
   }
-  const inOwner = !ownerId ? followUpOnly ? items.filter(relevant) : items : stale || !owners.get(ownerId) ? [] : items.filter(item => item.ownerId === ownerId && relevant(item));
-  const scopedExact = query ? inOwner.filter(item => item.workItemId.toLocaleLowerCase() === query) : [];
-  const searched = !query ? inOwner : scopedExact.length ? scopedExact : inOwner.filter(item =>
-    [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
+  const withoutOwner = followUpOnly ? items.filter(relevant) : items;
+  const inOwner = !ownerId ? withoutOwner : stale || !owners.get(ownerId) ? []
+    : items.filter(item => item.ownerId === ownerId && relevant(item));
+  const searchItems = (scope: readonly TeamWorkItem[]) => {
+    if (!query) return scope;
+    const exact = scope.filter(item => item.workItemId.toLocaleLowerCase() === query);
+    return exact.length ? exact : scope.filter(item =>
+      [item.title, name(item.ownerId), item.workItemId].some(value => value.toLocaleLowerCase().includes(query)));
+  };
+  const searched = searchItems(inOwner);
   const stateCounts = new Map<string, number>();
   for (const item of items) stateCounts.set(item.state, (stateCounts.get(item.state) ?? 0) + 1);
   const reviewCount = stateCounts.get('review') ?? 0;
@@ -218,10 +224,36 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         : ["复验任务标识无法唯一对应当前任务。"]);
     }
   }
-  const visibleItems = evidenceFilter ? searched.filter(item => {
+  const filterEvidence = (scope: readonly TeamWorkItem[]) => evidenceFilter ? scope.filter(item => {
     const gaps = verificationGapsByItem.get(item);
     return gaps !== undefined && (evidenceFilter === "ready" ? gaps.length === 0 : gaps.length > 0);
-  }) : searched;
+  }) : scope;
+  const visibleItems = filterEvidence(searched);
+  const recovery: { reason: string; label: string; reset: () => void }[] = [];
+  if (!stale && query && !visibleItems.length && (!ownerId || owners.get(ownerId))) {
+    if ((ownerId || followUpOnly || evidenceFilter) && filterEvidence(inOwner).length) {
+      recovery.push({
+        reason: "当前搜索隐藏了筛选范围内的任务。",
+        label: "清除搜索",
+        reset: () => updateSearch(""),
+      });
+    }
+    if ((ownerId || followUpOnly) && filterEvidence(searchItems(ownerId ? withoutOwner : items)).length) {
+      const scope = ownerId ? "负责人筛选" : "待验收或受阻筛选";
+      recovery.push({
+        reason: `当前${scope}隐藏了与搜索匹配的任务。`,
+        label: `清除${scope}`,
+        reset: ownerId ? () => setOwner({ runId, id: "" }) : () => setFollowUp(null),
+      });
+    }
+    if (evidenceFilter && searched.length) {
+      recovery.push({
+        reason: "当前复验证据筛选隐藏了与搜索匹配的任务。",
+        label: "清除复验证据筛选",
+        reset: () => setEvidence(null),
+      });
+    }
+  }
   const firstVisibleReview = visibleItems.find(item => item.state === 'review');
   const ownerHidesReview = ownerId && !inOwner.some(item => item.state === "review");
   const evidenceHidesReview = !firstVisibleReview && searched.some(item => item.state === "review");
@@ -325,7 +357,13 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           <option value="gaps">证据待补齐或核对</option>
         </select>
       </label>}
-      {ownerId ? <p role="status">{stale ? "工作记录未刷新，暂不确认负责人范围。" : !owners.get(ownerId)
+      {recovery.length ? <>
+        <p role="status">{recovery.map(action => action.reason).join("")}</p>
+        {recovery.map(({ label, reset }) => <button key={label} type="button" className="text-btn" onClick={() => {
+          reset();
+          searchInput.current?.focus();
+        }}>{label}</button>)}
+      </> : ownerId ? <p role="status">{stale ? "工作记录未刷新，暂不确认负责人范围。" : !owners.get(ownerId)
         ? "所选负责人不可确认，未展示对应记录。" : "显示 " + visibleItems.length + " / " + inOwner.length + " 项待验收或受阻任务。"}</p>
       : (query || followUpOnly || evidenceFilter) && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + inOwner.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
     </div>}

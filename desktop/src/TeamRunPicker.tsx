@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { TeamRun } from './team-types';
 import './team-run-picker.css';
 
@@ -40,13 +40,18 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
 }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
+  const workSelect = useRef<HTMLSelectElement>(null);
   const exactId = query.trim();
   const search = exactId.toLowerCase();
-  const unique = useMemo(() => {
+  const { unique, counts } = useMemo(() => {
     const counts = new Map<string, number>();
     for (const run of runs) counts.set(run.runId, (counts.get(run.runId) ?? 0) + 1);
-    return runs.filter(run => run.runId && counts.get(run.runId) === 1);
+    return { unique: runs.filter(run => run.runId && counts.get(run.runId) === 1), counts };
   }, [runs]);
+  const exactCount = exactId ? counts.get(exactId) ?? 0 : 0;
+  const exactRun = exactCount === 1 ? unique.find(run => run.runId === exactId) : undefined;
+  const exactOutsideFilter = exactRun !== undefined && filter !== 'all' &&
+    runStatus(exactRun.state, exactRun.paused) !== filter;
   const matches = useMemo(() => unique.filter(run =>
     (filter === 'all' || runStatus(run.state, run.paused) === filter) &&
     (run.runId === exactId || run.name.toLowerCase().includes(search))
@@ -72,7 +77,7 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
       </label>
     </div>
     <label>当前工作
-      <select value={runId} onChange={e => onSelectRun(e.target.value)}>
+      <select ref={workSelect} value={runId} onChange={e => onSelectRun(e.target.value)}>
         <option value="">选择工作，或在下方新建</option>
         {pinned && <option value={runId}>
           {pinnedRun ? `${display(pinnedRun)} · 筛选范围外` : '当前工作暂不在列表中'}
@@ -81,10 +86,18 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
       </select>
     </label>
     <p className="team-meta team-work-chooser-summary" role="status">
-      {matches.length ? `匹配 ${matches.length} / ${runs.length} 项工作。` : '没有符合条件的工作。'}
+      {exactCount > 1 ? '完整 ID 对应多项工作，无法唯一匹配。'
+        : exactOutsideFilter ? '完整 ID 匹配的工作不在当前状态筛选范围内。'
+        : matches.length ? `匹配 ${matches.length} / ${runs.length} 项工作。` : '没有符合条件的工作。'}
       {pinned && ' 当前工作已保留。'}
     </p>
     <div className="team-work-chooser-actions">
+      {exactOutsideFilter && <button type="button" className="btn" onClick={() => {
+        setFilter('all');
+        workSelect.current?.focus();
+      }}>
+        清除状态筛选
+      </button>}
       <button type="button" className="btn" disabled={!query && filter === 'all'} onClick={() => {
         setQuery('');
         setFilter('all');
