@@ -53,6 +53,18 @@ Windows 实际打包应用从 `0.6.0-alpha.76.issue33.2` 后台切换到 `0.6.0-
 
 文档检查本轮与公开基线仍为同一组 3071 项历史证据链接错误，新增 0 项。
 
+### 下次 Windows 安装、覆盖升级与卸载验收
+
+待执行。使用一次性 Windows 来宾快照和隔离的合成 profile，安装目录、profile 和证据使用彼此独立的来宾目录。网络和宿主目录默认不共享。记录日期、Windows 版本、快照标识和安装作用域。桌面启动不等于安装通过。
+
+1. **安装前核对两个包。** 分别记录旧版和目标版 Windows x64 Setup 的完整文件名、版本、字节数、SHA-256、发布标签或构建标识及冻结提交。将实物字节数和摘要与各自的发布或构建记录核对一致后再运行安装器。
+2. **准备固定夹具。** 在合成 profile 根目录放置 `retention-marker.txt`，内容为 ASCII `ma-relay-install-fixture-v1`，无末尾换行。预置一台名为 `fixture-machine` 的机器、一条归档任务和一条 `unknown` 记录。记录归档任务 ID、`unknown` 的原 requestId/operationId，以及不应被程序修改的独立标记文件 SHA-256。数据库缓存、日志和其它运行时文件不要求字节不变。
+3. **全新安装旧版。** 记录 Setup 结果，核对 Windows「已安装的应用」中的旧版条目、安装目录内的程序文件和安装器创建的快捷方式。记录这些安装器所有项及快捷方式目标。从该快捷方式启动，在 300 秒内读到已连接的旧版 Coordinator 和 `fixture-machine`，记录 Coordinator PID。仅关窗，确认该 PID 仍在运行。
+4. **原位覆盖升级。** 在相同安装作用域和目录运行目标 Setup，记录结果，核对安装条目已更新为目标版，快捷方式指向该目录内的新版程序。从该快捷方式启动，在 300 秒内确认原 Coordinator PID 已退出、新 PID 提供目标版本响应。核对仍读到 `fixture-machine`、原归档任务和带原 ID 的 `unknown`，并核对独立标记文件摘要一致。
+5. **卸载并复核。** 通过 Windows「已安装的应用」卸载，若有数据保留选项则选择保留。记录卸载结果，核对安装器所有的程序文件、快捷方式和卸载登记均已移除，且该安装及合成 profile 对应的 Coordinator 无残留进程。确认合成 profile 仍在原路径，独立标记文件摘要一致；按实际卸载约定记录保留的数据，不删除 profile 来凑通过。证据保存在安装目录和 profile 之外。
+
+任一步出现包身份不符、超时、结果不符、访问范围越出合成环境或无法确认产物归属时，立即停止。记录失败步骤、实际结果和脱敏证据，保留来宾现场，停止后续步骤及手工清理。逐项核对后才记录各阶段是否通过。
+
 ## 公开预发布
 
 2026-11-17 09:13（UTC+8）公开 `v0.6.0-alpha.76.issue33.3`，冻结 `84ed341709af5fa5cf4d6c742b56c18d1b28debe`。构建命令为 `powershell -File scripts/build-local-exe.ps1 -Installer -Version 0.6.0-alpha.76.issue33.3`，压缩级别 `ELECTRON_BUILDER_COMPRESSION_LEVEL=7`。Windows x64 安装包 141644483 字节，SHA-256 `1ce2d6c3f2e3a04920b13ebfef68b19ca860bd43a10355513c0ad1bcd05ee31a`。09:14 从公开地址匿名完整下载安装包与 125 字节校验文件，均与本地字节匹配。原始发布与下载核验记录为 `github-release.json` 和 `github-download-verification.json`。安装器覆盖实际安装目录仍待用户验收。[GitHub 预发布](https://github.com/wsjq5477/MA-Relay/releases/tag/v0.6.0-alpha.76.issue33.3) · [Windows x64 安装包](https://github.com/wsjq5477/MA-Relay/releases/download/v0.6.0-alpha.76.issue33.3/AgentBridge-0.6.0-alpha.76.issue33.3-Windows-x64-Setup.exe) · [SHA-256](https://github.com/wsjq5477/MA-Relay/releases/download/v0.6.0-alpha.76.issue33.3/SHA256SUMS.txt)
