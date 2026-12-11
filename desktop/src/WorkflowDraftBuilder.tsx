@@ -136,11 +136,6 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           <option value="team">小队</option>
         </select>
       </label>
-      <p id={`${draftId}-binding-note`} aria-live="polite">
-        两步共用负责人角色，实际执行者待定。运行时需确认{draft.binding === "invoker"
-          ? "发起调用的 Agent。"
-          : "由哪位小队成员承担该角色。"}
-      </p>
       <label>
         <input type="checkbox" checked={draft.handoff}
           onChange={event => edit({ handoff: event.currentTarget.checked })} />
@@ -166,10 +161,6 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           </label>}
         </div>;
       })}
-      <ol aria-label="草稿步骤顺序">
-        <li>{draft.handoff ? "生成产物" : "输出文本"}</li>
-        <li>{draft.handoff ? "核对第 1 步的产物" : "输出文本（无产物依赖）"}</li>
-      </ol>
       {issues.length > 0 && <ul aria-label="草稿待处理项">
         {issueGroups.map(({ label, keys }) => {
           const group = issues.filter(issue => keys.includes(issue.key));
@@ -186,6 +177,17 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           </li>;
         })}
       </ul>}
+      <ul aria-label="草稿交接核对" aria-live="polite">
+        <li>已确定 · 两步共用负责人角色。</li>
+        <li id={`${draftId}-binding-note`}>
+          待绑定 · {draft.binding === "invoker"
+            ? "运行时确认发起调用的 Agent。"
+            : "运行时指定承担负责人角色的小队成员。"}
+        </li>
+        <li>{draft.handoff
+          ? "已声明产物交接 · 第 2 步引用第 1 步的产物进行核对。"
+          : "缺少产物交接 · 两步仅输出文本。需要交接时，可启用产物核对。"}</li>
+      </ul>
       <div>
         <button className="btn small" type="button" disabled={!canShowJson} onClick={showJson}>
           查看草稿 JSON

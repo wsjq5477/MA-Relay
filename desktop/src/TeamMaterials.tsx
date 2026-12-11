@@ -96,6 +96,15 @@ function TeamReviewChecklist({ run, items, artifacts, origins }: {
   });
   const referencedItems = new Set(references.map(({ item }) => item.workItemId));
   const gaps = items.filter(item => item.kind === 'delivery' && !referencedItems.has(item.workItemId));
+  const missing = gaps.filter(item => {
+    if (!hasText(item.workItemId) || items.filter(candidate => candidate.workItemId === item.workItemId).length !== 1 ||
+      !Array.isArray(item.reports)) return false;
+    if (item.currentReportId == null) return item.reports.length === 0;
+    if (!hasText(item.currentReportId) || !Number.isSafeInteger(item.round) || item.round < 1) return false;
+    const reports = item.reports.filter(report => report.reportId === item.currentReportId);
+    return reports.length === 1 && reports[0]?.round === item.round && reports[0]?.artifact == null;
+  });
+  const unknown = gaps.filter(item => !missing.includes(item));
   const checklistKey = JSON.stringify([
     run.teamId, run.runId, run.revision, run.acceptance,
     items.map(item => [item.workItemId, item.revision, item.state, item.round, item.currentReportId]),
@@ -111,10 +120,16 @@ function TeamReviewChecklist({ run, items, artifacts, origins }: {
     <p>当前报告与所读索引一致的产物引用：{references.length} 条</p>
     {references.length > 0 && <ul>{references.map(({ row, item, report }) =>
       <li key={item.workItemId}><strong>{item.title}</strong> · 第 {report.round} 轮 · {report.reportId}
-        <br/>{row.version} · {row.reference}</li>
+        <br/>{row.version} · {row.reference}
+        <details>
+          <summary>查看当前报告摘要 · {item.title}</summary>
+          <p className="team-artifact-report">{hasText(report.summary) ? report.summary : '当前报告未提供摘要。'}</p>
+        </details>
+      </li>
     )}</ul>}
-    {gaps.length > 0 && <p>缺少可核对引用的交付任务：{gaps.map(item => item.title).join('、')}</p>}
-    <p className="team-meta">产物的可达性和内容仍需人工核对。可从下方读取共享文档的指定版本。</p>
+    {missing.length > 0 && <p>未声明产物引用的交付任务有 {missing.map(item => item.title).join('、')}。</p>}
+    {unknown.length > 0 && <p>产物引用待确认的交付任务有 {unknown.map(item => item.title).join('、')}。</p>}
+    <p className="team-meta">产物文件可达性未知（未检查）。可从下方读取共享文档的指定版本。</p>
     <label className="team-check"><input type="checkbox"/>已人工核对所需材料的访问、版本与内容</label>
     <label className="team-check"><input type="checkbox"/>已在任务板核对复验结果与未解决事项</label>
     {references.length > 0 && Number.isSafeInteger(run.revision) && run.revision > 0 &&

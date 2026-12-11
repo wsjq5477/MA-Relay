@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { streamingAnswer } from "./api";
 import type { Task, ToolKind } from "./types";
 
@@ -23,6 +24,14 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState(false);
   const returnPoint = useRef<{ button: HTMLButtonElement; recordId: string; turn: HTMLElement | null } | null>(null);
+  const resultButtons = useRef(new Map<string, HTMLButtonElement>());
+  const nextResultFocus = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const id = nextResultFocus.current;
+    nextResultFocus.current = null;
+    if (id !== null) resultButtons.current.get(id)?.focus();
+  }, [page]);
 
   useEffect(() => {
     const trackFocus = (event: FocusEvent) => {
@@ -110,11 +119,29 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     if (!located) returnPoint.current = null;
     setFailed(!located);
   };
-  const changePage = (nextPage: number) => {
+  const changePage = (nextPage: number, focusId: string | null = null) => {
     if (nextPage < 0 || nextPage > lastPage) return;
     returnPoint.current = null;
+    nextResultFocus.current = focusId;
     setPage(nextPage);
     setFailed(false);
+  };
+
+  const moveResult = (event: ReactKeyboardEvent<HTMLButtonElement>, id: string) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.nativeEvent.isComposing || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+    const index = results.rows.findIndex(row => row.id === id);
+    if (index < 0) return;
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    for (let next = index + step; next >= 0 && next < results.rows.length; next += step) {
+      const nextId = results.rows[next]?.id;
+      if (!nextId) continue;
+      const nextPage = Math.floor(next / pageSize);
+      if (nextPage === currentPage) resultButtons.current.get(nextId)?.focus();
+      else changePage(nextPage, nextId);
+      return;
+    }
   };
 
   return <details className="conversation-turn-finder">
@@ -143,7 +170,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
       {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条匹配结果。`}
       {failed && " 原轮次已变化，请重新选择。"}
-      {shown.some(result => result.id !== null) && " 定位后按 Esc 返回该搜索结果。"}
+      {shown.some(result => result.id !== null) && " 在结果上按 ↑ 或 ↓ 移动，按 Enter 定位，定位后按 Esc 返回。"}
     </p>
     {lastPage > 0 && <div role="group" aria-label="匹配轮次分页">
       <button type="button" className="text-btn" aria-disabled={currentPage === 0}
@@ -160,7 +187,13 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       const label = `${ordinal} · 记录 ${position} · ${text}`;
       return <li key={id ?? position}>
         {id === null ? <span>{label} · 无法唯一定位</span>
-          : <button type="button" className="text-btn" onClick={event => locateResult(id, event.currentTarget)}>
+          : <button type="button" className="text-btn"
+              ref={button => {
+                if (button) resultButtons.current.set(id, button);
+                else resultButtons.current.delete(id);
+              }}
+              onKeyDown={event => moveResult(event, id)}
+              onClick={event => locateResult(id, event.currentTarget)}>
             {label}
           </button>}
       </li>;

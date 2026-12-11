@@ -107,7 +107,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(currentReference).toBeVisible();
     await expect(checklist).toContainText("当前报告与所读索引一致的产物引用：1 条");
     await expect(checklist).toContainText(currentArtifact.reference);
-    await expect(checklist).toContainText("产物的可达性和内容仍需人工核对。");
+    await expect(checklist).toContainText("产物文件可达性未知（未检查）。");
     await expect(checklist.getByText(run.acceptance,{exact:true})).toBeVisible();
     await criterion.check();
     await expect(criterion).toBeChecked();
@@ -145,7 +145,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(materials.getByText("查看来源 · 已通过复验",{exact:true})).toHaveCount(1);
     await expect(currentReference).toHaveCount(0);
     await expect(reviewCopy).toHaveCount(0);
-    await expect(checklist).toContainText("缺少可核对引用的交付任务：已通过复验");
+    await expect(checklist).toContainText("未声明产物引用的交付任务有 复核测试报告、暂未拿到产物、等待前置的任务。");
+    await expect(checklist).toContainText("产物引用待确认的交付任务有 已通过复验。");
+    await expect(checklist.getByText("查看当前报告摘要 · 已通过复验",{exact:true})).toHaveCount(0);
     await expect(checklist).not.toContainText(priorArtifact.reference);
 
     artifacts=[artifactRow({...currentArtifact,reference:"fixture/mismatch.md"})];
@@ -224,6 +226,13 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(typeFilter).toHaveValue("all");
     await typeFilter.selectOption("artifact");
     await expect(readFixtureDocument).toBeHidden();
+    const reviewEvidence=checklist.getByText("查看当前报告摘要 · 已通过复验",{exact:true});
+    const currentSummary=checklist.getByText("本轮产出",{exact:true});
+    const readsBeforeEvidence=materialReads;
+    await expect(currentSummary).toBeHidden();
+    await reviewEvidence.press("Enter");
+    await expect(currentSummary).toBeVisible();
+    assert.equal(materialReads,readsBeforeEvidence);
     const runPicker=team.getByRole("combobox",{name:"当前工作",exact:true});
     await runPicker.selectOption(otherRun.runId);
     await expect(team.getByRole("heading",{name:otherRun.name,exact:true})).toBeVisible();
@@ -244,6 +253,13 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(checklist.getByText(run.acceptance,{exact:true})).toHaveCount(0);
     await expect(checklist).not.toContainText(currentArtifact.reference);
     await expect(criterion).not.toBeChecked();
+    await expect(reviewEvidence).toHaveCount(0);
+    await expect(currentSummary).toHaveCount(0);
+    await runPicker.selectOption(run.runId);
+    await expect(checklist).toHaveCount(0);
+    await openMaterials.press("Enter");
+    await expect(reviewEvidence).toBeVisible();
+    await expect(currentSummary).toBeHidden();
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

@@ -894,13 +894,16 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const secondName = "核".repeat(160);
   const issues = draft.getByRole("list", {name:"草稿待处理项", exact:true});
   const groups = issues.locator(":scope > li");
-  const order = draft.getByRole("list", {name:"草稿步骤顺序", exact:true}).getByRole("listitem");
-  const textOrder = ["输出文本", "输出文本（无产物依赖）"];
+  const review = draft.getByRole("list", {name:"草稿交接核对", exact:true});
+  const readiness = review.getByRole("listitem");
+  const resolved = "已确定 · 两步共用负责人角色。";
+  const missingHandoff = "缺少产物交接 · 两步仅输出文本。需要交接时，可启用产物核对。";
+  const declaredHandoff = "已声明产物交接 · 第 2 步引用第 1 步的产物进行核对。";
   const binding = draft.getByRole("combobox", {name:"负责人角色绑定", exact:true});
-  const invokerNote = "两步共用负责人角色，实际执行者待定。运行时需确认发起调用的 Agent。";
+  const invokerNote = "待绑定 · 运行时确认发起调用的 Agent。";
+  const teamNote = "待绑定 · 运行时指定承担负责人角色的小队成员。";
   await expect(binding).toHaveAccessibleDescription(invokerNote);
-  await expect(draft.getByText(invokerNote, {exact:true})).toBeVisible();
-  await expect(order).toHaveText(textOrder);
+  await expect(readiness).toHaveText([resolved, invokerNote, missingHandoff]);
   await expect(show).toBeDisabled();
   await expect(status).toHaveText("");
   await expect(groups).toHaveCount(3);
@@ -951,14 +954,14 @@ async function checkWorkflowDraftBuilder(browser, url) {
   await expect(draft.locator("b")).toHaveCount(0);
 
   await binding.selectOption("team");
-  const teamNote = "两步共用负责人角色，实际执行者待定。运行时需确认由哪位小队成员承担该角色。";
   await expect(binding).toHaveAccessibleDescription(teamNote);
-  await expect(draft.getByText(teamNote, {exact:true})).toBeVisible();
+  await expect(readiness).toHaveText([resolved, teamNote, missingHandoff]);
   await expect(output).toHaveCount(0);
   const handoff = draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true});
   await handoff.press("Space");
   await expect(handoff).toBeChecked();
-  await expect(order).toHaveText(["生成产物", "核对第 1 步的产物"]);
+  await expect(readiness).toHaveText([resolved, teamNote, declaredHandoff]);
+  assert.ok(await review.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   await expect(output).toHaveCount(0);
   await show.press("Space");
   assert.deepEqual(JSON.parse(await output.inputValue()), {
@@ -982,7 +985,7 @@ async function checkWorkflowDraftBuilder(browser, url) {
   assert.equal(JSON.parse(await output.inputValue()).steps[1].name, "核对并记录");
   await handoff.press("Space");
   await expect(handoff).not.toBeChecked();
-  await expect(order).toHaveText(textOrder);
+  await expect(readiness).toHaveText([resolved, teamNote, missingHandoff]);
   await expect(status).toHaveText("");
   await expect(output).toHaveCount(0);
   await expect(changes.getByRole("listitem")).toHaveText("第 1 步 事前审查（无 → 有）");
