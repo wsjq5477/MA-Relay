@@ -229,6 +229,7 @@ const producerLabels = {
 
 function ArtifactContinuity({ side, preview, selected }: { side: Side; preview: Preview; selected: Selection }) {
   const statuses: (keyof typeof producerLabels)[] = [];
+  const traces = new Map<number, { sources: number[]; origins: number[]; pending: boolean }>();
   for (const [index, condition] of preview.stepConditions.entries()) {
     const branch = rehearsalStatus(condition, selected);
     if (branch !== "matches") {
@@ -244,19 +245,36 @@ function ArtifactContinuity({ side, preview, selected }: { side: Side; preview: 
       statuses.push("review");
       continue;
     }
-    const sources = preview.dataflowEdges
-      .filter(({ to }) => to === index + 1)
-      .map(({ from }) => (statuses[from - 1] ?? "unknown"));
-    const blocked = sources.some(status => status !== "matches" && status !== "unknown");
-    statuses.push(blocked ? "blocked" : sources.includes("unknown") ? "unknown" : "matches");
+    const position = index + 1;
+    const sources = [...new Set(preview.dataflowEdges.filter(({ to }) => to === position).map(({ from }) => from))];
+    const blockers = sources.filter(from => {
+      const status = statuses[from - 1];
+      return status === "skipped" || status === "review" || status === "blocked";
+    });
+    const pending = sources.some(from => (statuses[from - 1] ?? "unknown") === "unknown");
+    statuses.push(blockers.length ? "blocked" : pending ? "unknown" : "matches");
+    if (blockers.length) {
+      traces.set(position, {
+        sources: blockers,
+        origins: [...new Set(blockers.flatMap(from => traces.get(from)?.origins ?? [from]))]
+          .sort((left, right) => left - right),
+        pending: pending || blockers.some(from => traces.get(from)?.pending),
+      });
+    }
   }
-  const blockedSteps = statuses.flatMap((status, index) => status === "blocked" ? [index + 1] : []);
 
   return <>
     <p>产物交接按定义预演。实际产物和核对结果需在运行时核验。</p>
     <div aria-live="polite">
-      {blockedSteps.length > 0 && <ul aria-label={`${side}交接受阻步骤`}>
-        {blockedSteps.map(position => <li key={position}>{`第 ${position} 步 · 前序交接受阻`}</li>)}
+      {traces.size > 0 && <ul aria-label={`${side}交接受阻步骤`}>
+        {[...traces].map(([position, { sources, origins, pending }]) => <li key={position}>
+          {`第 ${position} 步 · 前序交接受阻`}
+          {` · 直接受阻来源 ${sources.map(displaySource).join("、")}`}
+          {` · 已知起因 ${origins.map(from =>
+            `${displaySource(from)}（${statuses[from - 1] === "review" ? "待事前审查" : branchLabels.skipped}）`,
+          ).join("、")}`}
+          {pending && " · 另有来源待定"}
+        </li>)}
       </ul>}
     </div>
     <ul aria-label={`${side}产物交接预演`} aria-live="polite">

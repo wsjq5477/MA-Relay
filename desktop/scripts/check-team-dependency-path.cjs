@@ -11,9 +11,15 @@ async function checkTeamDependencyPath(browser,url){
  ));
  const base=[root,item("prepare","准备阶段","waiting",["compile"]),item("compile","编译产物","blocked"),item("done","已经验收","completed",["must-not-be-visited"]),
   item("secondary","另外一个目标","waiting",["compile"]),item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"]),...deepBranch];
+ const sharedBase=[
+  {...root,dependsOn:["prepare","secondary","secondary","separate","separate"]},
+  item("prepare","准备阶段","waiting",["compile"]),item("secondary","准备阶段","waiting",["compile"]),
+  item("separate","独立准备","waiting",["other-compile"]),
+  item("compile","编译产物","blocked"),item("other-compile","编译产物","blocked"),
+ ];
  const refreshedTitle="刷新后的编译产物";
  const refreshMarker={...member,agentId:"dependency-path-refresh-marker",entryKey:"path-refresh-marker",name:"等价刷新标记",role:"member"};
- const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,showRefreshMarker=false,renameTargetOnRefresh=false;
+ const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,showRefreshMarker=false,renameTargetOnRefresh=false,showSharedBlocker=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -27,9 +33,10 @@ async function checkTeamDependencyPath(browser,url){
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
    if(method==="team.refresh"&&params.runId===run.runId){
     if(outage)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
+    const source=showSharedBlocker?sharedBase:base;
     const workItems=renameTargetOnRefresh
-     ? base.map(row=>row.workItemId==="compile"?{...row,title:refreshedTitle,revision:row.revision+1}:row)
-     : base;
+     ? source.map(row=>row.workItemId==="compile"?{...row,title:refreshedTitle,revision:row.revision+1}:row)
+     : source;
     result={run,members:showRefreshMarker?[member,refreshMarker]:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems,handoffGrants:[],handoffs:[],acceptance:null};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
@@ -58,6 +65,8 @@ async function checkTeamDependencyPath(browser,url){
   await expect(view).toContainText("依赖循环");
   await expect(view).toContainText("已达到路径深度上限，此分支未核对。");
   await expect(view).not.toContainText(/must-not-be-visited|重复一|重复二/);
+  const shared=view.getByRole("region",{name:"本地记录中的共同阻塞",exact:true});
+  await expect(shared).toHaveCount(0);
   assert.ok(await view.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   const locate=secondaryPath.getByRole("button",{name:"定位依赖任务：编译产物 · compile",exact:true});
   await expect(view.getByRole("button",{name:/定位依赖任务/})).toHaveCount(2);
@@ -88,9 +97,25 @@ async function checkTeamDependencyPath(browser,url){
   await expect(refreshedHeading).toBeFocused();
   await expect(jump).toHaveCount(0);
   await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
+  showSharedBlocker=true;
+  renameTargetOnRefresh=false;
+  await refresh.evaluate(button=>button.click());
+  const sharedRow=shared.getByRole("listitem");
+  await expect(sharedRow).toHaveCount(1);
+  await expect(sharedRow).toContainText("编译产物 · compile");
+  await expect(sharedRow).toContainText("2 项直接依赖");
+  await expect(sharedRow).toContainText("准备阶段 · prepare");
+  await expect(sharedRow).toContainText("准备阶段 · secondary");
+  await expect(shared).not.toContainText("other-compile");
+  const distinctPath=view.getByRole("listitem").filter({hasText:"独立准备 → 编译产物"});
+  await expect(distinctPath.getByRole("button",{name:"定位依赖任务：编译产物 · other-compile",exact:true}).first()).toBeVisible();
+  const sharedLocate=sharedRow.getByRole("button",{name:"定位共同阻塞任务：编译产物 · compile",exact:true});
+  await sharedLocate.press("Enter");
+  await expect(clear).toBeFocused();
   outage=true;
   await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
   await expect(view.getByRole("status")).toContainText("当前工作未重新核对");
+  await expect(shared).toHaveCount(0);
   await expect(view.getByRole("button")).toHaveCount(0);
   await expect(overview).toContainText("暂不显示依赖总览");
   await expect(view).not.toContainText("编译产物");

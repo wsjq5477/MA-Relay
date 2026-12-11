@@ -1,16 +1,22 @@
 import { useMemo, useState } from "react";
 import type { TeamWorkItem } from "./team-types";
 
-type Kind = "leaf" | "missing" | "duplicate" | "cycle" | "unknown" | "limit";
+type IncompleteKind = "missing" | "duplicate" | "cycle" | "unknown" | "limit";
 type Evidence = {
   path: readonly string[];
-  kind: Kind;
   label: string;
-  target?: TeamWorkItem;
+} & (
+  | { kind: "leaf"; target: TeamWorkItem; branch: TeamWorkItem }
+  | { kind: IncompleteKind; target?: never }
+);
+type SharedBlocker = {
+  target: TeamWorkItem;
+  branches: Map<string, TeamWorkItem>;
 };
 type TraceResult = {
   rows: Evidence[];
   firstUnresolved?: TeamWorkItem;
+  sharedBlockers?: SharedBlocker[];
 };
 const states: Record<string,string> = { waiting:"等待依赖", ready:"待接手", running:"进行中", blocked:"受阻", review:"待验收" };
 const maxSteps=64,maxDepth=10;
@@ -23,7 +29,7 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
     return { rows: [{path:[],kind:"duplicate",label:"当前任务的标识不能唯一核对。"}] };
   }
 
-  function walk(id: unknown, parents: readonly string[], path: readonly string[]): boolean {
+  function walk(id: unknown, parents: readonly string[], path: readonly string[], branch?: TeamWorkItem): boolean {
     if (budget===0) {
       rows.push({path,kind:"limit",label:"已达到查看上限，剩余路径未核对。"});
       exhausted=true;
@@ -53,13 +59,14 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
     if (!Object.hasOwn(states,row.state) || !Array.isArray(row.dependsOn)) {
       rows.push({path:next,kind:"unknown",label:"依赖状态或路径尚未核对。"});return false;
     }
+    const topLevel = branch ?? row;
     let allDone=true;
     for (const child of row.dependsOn) {
-      if (!walk(child,[...parents,id],next)) allDone=false;
+      if (!walk(child,[...parents,id],next,topLevel)) allDone=false;
       if (exhausted) break;
     }
     if (allDone) {
-      rows.push({ path: next, kind: "leaf", label: states[row.state] ?? "状态未确认", target: row });
+      rows.push({ path: next, kind: "leaf", label: states[row.state] ?? "状态未确认", target: row, branch: topLevel });
     }
     return false;
   }
@@ -80,6 +87,18 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
     walk(ref,[root.workItemId],[]);
     if (exhausted) break;
   }
+  const blockers = new Map<string, SharedBlocker>();
+  for (const row of rows) {
+    if (row.kind !== "leaf") return result;
+    const id = row.target.workItemId;
+    let blocker = blockers.get(id);
+    if (!blocker) {
+      blocker = { target: row.target, branches: new Map() };
+      blockers.set(id, blocker);
+    }
+    blocker.branches.set(row.branch.workItemId, row.branch);
+  }
+  result.sharedBlockers = [...blockers.values()].filter(blocker => blocker.branches.size > 1);
   return result;
 }
 
@@ -93,12 +112,24 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
   const result=useMemo(()=>open&&!stale?trace(root,items):null,[open,stale,root,items]);
   const evidence = result?.rows ?? [];
   const firstUnresolved = result?.firstUnresolved;
+  const sharedBlockers = result?.sharedBlockers ?? [];
   if (!Array.isArray(root.dependsOn) || !root.dependsOn.length || root.state==="completed") return null;
   return <details className="team-dependency-path" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>追踪未完成的依赖路径</summary>
     <section aria-label="依赖路径">
       {stale ? <p role="status">当前工作未重新核对，暂不显示依赖路径。</p> : <>
         <p>只追踪记录中的依赖，不判断实际根因。已验收的环节不会继续往下查。</p>
+        {sharedBlockers.length > 0 && <section aria-label="本地记录中的共同阻塞">
+          <h4>本地记录中的共同阻塞</h4>
+          <ul>{sharedBlockers.map(({target, branches})=><li key={target.workItemId}>
+            <strong>{target.title} · {target.workItemId}</strong>
+            <span> · {branches.size} 项直接依赖（{[...branches.values()]
+              .map(branch=>`${branch.title} · ${branch.workItemId}`).join("、")}）</span>
+            <button type="button" className="text-btn"
+              aria-label={`定位共同阻塞任务：${target.title} · ${target.workItemId}`}
+              onClick={onLocate.bind(null, target)}>定位任务</button>
+          </li>)}</ul>
+        </section>}
         {firstUnresolved && <p><button type="button" className="text-btn"
           aria-label={`定位首个未验收前置任务：${firstUnresolved.title} · ${firstUnresolved.workItemId}`}
           onClick={onLocate.bind(null, firstUnresolved)}>定位首个未验收前置任务</button></p>}

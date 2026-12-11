@@ -171,12 +171,74 @@ async function checkMemoryManifestPreview(browser,url){
   await gapsOnly.press("Space");
   await expect(mapping).toHaveText(["同一工具映射到多个操作", "同一工具映射到多个操作"]);
 
+  page.on("download",()=>unexpected.push("download"));
+  const effects=await page.evaluateHandle(()=>{
+   const calls=[];
+   Object.defineProperty(navigator,"clipboard",{value:{
+    write:async()=>{calls.push("clipboard.write");},
+    writeText:async()=>{calls.push("clipboard.writeText");},
+   }});
+   const execCommand=document.execCommand.bind(document);
+   document.execCommand=(command,...args)=>{
+    if(!/^(copy|cut)$/i.test(command))return execCommand(command,...args);
+    calls.push(command);
+    return false;
+   };
+   for(const method of ["setItem","removeItem","clear"]){
+    const original=Storage.prototype[method];
+    Storage.prototype[method]=function(...args){
+     calls.push(`storage.${method}`);
+     return original.apply(this,args);
+    };
+   }
+   return calls;
+  });
+  const mixed = {...value,id:"repair-memory",name:'  PRIVATE: "DISPLAY"  ',toolMapping:{
+   search:"bm_search",read:"bm_search",delete:"PRIVATE-REPAIR-TOOL",
+  }};
+  const openRepair=box.getByRole("button",{name:"查看建议修正",exact:true});
+  const repair=box.getByRole("region",{name:"建议修正",exact:true});
+  const draft=box.locator('textarea[aria-label="修正后 JSON"]');
+  await load(JSON.stringify(mixed));
+  await expect(picked).toContainText("repair-memory");
+  await expect(openRepair).toHaveAttribute("aria-expanded","false");
+  await expect(draft).toHaveCount(0);
+  await openRepair.press("Enter");
+  const repairRows=repair.getByRole("table",{name:"逐项映射对照",exact:true}).locator("tbody tr");
+  await expect(repairRows).toHaveCount(4);
+  for(const [i,cells] of [
+   ["search","同一工具映射到多个操作","bm_search","否"],
+   ["read","同一工具映射到多个操作","bm_read","是"],
+   ["write","缺少映射","bm_write","是"],
+   ["delete","映射与声明协议不符","bm_delete","是"],
+  ].entries()){
+   await expect(repairRows.nth(i).locator("th, td")).toHaveText(cells);
+  }
+  await expect(box).not.toContainText("PRIVATE-REPAIR-TOOL");
+  await expect(draft).toHaveJSProperty("readOnly",true);
+  const repaired=await draft.inputValue();
+  assert.deepEqual(JSON.parse(repaired),{...mixed,toolMapping:{
+   search:"bm_search",read:"bm_read",write:"bm_write",delete:"bm_delete",
+  }});
+  await repair.getByRole("button",{name:"选中修正后 JSON",exact:true}).press("Enter");
+  await expect(draft).toBeFocused();
+  assert.deepEqual(await draft.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,repaired.length]);
+  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await load(sharedRaw);
+  await expect(picked).toContainText("shared-memory");
+  await expect(draft).toHaveCount(0);
+  await openRepair.press("Enter");
+  await expect(draft).toBeVisible();
+
   await load(sharedRaw.replace('"write":', '"write":"note_write","\\u0077rite":'));
   await expect(status).toHaveText("无法预览：清单不符合支持的格式。");
   await expect(disclosure).toHaveCount(0);
   await expect(comparison).toHaveCount(0);
   await expect(picked).toHaveCount(0);
   await expect(gapsOnly).toHaveCount(0);
+  await expect(openRepair).toHaveCount(0);
+  await expect(draft).toHaveCount(0);
+  assert.deepEqual(await effects.jsonValue(),[]);
 
   await load(JSON.stringify(partial));
   await expect(picked).toContainText("partial-memory");
@@ -194,6 +256,8 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(mapping).toHaveText(["可立即审阅", "可立即审阅", "可立即审阅"]);
   await expect(gapsOnly).toHaveCount(0);
   await expect(rowCount).toHaveText("共 3 行，显示 3 行。");
+  await expect(openRepair).toHaveCount(0);
+  await expect(draft).toHaveCount(0);
 
   await load(raw.replace('"protocol"','"protocol":"basic-memory-v1","\\u0070rotocol"'));
   await expect(status).toContainText("无法预览");

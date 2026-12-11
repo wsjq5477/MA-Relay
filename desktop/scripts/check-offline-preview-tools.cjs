@@ -711,40 +711,74 @@ async function checkWorkflowRecipePreview(browser,url){
       { ...draft.steps[0], when: conditionStep.when },
       { ...draft.steps[1], reviewBefore: true },
       { ...draft.steps[2], role: "fixture-verifier" },
-      draft.steps[3],
-      { ...draft.steps[4], role: "fixture-verifier" },
+      { ...fictionalStep("fixture-merge", "artifact"), role: "fixture-verifier",
+        artifactSource: "second", checkedArtifact: "first-check" },
+      { ...fictionalStep("fixture-recheck", "artifact-check"), role: "fixture-verifier",
+        artifactSource: "fixture-merge", checkedArtifact: "first-check" },
+      { ...draft.steps[4], role: "fixture-verifier",
+        artifactSource: "fixture-merge", checkedArtifact: "fixture-recheck" },
+      { ...conditionStep, id: "fixture-gated", role: "fixture-verifier", checkedArtifact: "fixture-recheck" },
     ],
   }), next);
   await newer.getByText("预演条件分支", { exact: true }).press("Enter");
   const continuity = newer.getByRole("list", { name: "新版产物交接预演", exact: true }).getByRole("listitem");
   const blocked = newer.getByRole("list", { name: "新版交接受阻步骤", exact: true });
   const matches = "来源符合预演条件";
-  const expectContinuity = (source, check, independent = "来源暂缓（需事前审查）") =>
-    expect(continuity).toHaveText([
-      `第 1 步 → 第 3 步 · 产物引用 · ${source}`,
-      `第 2 步 → 第 4 步 · 产物引用 · ${independent}`,
-      `第 3 步 → 第 5 步 · 核对结果引用 · ${check}`,
-    ]);
-  await expectContinuity("来源待定", "来源待定");
-  await expect(blocked.getByRole("listitem")).toHaveText(["第 4 步 · 前序交接受阻"]);
-  await decisionsOnly.press("Space");
-  await expect(branchSteps).toHaveText(["第 1 步 · 待定"]);
-  await expectContinuity("来源待定", "来源待定");
-  await newPicker.selectOption("2");
-  await expectContinuity("来源因条件跳过", "来源暂缓（前序交接受阻）");
-  await expect(blocked.getByRole("listitem")).toHaveText([
-    "第 3 步 · 前序交接受阻",
-    "第 4 步 · 前序交接受阻",
-    "第 5 步 · 前序交接受阻",
+  const blockedSteps = blocked.getByRole("listitem");
+  const blockedSource = "来源暂缓（前序交接受阻）";
+  const expectContinuity = (source, check) => expect(continuity).toHaveText([
+    `第 1 步 → 第 3 步 · 产物引用 · ${source}`,
+    "第 2 步 → 第 4 步 · 产物引用 · 来源暂缓（需事前审查）",
+    `第 3 步 → 第 4 步 · 核对结果引用 · ${check}`,
+    `第 3 步 → 第 5 步 · 核对结果引用 · ${check}`,
+    `第 4 步 → 第 5 步 · 产物引用 · ${blockedSource}`,
+    `第 4 步 → 第 6 步 · 产物引用 · ${blockedSource}`,
+    `第 5 步 → 第 6 步 · 核对结果引用 · ${blockedSource}`,
+    `第 5 步 → 第 7 步 · 核对结果引用 · ${blockedSource}`,
   ]);
+  const trace = (position, sources, origins) =>
+    `第 ${position} 步 · 前序交接受阻 · 直接受阻来源 ${sources} · 已知起因 ${origins}`;
+  const failed = "第 1 步（条件未满足）";
+  const review = "第 2 步（待事前审查）";
+  const both = `${failed}、${review}`;
+  const reviewOnly = [
+    trace(4, "第 2 步", review),
+    trace(5, "第 4 步", review),
+    trace(6, "第 4 步、第 5 步", review),
+  ];
+  const pending = reviewOnly.map(line => `${line} · 另有来源待定`);
+  await expectContinuity("来源待定", "来源待定");
+  await expect(blockedSteps).toHaveText(pending);
+  await decisionsOnly.press("Space");
+  await expect(branchSteps).toHaveText(["第 1 步 · 待定", "第 7 步 · 待定"]);
+  await expect(blockedSteps).toHaveText(pending);
+  await newPicker.selectOption("2");
+  await expectContinuity("来源因条件跳过", blockedSource);
+  await expect(branchSteps).toHaveText(["第 1 步 · 条件未满足", "第 7 步 · 条件未满足"]);
+  await expect(blockedSteps).toHaveText([
+    trace(3, "第 1 步", failed),
+    trace(4, "第 2 步、第 3 步", both),
+    trace(5, "第 3 步、第 4 步", both),
+    trace(6, "第 4 步、第 5 步", both),
+  ]);
+  assert.equal(page.viewportSize().width, 390);
+  assert.ok(await box.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   await newPicker.selectOption("1");
   await expectContinuity(matches, matches);
-  await expect(blocked.getByRole("listitem")).toHaveText(["第 4 步 · 前序交接受阻"]);
+  await expect(blockedSteps).toHaveText([...reviewOnly, trace(7, "第 5 步", review)]);
+  await resetChoices.press("Space");
+  await expect(newPicker).toHaveValue("");
+  await expectContinuity("来源待定", "来源待定");
+  await expect(blockedSteps).toHaveText(pending);
   await expect(newer).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|alpha|beta|first-check|second-check|虚构步骤|整理虚构材料/);
 
   await paste(draftJson, next);
   await newer.getByText("预演产物交接", { exact: true }).press("Enter");
-  await expectContinuity(matches, matches, matches);
+  await expect(continuity).toHaveText([
+    `第 1 步 → 第 3 步 · 产物引用 · ${matches}`,
+    `第 2 步 → 第 4 步 · 产物引用 · ${matches}`,
+    `第 3 步 → 第 5 步 · 核对结果引用 · ${matches}`,
+  ]);
   await expect(blocked).toHaveCount(0);
 
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");

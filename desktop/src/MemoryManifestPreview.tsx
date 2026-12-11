@@ -23,11 +23,13 @@ type MappingStatus =
   | "缺少映射"
   | "同一工具映射到多个操作"
   | "映射与声明协议不符";
+type RoleReview = { role: ToolRole; status: MappingStatus; changed: boolean };
 type Preview = {
   id: string;
+  name: string;
   version: string;
   protocol: Protocol;
-  review: Array<{ scope: Scope; status: MappingStatus }>;
+  review: Array<{ scope: Scope; status: MappingStatus; mappings: RoleReview[] }>;
 };
 type State = (Preview & { selection: number }) | "reading" | "oversize" | "invalid" | null;
 
@@ -113,19 +115,24 @@ function parseManifest(bytes: BufferSource): Preview | "oversize" | "invalid" {
     const assigned = [...declared.values()];
     const review = useCases.map(scope => {
       const [, roles] = scope;
-      const ambiguous = roles.some(role => {
+      const mappings = roles.map((role): RoleReview => {
         const tool = declared.get(role);
-        return !!tool && assigned.indexOf(tool) !== assigned.lastIndexOf(tool);
+        const changed = tool !== requiredTools[role];
+        let status: MappingStatus = "可立即审阅";
+        if (!tool) status = "缺少映射";
+        else if (assigned.indexOf(tool) !== assigned.lastIndexOf(tool)) {
+          status = "同一工具映射到多个操作";
+        } else if (changed) status = "映射与声明协议不符";
+        return { role, status, changed };
       });
+      const statuses = mappings.map(({ status }) => status);
       let status: MappingStatus = "可立即审阅";
-      if (ambiguous) status = "同一工具映射到多个操作";
-      else if (roles.some(role => !declared.get(role))) status = "缺少映射";
-      else if (roles.some(role => declared.get(role) !== requiredTools[role])) {
-        status = "映射与声明协议不符";
-      }
-      return { scope, status };
+      if (statuses.includes("同一工具映射到多个操作")) status = "同一工具映射到多个操作";
+      else if (statuses.includes("缺少映射")) status = "缺少映射";
+      else if (statuses.includes("映射与声明协议不符")) status = "映射与声明协议不符";
+      return { scope, status, mappings };
     });
-    return { id, version, protocol, review };
+    return { id, name, version, protocol, review };
   } catch {
     return "invalid";
   }
@@ -134,10 +141,12 @@ function parseManifest(bytes: BufferSource): Preview | "oversize" | "invalid" {
 export default function MemoryManifestPreview() {
   const picker = useRef<HTMLInputElement>(null);
   const example = useRef<HTMLTextAreaElement>(null);
+  const repair = useRef<HTMLTextAreaElement>(null);
   const paste = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const [state, setState] = useState<State>(null);
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [repairOpen, setRepairOpen] = useState(false);
 
   const [exampleProtocol, setExampleProtocol] = useState<Protocol>(protocols[0]);
   const exampleJson = JSON.stringify({
@@ -155,6 +164,17 @@ export default function MemoryManifestPreview() {
     ? preparation[exampleProtocol]
     : null;
   const gapRows = preview?.review.filter(({ status }) => status !== "可立即审阅") ?? [];
+  const repairJson = repairOpen && preview && requirements && gapRows.length > 0
+    ? JSON.stringify({
+      schemaVersion: 1,
+      kind: "memory",
+      id: preview.id,
+      name: preview.name,
+      version: preview.version,
+      protocol: preview.protocol,
+      toolMapping: requirements.tools,
+    }, null, 2)
+    : null;
   const visibleRows = gapsOnly ? gapRows : (preview?.review ?? []);
   const mappingStatus = gapRows.length === 0
     ? "工具映射可立即审阅。"
@@ -236,6 +256,7 @@ export default function MemoryManifestPreview() {
             ? "oversize"
             : parseManifest(new TextEncoder().encode(raw));
           setGapsOnly(false);
+          setRepairOpen(false);
           setState(typeof next === "object" ? { ...next, selection: ticket } : next);
         }}>
           预览粘贴内容
@@ -254,6 +275,7 @@ export default function MemoryManifestPreview() {
 
             const ticket = ++generation.current;
             setGapsOnly(false);
+            setRepairOpen(false);
             if (file.size > maxBytes) {
               setState("oversize");
               return;
@@ -326,6 +348,58 @@ export default function MemoryManifestPreview() {
             <dt>版本</dt><dd>{preview.version}</dd>
             <dt>声明协议</dt><dd>{preview.protocol}</dd>
           </dl>
+        )}
+        {preview && requirements && gapRows.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="btn small"
+              aria-expanded={repairOpen}
+              onClick={() => setRepairOpen(open => !open)}
+            >
+              {repairOpen ? "收起建议修正" : "查看建议修正"}
+            </button>
+            {repairJson !== null && (
+              <section aria-label="建议修正">
+                <p>按清单声明的协议生成本地草稿。不会改写原文件，也不会运行或检测工具。</p>
+                <table aria-label="逐项映射对照">
+                  <thead>
+                    <tr>
+                      <th scope="col">角色</th>
+                      <th scope="col">修正前</th>
+                      <th scope="col">修正后</th>
+                      <th scope="col">是否改动</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.review.flatMap(({ mappings }) => mappings).map(({ role, status, changed }) => (
+                      <tr key={role}>
+                        <th scope="row">{role}</th>
+                        <td>{status}</td>
+                        <td>{requirements.tools[role]}</td>
+                        <td>{changed ? "是" : "否"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <textarea
+                  ref={repair}
+                  aria-label="修正后 JSON"
+                  readOnly
+                  spellCheck={false}
+                  rows={14}
+                  value={repairJson}
+                  style={{ display: "block", width: "100%", boxSizing: "border-box" }}
+                />
+                <button type="button" className="btn small" onClick={() => {
+                  repair.current?.focus();
+                  repair.current?.select();
+                }}>
+                  选中修正后 JSON
+                </button>
+              </section>
+            )}
+          </>
         )}
       </section>
     </details>
