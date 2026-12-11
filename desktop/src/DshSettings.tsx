@@ -23,20 +23,42 @@ const readbackOptions=[
 ] as const;
 type ReadbackField=typeof readbackFields[number];
 type ReadbackStatus=typeof readbackOptions[number][0];
+const repeatDispatch=['是否观察到重复派发','已观察到','未观察到'] as const;
 const reconnectFields=[
  ['进程分离独立核对','已独立确认','确认未分离'],
  ['重连前后的请求','同一请求','不同请求'],
  ['重连前后的原任务','同一任务','不同任务'],
- ['是否观察到重复派发','已观察到','未观察到'],
+ repeatDispatch,
  ['最终结果返回位置','仅原会话','其他会话有返回'],
 ] as const;
 const reconnectOptions=['','yes','no','unknown'] as const;
 type ReconnectField=typeof reconnectFields[number][0];
 type ReconnectStatus=typeof reconnectOptions[number];
 
+const reviewLabels={
+ unsupplied:'未提供',
+ mismatch:'操作员标记不匹配',
+ unresolved:'待核实',
+ agreement:'操作员标记一致',
+} as const;
+type ReviewState=keyof typeof reviewLabels;
+
+function reviewState(status:ReadbackStatus|ReconnectStatus,agreement:'checked'|'yes'):ReviewState{
+ if(status==='')return 'unsupplied';
+ if(status==='unknown')return 'unresolved';
+ return status===agreement?'agreement':'mismatch';
+}
+
+function summarizeReview(items:readonly {state:ReviewState}[]){
+ return Object.entries(reviewLabels).map(([state,label])=>
+  `${label} ${items.filter(item=>item.state===state).length} 项`,
+ ).join(' · ');
+}
+
 function ReadbackRecord({editable}:{editable:boolean}){
  const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
  const [reconnect,setReconnect]=useState<Partial<Record<ReconnectField,ReconnectStatus>>>({});
+ const choices=useRef<Partial<Record<ReadbackField|ReconnectField,HTMLSelectElement|null>>>({});
  const observations=reconnectFields.map(([field,yes,no])=>({
   field,labels:{'':'未选择',yes,no,unknown:'待核实'},status:reconnect[field]??'',
  }));
@@ -47,10 +69,27 @@ function ReadbackRecord({editable}:{editable:boolean}){
  }),
   ...(hasReconnect?['重连观察',...observations.map(({field,labels,status})=>`${field}：${labels[status]}`)]:[]),
  ].join('\n');
+ const readbackReview=readbackFields.map(field=>({field,state:reviewState(statuses[field]??'','checked')}));
+ const [repeatField,observed,notObserved]=repeatDispatch;
+ const reconnectReview=observations.filter(({field})=>field!==repeatField).map(({field,status})=>({field,state:reviewState(status,'yes')}));
+ const repeatLabel={'':reviewLabels.unsupplied,yes:observed,no:notObserved,unknown:reviewLabels.unresolved}[reconnect[repeatField]??''];
+ const nextField=readbackReview.find(({state})=>state==='unsupplied'||state==='unresolved')?.field
+  ??(hasReconnect?observations.find(({status})=>status===''||status==='unknown')?.field:undefined);
+ const checklist=[
+  'DSH 原会话交接清单（操作员陈述）',
+  '不是独立机器验收或实际执行记录。',
+  '原会话读回',
+  ...readbackReview.map(({field,state})=>`${field}：${reviewLabels[state]}`),
+  '重连观察（可选）',
+  ...(hasReconnect?[
+   ...reconnectReview.map(({field,state})=>`${field}：${reviewLabels[state]}`),
+   `${repeatField}：${repeatLabel}`,
+  ]:['未提供重连观察']),
+ ].join('\n');
  return <>
   <p className="settings-footnote">{editable?'选择核对结果后，可复制本地记录。':'连接确认后可选择核对结果。'}</p>
   {readbackFields.map(field=><label className="settings-row" key={field}>{field}
-   <select disabled={!editable} value={statuses[field]??''} onChange={event=>{
+   <select ref={element=>{choices.current[field]=element;}} disabled={!editable} value={statuses[field]??''} onChange={event=>{
     const selected=readbackOptions.find(([value])=>value===event.target.value);
     setStatuses(previous=>({...previous,[field]:selected?.[0]??''}));
    }}>
@@ -62,7 +101,7 @@ function ReadbackRecord({editable}:{editable:boolean}){
    <legend>重连观察（可选）</legend>
    <p className="settings-footnote">用原请求和原任务的标识核对重连前后，只记录观察结果。</p>
    {observations.map(({field,labels,status})=><label className="settings-row" key={field}>{field}
-    <select value={status} onChange={event=>{
+    <select ref={element=>{choices.current[field]=element;}} value={status} onChange={event=>{
      const selected=reconnectOptions.find(value=>value===event.target.value);
      setReconnect(previous=>({...previous,[field]:selected??''}));
     }}>
@@ -74,6 +113,22 @@ function ReadbackRecord({editable}:{editable:boolean}){
    本地读回记录
    <textarea readOnly rows={hasReconnect?14:8} value={record} style={{display:'block',width:'100%'}}/>
   </label>
+  {editable&&<details>
+   <summary>审阅交接清单</summary>
+   <section aria-label="原会话交接审阅">
+    <p className="settings-footnote">这里记录操作员的核对和观察。独立验收与实际执行需另行取证。</p>
+    <h3>原会话读回</h3>
+    <p>{summarizeReview(readbackReview)}</p>
+    <h3>重连观察（可选）</h3>
+    <p>{hasReconnect?summarizeReview(reconnectReview):'未提供重连观察'}</p>
+    {hasReconnect&&<p>{repeatField}：{repeatLabel}</p>}
+    {nextField&&<button type="button" className="btn" onClick={()=>choices.current[nextField]?.focus()}>前往「{nextField}」</button>}
+    <label>
+     交接清单文本
+     <textarea readOnly rows={hasReconnect?15:11} value={checklist} style={{display:'block',width:'100%'}}/>
+    </label>
+   </section>
+  </details>}
  </>;
 }
 

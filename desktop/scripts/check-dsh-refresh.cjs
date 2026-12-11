@@ -197,6 +197,37 @@ async function checkDshRefresh(browser, previewOrigin) {
       "进程分离独立核对", "重连前后的请求", "重连前后的原任务", "是否观察到重复派发", "最终结果返回位置",
     ];
 
+    const reviewToggle = section.getByText("审阅交接清单", { exact: true });
+    const review = section.getByRole("region", { name: "原会话交接审阅", exact: true });
+    const checklist = review.getByRole("textbox", { name: "交接清单文本", exact: true });
+    const nextChoice = review.getByRole("button", { name: /^前往「/ });
+    const agreement = "操作员标记一致";
+    const mismatch = "操作员标记不匹配";
+    const unresolved = "待核实";
+    const unsupplied = "未提供";
+    const checklistText = (readback = [], reconnect = [], repeat) => [
+      "DSH 原会话交接清单（操作员陈述）",
+      "不是独立机器验收或实际执行记录。",
+      "原会话读回",
+      ...readbackFields.map((field, index) => `${field}：${readback[index] ?? unsupplied}`),
+      "重连观察（可选）",
+      ...(reconnect.length ? [
+        ...reconnectFields.filter(field => field !== "是否观察到重复派发").map(
+          (field, index) => `${field}：${reconnect[index] ?? unsupplied}`,
+        ),
+        `是否观察到重复派发：${repeat}`,
+      ] : ["未提供重连观察"]),
+    ].join("\n");
+
+    async function openReview() {
+      await reviewToggle.focus();
+      await page.keyboard.press("Enter");
+      await expect(review).toBeVisible();
+      await expect(review.getByRole("heading")).toHaveText(["原会话读回", "重连观察（可选）"]);
+      await expect(review.getByRole("combobox")).toHaveCount(0);
+      await expect(checklist).toHaveJSProperty("readOnly", true);
+    }
+
     async function selectReconnect(choices, labels, baseRecord = recordText()) {
       for (const [index, field] of reconnectFields.entries()) {
         await readbackChoice(field).selectOption(choices[index]);
@@ -216,6 +247,9 @@ async function checkDshRefresh(browser, previewOrigin) {
         await expect(choice).toHaveValue("");
       }
       await expect(readbackRecord).toHaveValue(recordText());
+      if (editable) await expect(reviewToggle).toBeVisible();
+      else await expect(reviewToggle).toHaveCount(0);
+      await expect(review).toBeHidden();
     }
 
     async function openReadbackChecklist() {
@@ -276,15 +310,39 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(readbackRecord).toHaveJSProperty("selectionStart", 0);
     await expect(readbackRecord).toHaveJSProperty("selectionEnd", reviewedRecord.length);
 
+    const mixedReadback = [...Array(5).fill(agreement), mismatch, unresolved];
+    await openReview();
+    await expect(checklist).toHaveValue(checklistText(mixedReadback));
+    await expect(review.getByText("未提供重连观察", { exact: true })).toBeVisible();
+    await expect(review.getByText("未提供 0 项 · 操作员标记不匹配 1 项 · 待核实 1 项 · 操作员标记一致 5 项", { exact: true })).toBeVisible();
+    await expect(nextChoice).toHaveAccessibleName("前往「DSH 配置档」");
+    await page.keyboard.press("Tab");
+    await expect(nextChoice).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(readbackChoice("DSH 配置档")).toBeFocused();
+
     const fullReconnect = ["yes", "yes", "yes", "no", "yes"];
     const fullLabels = ["已独立确认", "同一请求", "同一任务", "未观察到", "仅原会话"];
     await selectReconnect(fullReconnect, fullLabels, reviewedRecord);
+    await expect(checklist).toHaveValue(checklistText(mixedReadback, Array(4).fill(agreement), "未观察到"));
+    await expect(review.getByText("未提供 0 项 · 操作员标记不匹配 0 项 · 待核实 0 项 · 操作员标记一致 4 项", { exact: true })).toBeVisible();
+    await readbackChoice("DSH 安装").selectOption("checked");
+    await readbackChoice("DSH 配置档").selectOption("checked");
+    await expect(nextChoice).toHaveCount(0);
+    await expect(checklist).toHaveValue(checklistText(Array(7).fill(agreement), Array(4).fill(agreement), "未观察到"));
+    await expect(review.getByText("这里记录操作员的核对和观察。独立验收与实际执行需另行取证。", { exact: true })).toBeVisible();
+    await readbackChoice("DSH 安装").selectOption("mismatch");
+    await readbackChoice("DSH 配置档").selectOption("unknown");
     await selectReconnect(["no", "no", "no", "yes", "no"], [
       "确认未分离", "不同请求", "不同任务", "已观察到", "其他会话有返回",
     ], reviewedRecord);
+    await expect(checklist).toHaveValue(checklistText(mixedReadback, Array(4).fill(mismatch), "已观察到"));
     await selectReconnect(["", "unknown", "no", "unknown", "no"], [
       "未选择", "待核实", "不同任务", "待核实", "其他会话有返回",
     ], reviewedRecord);
+    await expect(checklist).toHaveValue(checklistText(mixedReadback, [unsupplied, unresolved, mismatch, mismatch], unresolved));
+    await readbackChoice("DSH 配置档").selectOption("checked");
+    await expect(nextChoice).toHaveAccessibleName("前往「进程分离独立核对」");
 
     await refreshTo(3);
     await expect(liveStatus).toHaveText("正在读取连接状态…");
@@ -302,6 +360,8 @@ async function checkDshRefresh(browser, previewOrigin) {
       params: expectedParams,
     })));
 
+    await openReview();
+    await expect(checklist).toHaveValue(checklistText());
     await selectReconnect(fullReconnect, fullLabels);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -312,6 +372,8 @@ async function checkDshRefresh(browser, previewOrigin) {
     await openSettings(configure.last());
     await openReadbackChecklist();
     await expectConfirmed(enabledRow, disable);
+    await openReview();
+    await expect(checklist).toHaveValue(checklistText());
     assert.deepEqual(seen.slice(4), [{ method: "dsh.status", params: expectedParams }]);
   } finally {
     releaseRefresh();
