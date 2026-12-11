@@ -19,7 +19,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { terminalCommand, safeTerminal } from './terminal.js';
 import { runMcpCommand } from './mcp-command.js';
 import { runInterconnectCommand } from './interconnect-command.js';
-import { writeResultNote } from './result-note.js';
+import { readMetadataResultNote, writeResultNote } from './result-note.js';
 
 const help = [
   'AgentBridge — CLI / Hub / Edge / OpenCode', '',
@@ -47,6 +47,7 @@ const help = [
   'agentbridge tasks --config FILE [--watch] [--json]',
   'agentbridge task TASK_ID --config FILE [--watch] [--json] [--timeout-ms N] [--diagnostics]',
   'agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --output ABSOLUTE_NOTE.md [--metadata-only] [--json]',
+  'agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --metadata-only --stdout',
   'agentbridge native TASK_ID --config CLIENT [--edge-config EDGE] [--json]',
   'agentbridge native TASK_ID --config CLIENT --permission ID --decision once|reject',
   'agentbridge native TASK_ID --config CLIENT --form ID --answer-file JSON_FILE',
@@ -68,12 +69,13 @@ const help = [
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   let safe = (s: string) => s;
   let retainedRequestId: string | undefined;
+  const optionsEnd = argv.indexOf('--');
+  const optionArgs = optionsEnd === -1 ? argv : argv.slice(0, optionsEnd);
+  const hasStdoutOption = optionArgs.some(arg => arg === '--stdout' || arg.startsWith('--stdout='));
   try {
-    // Validate this restricted option before the interactive dispatcher can handle it.
-    const optionsEnd = argv.indexOf('--');
-    const hasMetadataOption = argv.some((arg, i) => (optionsEnd === -1 || i < optionsEnd) &&
-      (arg === '--metadata-only' || arg.startsWith('--metadata-only=')));
-    if (!hasMetadataOption) {
+    // Validate result-note options before the interactive dispatcher can handle them.
+    const hasMetadataOption = optionArgs.some(arg => arg === '--metadata-only' || arg.startsWith('--metadata-only='));
+    if (!hasMetadataOption && !hasStdoutOption) {
       const interactive = await terminalCommand(argv);
       if (interactive !== undefined) return interactive;
     }
@@ -89,20 +91,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         'edge-config': { type: 'string' }, permission: { type: 'string' }, decision: { type: 'string' },
         form: { type: 'string' }, 'answer-file': { type: 'string' },
         node: { type: 'string' }, 'profile-dir': { type: 'string' }, profile: { type: 'string' }, 'operation-id': { type: 'string' },
-        'caller-descriptor': { type: 'string' }, output: { type: 'string' }, 'metadata-only': { type: 'boolean' },
+        'caller-descriptor': { type: 'string' }, output: { type: 'string' }, 'metadata-only': { type: 'boolean' }, stdout: { type: 'boolean' },
       },
     });
     const command = p[0];
+    if (v.stdout && command !== 'result-note')
+      throw new BridgeError('INVALID_ARGUMENT', 'Option is not supported by this command: --stdout', 400);
     if (v['metadata-only'] && command !== 'result-note')
       throw new BridgeError('INVALID_ARGUMENT', 'Option is not supported by this command: --metadata-only', 400);
-    if (v.help || p.length === 0) { console.log(help); return 0; }
+    if (!v.stdout && (v.help || p.length === 0)) { console.log(help); return 0; }
     const allowed: Record<string, string[]> = {
       init: ['dir', 'port', 'json', 'adapter', 'workspace', 'executable', 'model'], hub: ['config'], connect: ['config'],
       doctor: ['dir', 'json'], up: ['dir'],
       native: ['config', 'edge-config', 'json', 'permission', 'decision', 'form', 'answer-file'],
       mcp: ['node', 'adapter', 'json', 'profile-dir', 'profile', 'operation-id'],
       interconnect: ['profile-dir', 'file', 'json'],
-      'result-note': ['caller-descriptor', 'output', 'metadata-only', 'json'],
+      'result-note': ['caller-descriptor', 'output', 'metadata-only', 'json', 'stdout'],
       agents: ['config', 'json'], run: ['config', 'json', 'stdin', 'file', 'request-id', 'watch', 'timeout-ms'],
       tasks: ['config', 'json', 'watch', 'timeout-ms'], task: ['config', 'json', 'watch', 'timeout-ms', 'diagnostics'],
     };
@@ -114,6 +118,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (command === 'mcp') return await runMcpCommand({ node: v.node, adapter: v.adapter, profileDir: v['profile-dir'], profile: v.profile, operationId:v['operation-id'], json: !!v.json }, p);
     if (command === 'interconnect') return await runInterconnectCommand({profileDir:v['profile-dir'],file:v.file,json:!!v.json},p);
     if (command === 'result-note') {
+      if (v.stdout) {
+        if (!v['metadata-only'] || v.output !== undefined || v.json ||
+            p.length !== 2 || !p[1] || !v['caller-descriptor'])
+          throw new BridgeError('INVALID_ARGUMENT',
+            '用法：agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --metadata-only --stdout。--stdout 与 --output、--json 互斥。', 400);
+        if (v.help) { console.log(help); return 0; }
+        process.stdout.write(await readMetadataResultNote(p[1], v['caller-descriptor']));
+        return 0;
+      }
       if (p.length !== 2 || !p[1] || !v['caller-descriptor'] || !v.output)
         throw new BridgeError('INVALID_ARGUMENT', '用法：agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --output ABSOLUTE_NOTE.md');
       const note = await writeResultNote(p[1], v['caller-descriptor'], v.output, v['metadata-only']);
@@ -294,6 +307,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return 130;
     } finally { if (v.watch) process.removeListener('SIGINT', stop); }
   } catch (e) {
+    if (hasStdoutOption && (e as NodeJS.ErrnoException)?.code?.startsWith('ERR_PARSE_ARGS_')) {
+      console.error('INVALID_ARGUMENT: 请核对 result-note --metadata-only --stdout 的参数。');
+      return 2;
+    }
     const error = e instanceof BridgeError ? e : new BridgeError('COMMAND_FAILED', 'Command failed; check arguments, configuration and storage');
     console.error(safe(error.code + ': ' + error.message));
     if (retainedRequestId) console.error('Request ID retained for explicit retry: ' + safe(retainedRequestId));

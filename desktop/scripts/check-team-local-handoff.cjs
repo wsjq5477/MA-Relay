@@ -251,7 +251,19 @@ async function checkTeamLocalHandoff(browser,url){
   await expect(changes).toHaveCount(0);
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
   const requests=[];
-  const recordRequest=req=>requests.push(req.url());
+  const recordRequest=req=>{
+   // Background reads already queued before the clock paused may arrive during the assertion.
+   if(req.url()===origin+"/rpc"&&req.method()==="POST"){
+    let call; try{call=req.postDataJSON();}catch{}
+    const {method,params={}}=call??{};
+    if(params&&typeof params==="object"&&!Array.isArray(params)){
+     const keys=Object.keys(params);
+     if(keys.length===0&&["snapshot","graphPending","team.snapshot"].includes(method))return;
+     if(method==="team.refresh"&&keys.length===1&&params.runId===a.runId)return;
+    }
+   }
+   requests.push(req.url());
+  };
   page.on("request",recordRequest);
   try{
    await reveal.press("Enter");

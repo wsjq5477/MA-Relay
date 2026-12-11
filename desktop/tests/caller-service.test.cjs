@@ -114,7 +114,7 @@ test('a forged context in the HTTP body cannot borrow another authenticated cont
   const original=await f.tool('task_result',{taskId:task.taskId});assert.equal(original.status,'running');
 });
 
-function runNoteCli(args,unsupportedEvents=false){
+function runNoteCli(args,unsupportedEvents=false,cwd){
   const trace=encodeURIComponent(`
     const originalFetch=globalThis.fetch;
     globalThis.fetch=async(url,options)=>{
@@ -130,10 +130,11 @@ function runNoteCli(args,unsupportedEvents=false){
   return new Promise((resolve,reject)=>{
     const cli=path.join(__dirname,'../../dist/cli.js');
     const child=spawn(process.execPath,['--disable-warning=ExperimentalWarning','--import','data:text/javascript,'+trace,cli,...args],
-      {windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
+      {cwd,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
     let out='',err='';
     const calls=[];
     child.on('message',call=>calls.push(call));
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data',chunk=>{out+=chunk;});
     child.stderr.on('data',chunk=>{err+=chunk;});
     child.once('error',reject);
@@ -202,12 +203,36 @@ test('result-note metadata-only exports verified coverage through the caller ser
   const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'private-audit-request',message:'Private build prompt'});
   const other=await f.admin('openContext',{principalId:f.caller.principalId});
   const note=path.join(f.directory,'audit.md'),defaultNote=path.join(f.directory,'default.md');
+  const stdoutDirectory=fs.mkdtempSync(path.join(f.directory,'note-stdout-'));
+  const canary=path.join(stdoutDirectory,'audit.md');
+  const readCalls=[{name:'task_result',args:{taskId:task.taskId,afterSeq:0,limit:20}}];
   const run=async(output=note,{context=f.opened,metadataOnly=true,unsupportedEvents=false}={})=>{
     const {calls,...reply}=await runNoteCli(['result-note',task.taskId,'--caller-descriptor',
       context.configuration.args.at(-1),'--output',output,'--json',...(metadataOnly?['--metadata-only']:[])],unsupportedEvents);
-    assert.deepEqual(calls,[{name:'task_result',args:{taskId:task.taskId,afterSeq:0,limit:20}}]);
+    assert.deepEqual(calls,readCalls);
     return reply;
   };
+  const stdoutArgs=['result-note',task.taskId,'--metadata-only','--stdout'];
+  const runStdout=(context=f.opened,unsupportedEvents=false)=>runNoteCli(
+    [...stdoutArgs,'--caller-descriptor',context.configuration.args.at(-1)],unsupportedEvents,stdoutDirectory);
+  const missingSource=['result-note',task.taskId,'--caller-descriptor',path.join(stdoutDirectory,'missing.json')];
+  for(const args of [
+    ['agents','--stdout'],
+    [...missingSource,'--stdout'],
+    [...missingSource,'--metadata-only','--stdout','--output',canary],
+    [...missingSource,'--metadata-only','--stdout','--output='],
+    [...missingSource,'--metadata-only','--stdout','--json'],
+    [...missingSource,'--metadata-only','--stdout=extra'],
+    [...missingSource,'--metadata-only','--stdout','extra'],
+    stdoutArgs,
+  ]){
+    const reply=await runNoteCli(args,false,stdoutDirectory);
+    assert.equal(reply.code,2,reply.err);
+    assert.equal(reply.out,'');
+    assert.match(reply.err,/^INVALID_ARGUMENT:/);
+    assert.deepEqual(reply.calls,[]);
+  }
+  assert.equal(fs.existsSync(canary),false);
   for(const args of [['task',task.taskId],['agents'],['--help'],[]]){
     assert.deepEqual(await runNoteCli([...args,'--metadata-only']),{code:2,out:'',
       err:'INVALID_ARGUMENT: Option is not supported by this command: --metadata-only\n',calls:[]});
@@ -217,6 +242,8 @@ test('result-note metadata-only exports verified coverage through the caller ser
   assert.equal(running.out,'');
   assert.match(running.err,/^NOTE_RESULT_UNVERIFIED:/);
   assert.equal(fs.existsSync(note),false);
+  assert.deepEqual(await runStdout(),{code:4,out:'',
+    err:'NOTE_RESULT_UNVERIFIED: 需要同一原任务的明确终态与可核对的结果来源。\n',calls:readCalls});
 
   f.finish(task);
   const target=f.state.tasks[0];
@@ -226,12 +253,18 @@ test('result-note metadata-only exports verified coverage through the caller ser
   assert.deepEqual(await run(note,{context:other}),{code:4,out:'',
     err:'NOTE_RESULT_REFUSED: 原结果读取被拒绝，未写入笔记。\n'});
   assert.equal(fs.existsSync(note),false);
+  assert.deepEqual(await runStdout(other),{code:4,out:'',
+    err:'NOTE_RESULT_REFUSED: 原结果读取被拒绝，未写入笔记。\n',calls:readCalls});
 
   const header=['# AgentBridge 任务结果','','- 笔记模式：`metadata-only`','- 原调用方与原任务核验：通过',
     '- 原任务状态：`succeeded`','- 业务验收：未评估','','## 原事件覆盖',''];
   const content=[...header,'- 事件读取：支持','- 本页事件数：`3`','- 本页游标：`8`',
     '- 已观察到的最大序号：`10`','- 后续事件：无','- 历史缺口：有',
     '- 缺失原事件序号：`1-2`、`4-5`、`7`、`9-10`',''].join('\n');
+  const unsupportedContent=[...header,'- 事件读取：不支持',''].join('\n');
+  assert.deepEqual(await runStdout(),{code:0,out:content,err:'',calls:readCalls});
+  assert.deepEqual(await runStdout(f.opened,true),{code:0,out:unsupportedContent,err:'',calls:readCalls});
+  assert.deepEqual(fs.readdirSync(stdoutDirectory),[]);
   const expectNote=async(output,expected,options,state='created')=>{
     const reply=await run(output,options);
     assert.equal(reply.code,0,reply.err);
@@ -242,7 +275,7 @@ test('result-note metadata-only exports verified coverage through the caller ser
   await expectNote(note,content);
   await expectNote(note,content,undefined,'unchanged');
   // Exercise an older event response shape after the fixture authenticates and reads the task.
-  await expectNote(path.join(f.directory,'unsupported.md'),[...header,'- 事件读取：不支持',''].join('\n'),
+  await expectNote(path.join(f.directory,'unsupported.md'),unsupportedContent,
     {unsupportedEvents:true});
   assert.equal((await run(defaultNote,{metadataOnly:false})).code,0);
   const original=fs.readFileSync(defaultNote,'utf8');

@@ -163,6 +163,12 @@ async function publishNote(output: string, content: string): Promise<'created' |
   } finally { await unlink(staged).catch(() => undefined); }
 }
 
+export async function readMetadataResultNote(taskId: string, descriptor: string): Promise<string> {
+  if (!id.safeParse(taskId).success || !isAbsolute(descriptor))
+    throw new BridgeError('INVALID_ARGUMENT', '需要原 Task ID 及私有描述文件的绝对路径。', 400);
+  return renderMetadata(await readResult(descriptor, taskId, true));
+}
+
 export async function writeResultNote(taskId: string, descriptor: string, output: string, metadataOnly = false) {
   if (!id.safeParse(taskId).success || !isAbsolute(descriptor) || !isAbsolute(output) || extname(output).toLowerCase() !== '.md')
     throw new BridgeError('INVALID_ARGUMENT', '需要原 Task ID、私有描述文件及 Markdown 笔记的绝对路径。');
