@@ -55,7 +55,7 @@ const preparation = {
   { fields: string; tools: Record<ToolRole, string> }
 >;
 
-function parseManifest(bytes: ArrayBuffer): Preview | "oversize" | "invalid" {
+function parseManifest(bytes: BufferSource): Preview | "oversize" | "invalid" {
   if (bytes.byteLength > maxBytes) return "oversize";
 
   try {
@@ -134,6 +134,7 @@ function parseManifest(bytes: ArrayBuffer): Preview | "oversize" | "invalid" {
 export default function MemoryManifestPreview() {
   const picker = useRef<HTMLInputElement>(null);
   const example = useRef<HTMLTextAreaElement>(null);
+  const paste = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const [state, setState] = useState<State>(null);
   const [gapsOnly, setGapsOnly] = useState(false);
@@ -159,7 +160,7 @@ export default function MemoryManifestPreview() {
     ? "工具映射可立即审阅。"
     : "工具映射审阅受阻。";
   const status = state === "reading" ? "正在读取本地清单。"
-    : state === "oversize" ? "文件超过 4 KiB，未读取内容。"
+    : state === "oversize" ? "清单超过 4 KiB。"
     : state === "invalid" ? "无法预览：清单不符合支持的格式。"
     : preview ? `${mappingStatus} 本次仅审阅本地清单声明。实际安装状态未知，工具可用性未检测，操作权限未验证。`
     : "";
@@ -214,6 +215,31 @@ export default function MemoryManifestPreview() {
             </button>
           </section>
         </details>
+        <label>
+          粘贴清单 JSON
+          <textarea
+            ref={paste}
+            autoComplete="off"
+            spellCheck={false}
+            rows={5}
+            style={{ display: "block", width: "100%", boxSizing: "border-box" }}
+          />
+        </label>
+        <button type="button" className="btn small" onClick={() => {
+          const input = paste.current;
+          if (!input) return;
+          const raw = input.value;
+          input.value = "";
+
+          const ticket = ++generation.current;
+          const next = raw.length > maxBytes
+            ? "oversize"
+            : parseManifest(new TextEncoder().encode(raw));
+          setGapsOnly(false);
+          setState(typeof next === "object" ? { ...next, selection: ticket } : next);
+        }}>
+          预览粘贴内容
+        </button>
         <input
           ref={picker}
           hidden

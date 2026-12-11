@@ -200,8 +200,12 @@ export default function AcpBundlePeek() {
   const packages = useRef<[DigestBundle | null, DigestBundle | null]>([null, null]);
   const [comparison, setComparison] = useState<Comparison>(null);
   const [differencesOnly, setDifferencesOnly] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"copying" | "copied" | "failed" | null>(null);
+  const copyGeneration = useRef(0);
 
   function updatePackage(slot: 0 | 1, bundle: DigestBundle | null) {
+    copyGeneration.current++;
+    setCopyStatus(null);
     packages.current[slot] = bundle;
     const [first, second] = packages.current;
     if (!first || !second) {
@@ -221,6 +225,26 @@ export default function AcpBundlePeek() {
     const beforeVersion = first.overview.version, afterVersion = second.overview.version;
     const versionChange = beforeVersion === afterVersion ? null : { before: beforeVersion, after: afterVersion };
     setComparison({ versionChange, changed });
+  }
+
+  async function copyComparison(button: HTMLButtonElement) {
+    if (!comparison || comparison === "different-id" || copyStatus === "copying") return;
+    const generation = ++copyGeneration.current;
+    const text = expectedFiles.map(name => {
+      if (comparison === "unavailable") return `${name} unknown`;
+      const differs = comparison.changed.some(({ before }) => before.name === name);
+      return `${name} ${differs ? "differ" : "match"}`;
+    }).concat("仅比较已读取的文件内容，不验证来源或安装。").join("\n");
+
+    setCopyStatus("copying");
+    let result: "copied" | "failed";
+    try {
+      await navigator.clipboard.writeText(text);
+      result = "copied";
+    } catch {
+      result = "failed";
+    }
+    if (button.isConnected && generation === copyGeneration.current) setCopyStatus(result);
   }
 
   const canFilter = comparison !== null && typeof comparison === "object";
@@ -251,6 +275,14 @@ export default function AcpBundlePeek() {
                 {" → 对比包 "}{after.bytes} 字节{after.missingContent ? "（缺少内容）" : ""}
               </li>)}
           </ul>}
+        {comparison !== "different-id" && <>
+          <button type="button" className="btn small" disabled={copyStatus === "copying"} onClick={event => void copyComparison(event.currentTarget)}>
+            复制文件比较摘要
+          </button>
+          <span role="status">
+            {copyStatus === "copied" ? "已复制摘要。" : copyStatus === "failed" ? "无法写入剪贴板。" : ""}
+          </span>
+        </>}
       </>}
     </section>
   </details>;

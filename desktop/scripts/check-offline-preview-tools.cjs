@@ -87,7 +87,18 @@ async function checkAcpBundlePeek(browser,url){
   }
   const changedFiles = box.getByRole("list", {name:"变更文件核对",exact:true});
   const differencesOnly = box.getByRole("checkbox", {name:"仅显示差异",exact:true});
+  const copy = box.getByRole("button", {name:"复制文件比较摘要",exact:true});
+  const copied = box.getByText("已复制摘要。", {exact:true});
+  const clipboardWrites = () => page.evaluate(() => window.acpComparisonCopies);
+  await page.evaluate(() => {
+    window.acpComparisonCopies = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async text => { window.acpComparisonCopies.push(text); } },
+    });
+  });
   await expect(differencesOnly).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
   await useSecond({...value,files:{...value.files,"README.md":"other change","smoke.cjs":" \t\n"}});
   await expect(difference).toHaveText("声明版本相同。文件内容有差异：README.md、smoke.cjs。");
   await expect(checklist).toHaveCount(2);
@@ -101,9 +112,15 @@ async function checkAcpBundlePeek(browser,url){
     "smoke.cjs · 原包 13 字节 → 对比包 3 字节（缺少内容）",
   ]);
   await expect(box).not.toContainText(/other change|private note|private smoke|SECRET-|[a-z0-9]{64}/);
+  const mixed = "adapter.cjs match\nlaunch.example.json match\nREADME.md differ\nsmoke.cjs differ\n仅比较已读取的文件内容，不验证来源或安装。";
+  assert.deepEqual(await clipboardWrites(), []);
+  await copy.press("Space");
+  await expect(copied).toBeVisible();
+  assert.deepEqual(await clipboardWrites(), [mixed]);
 
   await useSecond({...value,manifest:{...value.manifest,version:"1.2.4"}});
   await expect(difference).toHaveText("声明版本 1.2.3 → 1.2.4。");
+  await expect(copied).toHaveCount(0);
   await expect(changedFiles).toHaveCount(0);
   await useSecond(value);
   await expect(difference).toHaveText("所比较的声明版本和四个文件内容一致。");
@@ -117,8 +134,10 @@ async function checkAcpBundlePeek(browser,url){
   await expect(difference).toContainText("插件标识不同");
   await expect(changedFiles).toHaveCount(0);
   await expect(differencesOnly).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
   await box.getByRole("button",{name:"清空对比包",exact:true}).press("Enter");
   await expect(difference).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
   const second = box.getByRole("group", {
     name: "选择对比 ACP 源码包",
     exact: true,
@@ -159,6 +178,7 @@ async function checkAcpBundlePeek(browser,url){
       () => window.acpComparisonGate.digests.length,
     )).toBe(4);
     await expect(second.getByRole("status")).toHaveText("正在读取源码包。");
+    await expect(copy).toHaveCount(0);
   }
 
   const releaseSecond = () => page.evaluate(async () => {
@@ -210,6 +230,18 @@ async function checkAcpBundlePeek(browser,url){
   await useSecond(value);
   await expect(difference).toContainText("当前环境无法计算内容摘要");
   await expect(box.getByRole("group",{name:"选择对比 ACP 源码包",exact:true})).toContainText("仅显示包内声明");
+  const unknown = "adapter.cjs unknown\nlaunch.example.json unknown\nREADME.md unknown\nsmoke.cjs unknown\n仅比较已读取的文件内容，不验证来源或安装。";
+  assert.deepEqual(await clipboardWrites(), [mixed]);
+  await copy.press("Enter");
+  await expect(copied).toBeVisible();
+  assert.deepEqual(await clipboardWrites(), [mixed, unknown]);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("Clipboard unavailable"); };
+  });
+  await copy.press("Enter");
+  await expect(box.getByText("无法写入剪贴板。", {exact:true})).toBeVisible();
+  await expect(copied).toHaveCount(0);
+  assert.deepEqual(await clipboardWrites(), [mixed, unknown]);
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  });
 }

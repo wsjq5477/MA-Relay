@@ -214,6 +214,34 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(status).toContainText("超过 4 KiB");
   await expect(disclosure).toHaveCount(0);
   await expect(comparison).toHaveCount(0);
+
+  const paste = box.getByRole("textbox",{name:"粘贴清单 JSON",exact:true});
+  const previewPaste = box.getByRole("button",{name:"预览粘贴内容",exact:true});
+  await paste.fill(JSON.stringify(partial));
+  await expect(status).toContainText("超过 4 KiB");
+  await previewPaste.press("Enter");
+  await expect(paste).toHaveValue("");
+  await expect(picked).toContainText("partial-memory");
+  await expect(status).toContainText("实际安装状态未知，工具可用性未检测，操作权限未验证");
+  await expect(format).toHaveValue("agentbridge-memory-v1");
+  await expect(readiness).toHaveCount(0);
+  await disclosure.press("Enter");
+  await expect(mapping).toHaveText(["可立即审阅", "缺少映射", "映射与声明协议不符"]);
+  await expect(box).not.toContainText("PRIVATE");
+  await gapsOnly.press("Space");
+  await expect(gapsOnly).toBeChecked();
+
+  await paste.fill(JSON.stringify({...partial,installed:true,authorized:true}));
+  await expect(picked).toContainText("partial-memory");
+  await expect(gapsOnly).toBeChecked();
+  await previewPaste.press("Enter");
+  await expect(paste).toHaveValue("");
+  await expect(status).toHaveText("无法预览：清单不符合支持的格式。");
+  await expect(picked).toHaveCount(0);
+  await expect(disclosure).toHaveCount(0);
+  await expect(comparison).toHaveCount(0);
+  await expect(format).toHaveValue("agentbridge-memory-v1");
+
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

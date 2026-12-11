@@ -134,18 +134,26 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const ownerInput = useRef<HTMLSelectElement>(null);
   const boardHeading = useRef<HTMLHeadingElement>(null);
   const evidenceInput = useRef<HTMLSelectElement | null>(null);
+  const evidenceLocator = useRef<HTMLButtonElement | null>(null);
+  const evidenceReturn = useRef<HTMLButtonElement | null>(null);
   const restoreEvidenceFocus = useRef(false);
-  const setEvidenceInput = useCallback((element: HTMLSelectElement | null) => {
-    const previous = evidenceInput.current;
+  const setEvidenceControl = useCallback(<T extends HTMLElement,>(control: { current: T | null }, element: T | null) => {
+    const previous = control.current;
     if (!element && previous && previous.ownerDocument.activeElement === previous) {
       restoreEvidenceFocus.current = true;
     }
-    evidenceInput.current = element;
+    control.current = element;
   }, []);
+  const setEvidenceInput = useCallback((element: HTMLSelectElement | null) =>
+    setEvidenceControl(evidenceInput, element), [setEvidenceControl]);
+  const setEvidenceLocator = useCallback((element: HTMLButtonElement | null) =>
+    setEvidenceControl(evidenceLocator, element), [setEvidenceControl]);
+  const setEvidenceReturn = useCallback((element: HTMLButtonElement | null) =>
+    setEvidenceControl(evidenceReturn, element), [setEvidenceControl]);
   useLayoutEffect(() => {
     if (!restoreEvidenceFocus.current) return;
     restoreEvidenceFocus.current = false;
-    if (!evidenceInput.current) (searchInput.current ?? boardHeading.current)?.focus();
+    (evidenceInput.current ?? searchInput.current ?? boardHeading.current)?.focus();
   });
   const [owner, setOwner] = useState({ runId: context.run.runId, id: "" });
   const ownerId = owner.runId === context.run.runId ? owner.id : "";
@@ -240,6 +248,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     return gaps !== undefined && (evidenceFilter === "ready" ? gaps.length === 0 : gaps.length > 0);
   }) : scope;
   const visibleItems = filterEvidence(searched);
+  const canLocateEvidence = evidenceFilter !== "" && visibleItems.length > 0;
   const recovery: { reason: string; label: string; reset: () => void }[] = [];
   if (!stale && query && !visibleItems.length && (!ownerId || owners.get(ownerId))) {
     if ((ownerId || followUpOnly || evidenceFilter) && filterEvidence(inOwner).length) {
@@ -381,6 +390,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           <option value="gaps">证据待补齐或核对</option>
         </select>
       </label>}
+      {canLocateEvidence && <button ref={setEvidenceLocator} type="button" className="text-btn"
+        onClick={() => evidenceReturn.current?.focus()}>定位当前复验证据结果（{visibleItems.length} 项）</button>}
       {recovery.length ? <>
         <p role="status">{recovery.map(action => action.reason).join("")}</p>
         {recovery.map(({ label, reset }) => <button key={label} type="button" className="text-btn" onClick={() => {
@@ -400,6 +411,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       </button>
     </section>}
     <TeamDependencyOverview items={items} byId={dependencyItems} stale={stale} onLocate={locateDependency} />
+    {canLocateEvidence && <button ref={setEvidenceReturn} type="button" className="text-btn"
+      onClick={() => evidenceLocator.current?.focus()}>返回复验证据筛选区</button>}
     <div className="team-task-grid">{items.map(item => {
       const current = item.reports.find(r => r.reportId === item.currentReportId);
       const verificationGaps = verificationGapsByItem.get(item) ?? null;

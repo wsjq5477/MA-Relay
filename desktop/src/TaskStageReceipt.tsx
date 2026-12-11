@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 type Span = { name: string; millis: number };
-const names = new Set(["接收到开始", "开始到终态", "接收到终态"]);
+const names = ["接收到开始", "开始到终态", "接收到终态"];
 export function stageDurationReceipt(spans: readonly Span[]): string | null {
-  const valid = spans.filter(span => names.has(span.name) && Number.isSafeInteger(span.millis) && span.millis >= 0);
+  const valid = names.flatMap(name => {
+    const [span, duplicate] = spans.filter(span => span.name === name);
+    if (!span || duplicate || !Number.isSafeInteger(span.millis) || span.millis < 0) return [];
+    return [span];
+  });
   const observed = new Set(valid.map(span => span.name));
-  if (!valid.length || observed.size !== valid.length) return null;
-  const unmeasured = [...names].filter(name => !observed.has(name));
+  if (!valid.length) return null;
+  const unmeasured = names.filter(name => !observed.has(name));
   return [
-    "已记录的阶段间隔",
+    `已记录的阶段间隔（已观测 ${valid.length} 项，未测得 ${unmeasured.length} 项）`,
     ...valid.map(span => span.name + "：" + span.millis + " 毫秒"),
     ...(unmeasured.length ? ["未测得的间隔：" + unmeasured.join("、")] : []),
     "仅根据已记录事件计算，不代表实际运行或计费时长。记录可能不完整，无法确认端点属于同一次执行尝试。",

@@ -68,7 +68,7 @@ async function checkTaskStageReceipt(browser,url){
   await jump.getByRole("button",{name:"定位开始到终态终点",exact:true}).press("Enter");
   await expect(timeline.locator('[data-timeline-seq="4"]')).toBeFocused();
   const sourceLimitation="仅根据已记录事件计算，不代表实际运行或计费时长。记录可能不完整，无法确认端点属于同一次执行尝试。";
-  const expected=["已记录的阶段间隔","接收到开始：1250 毫秒","开始到终态：61007 毫秒","接收到终态：62257 毫秒",sourceLimitation].join("\n");
+  const expected=["已记录的阶段间隔（已观测 3 项，未测得 0 项）","接收到开始：1250 毫秒","开始到终态：61007 毫秒","接收到终态：62257 毫秒",sourceLimitation].join("\n");
   const preview=spans.getByRole("button",{name:"查看可复制的阶段间隔",exact:true});
   await preview.press("Enter");
   await expect(field).toHaveValue(expected);
@@ -118,7 +118,7 @@ async function checkTaskStageReceipt(browser,url){
   await expect(spans.locator("dd")).toHaveText(["1 分 2.257 秒"]);
   await preview.press("Enter");
   await expect(field).toHaveValue([
-    "已记录的阶段间隔",
+    "已记录的阶段间隔（已观测 1 项，未测得 2 项）",
     "接收到终态：62257 毫秒",
     "未测得的间隔：接收到开始、开始到终态",
     sourceLimitation,
@@ -149,13 +149,25 @@ async function checkTaskStageReceipt(browser,url){
   await open(6);
   await spans.locator("summary").press("Enter");
   const partialExpected=[
-    "已记录的阶段间隔",
+    "已记录的阶段间隔（已观测 1 项，未测得 2 项）",
     "接收到开始：1250 毫秒",
     "未测得的间隔：开始到终态、接收到终态",
     sourceLimitation,
   ].join("\n");
   await page.evaluate(()=>{window.stageClipboardBad=false});
   await copy.press("Enter");
+  assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected,partialExpected]);
+  await page.evaluate(()=>{window.stageClipboardBad=true});
+  await copy.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(partialExpected);
+  const copyStatus=spans.getByRole("status");
+  await expect(copyStatus).toHaveText("剪贴板不可用，可以手动复制阶段间隔。");
+  Object.assign(tasks[6], {
+    events:[accepted,begun,row(3,"progress",start),terminal],status:"succeeded",lastSeq:terminal.seq,
+  });
+  await expect(field).toHaveValue(expected);
+  await expect(copyStatus).toHaveCount(0);
   assert.deepEqual(await page.evaluate(()=>window.stageCopies),[expected,partialExpected]);
   await close();
 
