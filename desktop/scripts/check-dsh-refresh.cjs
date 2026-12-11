@@ -10,12 +10,18 @@ const nodeIdentity = {
   adapter: "dsh-web",
   executable: `${serviceOrigin}/`,
 };
+const alternateIdentity = {
+  ...nodeIdentity,
+  nodeId: "synthetic-dsh-refresh-alternate",
+  name: "Synthetic DSH Web Alternate",
+  executable: `${serviceOrigin}/alternate`,
+};
 
-function makeDshRefreshNode(seed) {
+function makeDshRefreshNode(seed, identity = nodeIdentity) {
   assert.ok(seed?.machineId, "Use a preview node owned by an online mock machine");
   return {
     ...seed,
-    ...nodeIdentity,
+    ...identity,
     machineId: seed.machineId,
     online: true,
     removed: false,
@@ -33,6 +39,7 @@ async function checkDshRefresh(browser, previewOrigin) {
     viewport: { width: 800, height: 600 },
     serviceWorkers: "block",
   });
+  let targets;
   let expectedParams;
   const seen = [];
   const unexpected = [];
@@ -44,21 +51,21 @@ async function checkDshRefresh(browser, previewOrigin) {
     status: 503,
     json: { ok: false, error: { code: "FIXTURE_UNAVAILABLE", message: "Synthetic status read failure" } },
   };
-  const success = enabled => ({
+  const success = (target, enabled) => ({
     json: {
       ok: true,
       result: {
         items: [{
           connectionId: "synthetic-dsh-refresh-connection",
-          adapter: nodeIdentity.adapter,
-          executable: nodeIdentity.executable,
+          adapter: target.adapter,
+          executable: target.executable,
           origin: serviceOrigin,
           enabled,
         }],
       },
     },
   });
-  const replies = [failure, success(true), failure, success(false)];
+  const replies = [failure, true, failure, false, true];
 
   async function reject(route, reason) {
     unexpected.push(reason);
@@ -96,9 +103,8 @@ async function checkDshRefresh(browser, previewOrigin) {
           machine => machine.machineId === node.machineId && machine.online,
         ));
         assert.ok(seed, "Mock snapshot needs one online Agent and its online machine");
-        const dsh = makeDshRefreshNode(seed);
-        expectedParams = { machineId: dsh.machineId, nodeId: dsh.nodeId };
-        json.result.nodes = [dsh];
+        targets = [makeDshRefreshNode(seed), makeDshRefreshNode(seed, alternateIdentity)];
+        json.result.nodes = targets;
         return route.fulfill({response, json});
       }
       if (method !== "dsh.status") {
@@ -106,36 +112,43 @@ async function checkDshRefresh(browser, previewOrigin) {
         return route.continue();
       }
 
-      if (!isDeepStrictEqual(rpc.params, expectedParams)) {
+      const target = targets?.find(({ machineId, nodeId }) => isDeepStrictEqual(rpc.params, { machineId, nodeId }));
+      if (!target || (expectedParams && !isDeepStrictEqual(rpc.params, expectedParams))) {
         return reject(route, "dsh.status used unexpected target parameters");
       }
       if (seen.length >= armedReads) {
         return reject(route, "Unexpected extra or automatic dsh.status read");
       }
 
+      expectedParams ??= rpc.params;
       const index = seen.length;
       seen.push({ method, params: rpc.params });
       if (index === 2) await refreshGate;
-      return route.fulfill(replies[index]);
+      const reply = replies[index];
+      return route.fulfill(typeof reply === "boolean" ? success(target, reply) : reply);
     });
 
     await page.goto(preview.origin);
     const configure = page.locator(".inventory-configure");
-    await expect(configure).toHaveCount(1);
-    armedReads = 1;
-    await configure.click();
+    await expect(configure).toHaveCount(2);
 
-    const dialog = page.getByRole("dialog", { name: `${nodeIdentity.name} 配置`, exact: true });
+    const dialog = page.getByRole("dialog", { name: /^Synthetic DSH Web(?: Alternate)? 配置$/ });
     const section = dialog.locator(".settings-dsh");
-    await expect(section).toBeAttached();
 
-    for (const disclosure of await dialog.locator("details")
-      .filter({ has: page.locator(".settings-dsh") }).all()) {
-      if (await disclosure.getAttribute("open") === null) {
-        await disclosure.locator(":scope > summary").click();
+    async function openSettings(button) {
+      await button.click();
+      await expect(section).toBeAttached();
+      for (const disclosure of await dialog.locator("details")
+        .filter({ has: page.locator(".settings-dsh") }).all()) {
+        if (await disclosure.getAttribute("open") === null) {
+          await disclosure.locator(":scope > summary").click();
+        }
       }
+      await expect(section).toBeVisible();
     }
-    await expect(section).toBeVisible();
+
+    armedReads = 1;
+    await openSettings(configure.first());
 
     const address = section.getByRole("textbox", { name: "DSH 服务地址", exact: true });
     const token = section.getByLabel("DSH 连接 token", { exact: true });
@@ -180,8 +193,23 @@ async function checkDshRefresh(browser, previewOrigin) {
       ...readbackFields.map((field, index) => `${field}：${statuses[index] ?? "未选择"}`),
     ].join("\n");
 
+    const reconnectFields = [
+      "进程分离独立核对", "重连前后的请求", "重连前后的原任务", "是否观察到重复派发", "最终结果返回位置",
+    ];
+
+    async function selectReconnect(choices, labels, baseRecord = recordText()) {
+      for (const [index, field] of reconnectFields.entries()) {
+        await readbackChoice(field).selectOption(choices[index]);
+      }
+      await expect(readbackRecord).toHaveValue([
+        baseRecord,
+        "重连观察",
+        ...reconnectFields.map((field, index) => `${field}：${labels[index]}`),
+      ].join("\n"));
+    }
+
     async function expectReadbackReset(editable) {
-      for (const field of readbackFields) {
+      for (const field of [...readbackFields, ...reconnectFields]) {
         const choice = readbackChoice(field);
         if (editable) await expect(choice).toBeEnabled();
         else await expect(choice).toBeDisabled();
@@ -248,6 +276,16 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(readbackRecord).toHaveJSProperty("selectionStart", 0);
     await expect(readbackRecord).toHaveJSProperty("selectionEnd", reviewedRecord.length);
 
+    const fullReconnect = ["yes", "yes", "yes", "no", "yes"];
+    const fullLabels = ["已独立确认", "同一请求", "同一任务", "未观察到", "仅原会话"];
+    await selectReconnect(fullReconnect, fullLabels, reviewedRecord);
+    await selectReconnect(["no", "no", "no", "yes", "no"], [
+      "确认未分离", "不同请求", "不同任务", "已观察到", "其他会话有返回",
+    ], reviewedRecord);
+    await selectReconnect(["", "unknown", "no", "unknown", "no"], [
+      "未选择", "待核实", "不同任务", "待核实", "其他会话有返回",
+    ], reviewedRecord);
+
     await refreshTo(3);
     await expect(liveStatus).toHaveText("正在读取连接状态…");
     await expectHistory();
@@ -263,6 +301,18 @@ async function checkDshRefresh(browser, previewOrigin) {
       method: "dsh.status",
       params: expectedParams,
     })));
+
+    await selectReconnect(fullReconnect, fullLabels);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    const alternate = targets.find(target => target.nodeId !== expectedParams.nodeId);
+    assert.ok(alternate);
+    expectedParams = { machineId: alternate.machineId, nodeId: alternate.nodeId };
+    armedReads = 5;
+    await openSettings(configure.last());
+    await openReadbackChecklist();
+    await expectConfirmed(enabledRow, disable);
+    assert.deepEqual(seen.slice(4), [{ method: "dsh.status", params: expectedParams }]);
   } finally {
     releaseRefresh();
     await page.close();

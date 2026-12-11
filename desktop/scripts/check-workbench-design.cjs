@@ -19,6 +19,7 @@ const { checkDelegationPreflight } = require("./check-delegation-preflight.cjs")
 const { checkSshReadOnlyDetails } = require("./check-ssh-readonly-details.cjs");
 const { checkTeamDependencyEvidence } = require("./check-team-dependency-evidence.cjs");
 const { checkTeamDependencyPath } = require("./check-team-dependency-path.cjs");
+const { checkTeamStopTriage } = require("./check-team-stop-triage.cjs");
 const { checkInventoryAdapterView } = require("./check-inventory-adapter-view.cjs");
 const { checkAuditPresets } = require("./check-audit-presets.cjs");
 const { checkAuditTimeRange } = require("./check-audit-time-range.cjs");
@@ -1297,7 +1298,8 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     await checkTeamExactTask(browser, preview.url);
     await checkTeamDependencyEvidence(browser, preview.url);
     await checkTeamDependencyPath(browser, preview.url);
-    report.checks.push("Team dependency paths stop on accepted work and distinguish unresolved and cyclic current evidence");
+    await checkTeamStopTriage(browser, preview.url);
+    report.checks.push("Team dependencies and stop triage distinguish unresolved records, terminal evidence, and receipts");
     report.checks.push("Team direct prerequisites show their recorded status, absence and uncertainty in order");
     await checkInventoryAdapterView(browser, preview.url);
     await checkAgentCapabilityComparison(browser, preview.url);

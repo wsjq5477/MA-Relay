@@ -1,4 +1,5 @@
 const assert=require("node:assert/strict");
+const {createHash}=require("node:crypto");
 const {expect}=require("../node_modules/@playwright/test");
 
 async function settingsFixture(browser,url,run) {
@@ -76,13 +77,18 @@ async function checkAcpBundlePeek(browser,url){
   const partner=box.locator('input[aria-label="选择对比 ACP 源码包"]');
   const compare=box.getByRole("button",{name:"预览对比包",exact:true});
   const difference=box.getByRole("status",{name:"文件内容比较",exact:true});
-  const chooseSecond = bundle => partner.setInputFiles({
+  const first = box.getByRole("group", {name:"选择 ACP 源码包", exact:true});
+  const second = box.getByRole("group", {name:"选择对比 ACP 源码包", exact:true});
+  const revealFingerprint = slot => slot.getByRole("button", {name:"显示文件 SHA-256", exact:true});
+  const fingerprint = slot => slot.getByRole("textbox", {name:"文件 SHA-256", exact:true});
+  const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+  const chooseSecond = raw => partner.setInputFiles({
     name: "synthetic-second.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(bundle, null, 2)),
+    buffer: Buffer.from(raw),
   });
   async function useSecond(bundle) {
-    await chooseSecond(bundle);
+    await chooseSecond(JSON.stringify(bundle, null, 2));
     await compare.press("Enter");
   }
   const changedFiles = box.getByRole("list", {name:"变更文件核对",exact:true});
@@ -99,12 +105,40 @@ async function checkAcpBundlePeek(browser,url){
   });
   await expect(differencesOnly).toHaveCount(0);
   await expect(copy).toHaveCount(0);
+  const wrapped = Buffer.from(`\ufeff${valid.replace(/\n/g, "\r\n")}\r\n`, "utf8");
+  const originalDigest = sha256(Buffer.from(valid, "utf8"));
+  const wrappedDigest = sha256(wrapped);
+  assert.notEqual(originalDigest, wrappedDigest);
+  await chooseSecond(wrapped);
+  await compare.press("Enter");
+  await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
+  await expect(fingerprint(box)).toHaveCount(0);
+  await revealFingerprint(first).press("Enter");
+  await expect(fingerprint(first)).toHaveValue(originalDigest);
+  await expect(fingerprint(first)).toHaveJSProperty("readOnly", true);
+  await page.keyboard.press("Tab");
+  await expect(fingerprint(first)).toBeFocused();
+  assert.equal(await fingerprint(first).evaluate(input =>
+    input.value.slice(input.selectionStart, input.selectionEnd),
+  ), originalDigest);
+  await expect(fingerprint(second)).toHaveCount(0);
+  await revealFingerprint(second).press("Enter");
+  await expect(fingerprint(second)).toHaveValue(wrappedDigest);
+  await chooseSecond(duplicate);
+  await expect(fingerprint(second)).toHaveCount(0);
+  await compare.press("Enter");
+  await expect(second.getByRole("status")).toContainText("格式或文件清单");
+  await expect(revealFingerprint(second)).toHaveCount(0);
+  await expect(fingerprint(first)).toHaveValue(originalDigest);
   await useSecond({...value,files:{...value.files,"README.md":"other change","smoke.cjs":" \t\n"}});
   await expect(difference).toHaveText("声明版本相同。文件内容有差异：README.md、smoke.cjs。");
   await expect(checklist).toHaveCount(2);
+  await expect(fingerprint(second)).toHaveCount(0);
   await differencesOnly.press("Space");
   await expect(differencesOnly).toBeChecked();
   await expect(checklist).toHaveCount(0);
+  await expect(revealFingerprint(box)).toHaveCount(0);
+  await expect(fingerprint(box)).toHaveCount(0);
   await expect(box.getByText("fixture.acp", {exact:true})).toHaveCount(0);
   await expect(difference).toHaveText("文件内容有差异：README.md、smoke.cjs。");
   await expect(changedFiles.getByRole("listitem")).toHaveText([
@@ -128,6 +162,8 @@ async function checkAcpBundlePeek(browser,url){
   await expect(checklist).toHaveCount(0);
   await differencesOnly.press("Space");
   await expect(checklist).toHaveCount(2);
+  await expect(revealFingerprint(box)).toHaveCount(2);
+  await expect(fingerprint(box)).toHaveCount(0);
   await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
 
   await useSecond({...value,manifest:{...value.manifest,id:"fixture.other"}});
@@ -138,10 +174,6 @@ async function checkAcpBundlePeek(browser,url){
   await box.getByRole("button",{name:"清空对比包",exact:true}).press("Enter");
   await expect(difference).toHaveCount(0);
   await expect(copy).toHaveCount(0);
-  const second = box.getByRole("group", {
-    name: "选择对比 ACP 源码包",
-    exact: true,
-  });
   const pendingVersion = {
     ...value,
     manifest: { ...value.manifest, version: "1.2.4" },
@@ -168,7 +200,7 @@ async function checkAcpBundlePeek(browser,url){
 
         const held = Promise.all([result, gate]).then(([hash]) => hash);
         digests.push(held);
-        if (digests.length === 4) delete subtle.digest;
+        if (digests.length === 5) delete subtle.digest;
         return held;
       };
       window.acpComparisonGate = { digests, release };
@@ -176,7 +208,7 @@ async function checkAcpBundlePeek(browser,url){
     await useSecond(pendingVersion);
     await expect.poll(() => page.evaluate(
       () => window.acpComparisonGate.digests.length,
-    )).toBe(4);
+    )).toBe(5);
     await expect(second.getByRole("status")).toHaveText("正在读取源码包。");
     await expect(copy).toHaveCount(0);
   }
@@ -194,7 +226,12 @@ async function checkAcpBundlePeek(browser,url){
   await holdSecond();
   await useSecond(replacement);
   await expect(difference).toHaveText(replacementSummary);
+  const replacementDigest = sha256(Buffer.from(JSON.stringify(replacement, null, 2), "utf8"));
+  await expect(fingerprint(second)).toHaveCount(0);
+  await revealFingerprint(second).press("Enter");
+  await expect(fingerprint(second)).toHaveValue(replacementDigest);
   await releaseSecond();
+  await expect(fingerprint(second)).toHaveValue(replacementDigest);
   await expect(difference).toHaveText(replacementSummary);
   await expect(changedFiles.getByRole("listitem")).toHaveText([
     "smoke.cjs · 原包 13 字节 → 对比包 24 字节",
@@ -202,10 +239,11 @@ async function checkAcpBundlePeek(browser,url){
   await expect(second.getByText("1.2.5", { exact: true })).toBeVisible();
 
   await holdSecond();
-  await chooseSecond(replacement);
+  await chooseSecond(JSON.stringify(replacement, null, 2));
   await expect(second.getByRole("status")).toHaveText("已选择源码包。");
   await releaseSecond();
   await expect(second.getByRole("status")).toHaveText("已选择源码包。");
+  await expect(revealFingerprint(second)).toHaveCount(0);
   await expect(difference).toHaveCount(0);
   await expect(compare).toBeEnabled();
 
@@ -226,10 +264,14 @@ async function checkAcpBundlePeek(browser,url){
   await releaseSecond();
   await expect(difference).toHaveText(replacementSummary);
   await expect(second.getByText("1.2.5", { exact: true })).toBeVisible();
+  await revealFingerprint(second).press("Enter");
+  await expect(fingerprint(second)).toHaveValue(replacementDigest);
   await page.evaluate(()=>Object.defineProperty(crypto,"subtle",{configurable:true,value:undefined}));
   await useSecond(value);
   await expect(difference).toContainText("当前环境无法计算内容摘要");
-  await expect(box.getByRole("group",{name:"选择对比 ACP 源码包",exact:true})).toContainText("仅显示包内声明");
+  await expect(second).toContainText("仅显示包内声明");
+  await expect(revealFingerprint(second)).toHaveCount(0);
+  await expect(fingerprint(second)).toHaveCount(0);
   const unknown = "adapter.cjs unknown\nlaunch.example.json unknown\nREADME.md unknown\nsmoke.cjs unknown\n仅比较已读取的文件内容，不验证来源或安装。";
   assert.deepEqual(await clipboardWrites(), [mixed]);
   await copy.press("Enter");

@@ -83,7 +83,29 @@ export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" 
   return typeof bundle === "string" ? "incompatible" : bundle?.overview ?? null;
 }
 
-type SlotState = Overview | "invalid" | "oversize" | CompatibilityIssue | null;
+type SlotState = { overview: Overview; fileDigest: string | null }
+  | "invalid" | "oversize" | CompatibilityIssue | null;
+
+async function sha256(bytes: BufferSource): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function BundleFileFingerprint({ digest }: { digest: string }) {
+  const [revealed, setRevealed] = useState(false);
+  return <>
+    <button type="button" className="btn small" aria-expanded={revealed}
+      onClick={() => setRevealed(value => !value)}>
+      {revealed ? "隐藏文件 SHA-256" : "显示文件 SHA-256"}
+    </button>
+    {revealed && <>
+      <p>按所选文件的原始字节计算，仅用于核对交付文件。包内文件按内容比较。来源与数字签名须另行核验。</p>
+      <textarea aria-label="文件 SHA-256" readOnly rows={2} value={digest}
+        style={{ boxSizing: "border-box", width: "100%", overflowWrap: "anywhere" }}
+        onFocus={event => event.currentTarget.select()} />
+    </>}
+  </>;
+}
 
 function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
   label: string;
@@ -122,21 +144,19 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
 
       setBusy(true);
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        const source = await file.arrayBuffer();
         if (!isCurrent()) return;
-        const bundle = parseAcpBundle(bytes);
+        const bundle = parseAcpBundle(new Uint8Array(source));
         if (!bundle || typeof bundle === "string") {
           setState(bundle ?? "invalid");
           return;
         }
-        const digests = await Promise.all(bundle.contents.map(async entry => {
-          const bytes = new Uint8Array(entry.length);
-          bytes.set(entry);
-          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-          return Array.from(digest, x => x.toString(16).padStart(2,"0")).join("");
-        })).catch(() => null);
+        const [digests, fileDigest] = await Promise.all([
+          Promise.all(bundle.contents.map(entry => sha256(new Uint8Array(entry)))).catch(() => null),
+          sha256(source).catch(() => null),
+        ]);
         if (!isCurrent()) return;
-        setState(bundle.overview);
+        setState({ overview: bundle.overview, fileDigest });
         onResult({overview:bundle.overview,digests});
       } catch {
         if (isCurrent()) setState("invalid");
@@ -164,14 +184,15 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
       : typeof state === "string" ? <p role="status">{compatibilityStatus[state]}</p>
       : state ? !hideOverview && <>
         <p role="status">仅显示包内声明，来源未验证。</p>
-        <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
+        <dl><dt>插件标识</dt><dd>{state.overview.id}</dd><dt>版本</dt><dd>{state.overview.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
         <ul aria-label="源码包核对清单">
-          {state.files.map(({ name, bytes, missingContent }) =>
+          {state.overview.files.map(({ name, bytes, missingContent }) =>
             <li key={name}>
               {name} · {bytes} 字节{missingContent ? "（缺少内容）" : ""}
               {" · "}{missingContent ? "请向提供方索取完整文件。" : reviewSteps[name]}
             </li>)}
         </ul>
+        {state.fileDigest && <BundleFileFingerprint digest={state.fileDigest} />}
       </> : file && <p role="status">已选择源码包。</p>}
   </div>;
 }

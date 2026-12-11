@@ -50,6 +50,7 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
   const historyOwner = useRef<{ inFlight: boolean } | null>(null);
   const [draftOwner, setDraftOwner] = useState<typeof historyOwner.current>(null);
   const selected = useRef(runId), alive = useRef(true), refreshing = useRef(false), lock = useRef(false);
+  const attemptHeadings = useRef(new Map<string, HTMLHeadingElement>());
   const setupHeading = useRef<HTMLHeadingElement>(null);
   const focusSetupHeading = useRef(false);
   const key = 'agentbridge.team.pending.' + directory;
@@ -316,7 +317,8 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
           && data.runs.filter(run => run.runId === runId).length === 1 && <TeamHandoffDraft
             key={handoffDraftScope(directory, runId)} scope={handoffDraftScope(directory, runId)}
             verified={!snapshotReadFailed && !workReadFailed} />}
-        <TeamStopStatus context={context}/>
+        {historyContext && <TeamStopStatus context={historyContext} name={name} stale={snapshotReadFailed || workReadFailed}
+          onFocusAttempt={attemptId => attemptHeadings.current.get(attemptId)?.focus()} />}
         <TeamMaterials key={JSON.stringify([directory, runId, 'materials'])} runId={runId}
           workContext={!snapshotReadFailed && !workReadFailed && context.run.runId === runId ? context : undefined}/>
         <TeamContextReceipts key={JSON.stringify([directory,runId,'context-receipts'])} runId={runId}/>
@@ -346,7 +348,10 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
           </section>
           <section className="team-card"><div className="team-row"><h2>共享工作文档</h2>{!settingsOnly&&<button className="btn small" disabled={disabled || !active} onClick={() => editDocument(null)}>新建共享文档</button>}</div>{context.documents.map(d => <article className="team-document" key={d.documentId}><h3>{d.title} <small>第 {d.revision} 版</small></h3><pre>{d.content}</pre><small>维护者：{name(d.ownerId)} · 授权编辑：{d.editorIds.map(name).join('、') || '仅维护者及你'}</small><div className="team-actions"><button className="text-btn" disabled={disabled || !active} onClick={() => editDocument(d)}>{settingsOnly?'配置编辑权限':'编辑文档'}</button><details><summary>修订历史</summary>{d.history.map(v => <div key={v.revision}><strong>第 {v.revision} 版 · {name(v.authorId)}</strong><pre>{v.content}</pre></div>)}</details></div></article>)}{!context.documents.length && <p>保存方案、接口共识或执行报告，成员可读取获准的公共材料。</p>}</section>
         </div>
-        <section className="team-card"><h2>{settingsOnly?'原执行与结果审计':'手动执行与原结果'}</h2><p className="team-meta">{settingsOnly?'此处只读取原执行；请生成成员工作 MCP 配置，在原生 Agent 会话内接手、报告与验收。':'已接入原生节点可以在这里执行一轮，成员会收到本次工作的小队工具。外部 MCP 智能体请配置接入后，从其自身入口开始工作。任务板中的“手动执行此任务”会绑定具体任务；这里的独立一轮可用于主智能体协调，不直接改变任务状态。'}</p>{!settingsOnly&&<form className="team-execute" onSubmit={e => { const p = form(e); void act('team.execute', { ...p, runId }); }}><label>执行成员<select aria-label="执行成员" name="agentId" required defaultValue=""><option value="" disabled>选择原生成员</option>{manualMembers.map(a => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}</select></label><label>本轮需求<textarea aria-label="本轮需求" name="message" required rows={3} maxLength={16000}/></label><button className="btn primary" disabled={disabled || !active || context.run.paused || manualMembers.length === 0}>执行这一轮</button></form>}{context.attempts.map(a => <article className="team-attempt" key={a.attemptId}><h3>{name(a.agentId)} · {status[a.state] || '待核对'}</h3>{a.continuationError && <p className="notice-banner team-binding-warning" role="status">会话身份异常，当前记录不能作为可信验收依据。</p>}<pre>{a.message}</pre>{a.waiting && <p role="status">{a.state === 'unknown' ? '上次观察到' : '需要用户处理'}原生{a.waiting.kind === 'permission' ? '权限' : '输入'}等待（{a.waiting.requestCount} 项）。请到对应节点的原任务处理，当前未批准或重新执行。</p>}{a.stop && <p role="status">{cancellationLabel[a.stop.state] || '停止操作待核对'}</p>}
+        <section className="team-card"><h2>{settingsOnly?'原执行与结果审计':'手动执行与原结果'}</h2><p className="team-meta">{settingsOnly?'此处只读取原执行；请生成成员工作 MCP 配置，在原生 Agent 会话内接手、报告与验收。':'已接入原生节点可以在这里执行一轮，成员会收到本次工作的小队工具。外部 MCP 智能体请配置接入后，从其自身入口开始工作。任务板中的“手动执行此任务”会绑定具体任务；这里的独立一轮可用于主智能体协调，不直接改变任务状态。'}</p>{!settingsOnly&&<form className="team-execute" onSubmit={e => { const p = form(e); void act('team.execute', { ...p, runId }); }}><label>执行成员<select aria-label="执行成员" name="agentId" required defaultValue=""><option value="" disabled>选择原生成员</option>{manualMembers.map(a => <option key={a.agentId} value={a.agentId}>{a.name}</option>)}</select></label><label>本轮需求<textarea aria-label="本轮需求" name="message" required rows={3} maxLength={16000}/></label><button className="btn primary" disabled={disabled || !active || context.run.paused || manualMembers.length === 0}>执行这一轮</button></form>}{context.attempts.map(a => <article className="team-attempt" key={a.attemptId}><h3 tabIndex={a.stop && a.runId === runId ? -1 : undefined} ref={a.stop && a.runId === runId ? heading => {
+  if (heading) attemptHeadings.current.set(a.attemptId, heading);
+  else attemptHeadings.current.delete(a.attemptId);
+} : undefined}>{name(a.agentId)} · {status[a.state] || '待核对'}</h3>{a.continuationError && <p className="notice-banner team-binding-warning" role="status">会话身份异常，当前记录不能作为可信验收依据。</p>}<pre>{a.message}</pre>{a.waiting && <p role="status">{a.state === 'unknown' ? '上次观察到' : '需要用户处理'}原生{a.waiting.kind === 'permission' ? '权限' : '输入'}等待（{a.waiting.requestCount} 项）。请到对应节点的原任务处理，当前未批准或重新执行。</p>}{a.stop && <p role="status">{cancellationLabel[a.stop.state] || '停止操作待核对'}</p>}
 {a.runId === runId && context.run.runId === runId && onOpenOriginalTask && findOriginalTask?.(a) && (
   <button type="button" className="btn small" onClick={() => {
     const task = findOriginalTask(a);

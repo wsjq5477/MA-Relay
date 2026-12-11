@@ -23,13 +23,30 @@ const readbackOptions=[
 ] as const;
 type ReadbackField=typeof readbackFields[number];
 type ReadbackStatus=typeof readbackOptions[number][0];
+const reconnectFields=[
+ ['进程分离独立核对','已独立确认','确认未分离'],
+ ['重连前后的请求','同一请求','不同请求'],
+ ['重连前后的原任务','同一任务','不同任务'],
+ ['是否观察到重复派发','已观察到','未观察到'],
+ ['最终结果返回位置','仅原会话','其他会话有返回'],
+] as const;
+const reconnectOptions=['','yes','no','unknown'] as const;
+type ReconnectField=typeof reconnectFields[number][0];
+type ReconnectStatus=typeof reconnectOptions[number];
 
 function ReadbackRecord({editable}:{editable:boolean}){
  const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
+ const [reconnect,setReconnect]=useState<Partial<Record<ReconnectField,ReconnectStatus>>>({});
+ const observations=reconnectFields.map(([field,yes,no])=>({
+  field,labels:{'':'未选择',yes,no,unknown:'待核实'},status:reconnect[field]??'',
+ }));
+ const hasReconnect=observations.some(({status})=>status!=='');
  const record=['DSH 原会话读回记录',...readbackFields.map(field=>{
   const selected=readbackOptions.find(([value])=>value===statuses[field]);
   return `${field}：${selected?.[1]??'未选择'}`;
- })].join('\n');
+ }),
+  ...(hasReconnect?['重连观察',...observations.map(({field,labels,status})=>`${field}：${labels[status]}`)]:[]),
+ ].join('\n');
  return <>
   <p className="settings-footnote">{editable?'选择核对结果后，可复制本地记录。':'连接确认后可选择核对结果。'}</p>
   {readbackFields.map(field=><label className="settings-row" key={field}>{field}
@@ -41,9 +58,21 @@ function ReadbackRecord({editable}:{editable:boolean}){
     {readbackOptions.map(([value,label])=><option key={value} value={value}>{label}</option>)}
    </select>
   </label>)}
+  <fieldset disabled={!editable}>
+   <legend>重连观察（可选）</legend>
+   <p className="settings-footnote">用原请求和原任务的标识核对重连前后，只记录观察结果。</p>
+   {observations.map(({field,labels,status})=><label className="settings-row" key={field}>{field}
+    <select value={status} onChange={event=>{
+     const selected=reconnectOptions.find(value=>value===event.target.value);
+     setReconnect(previous=>({...previous,[field]:selected??''}));
+    }}>
+     {reconnectOptions.map(value=><option key={value} value={value}>{labels[value]}</option>)}
+    </select>
+   </label>)}
+  </fieldset>
   <label>
    本地读回记录
-   <textarea readOnly rows={8} value={record} style={{display:'block',width:'100%'}}/>
+   <textarea readOnly rows={hasReconnect?14:8} value={record} style={{display:'block',width:'100%'}}/>
   </label>
  </>;
 }
