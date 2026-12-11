@@ -270,7 +270,11 @@ async function checkWorkflowRecipePreview(browser,url){
 
   const input=box.getByRole("textbox",{name:"旧版 JSON",exact:true});
   const next=box.getByRole("textbox",{name:"新版 JSON",exact:true});
-  const paste=(raw,target=input)=>target.evaluate((el,text)=>{const dt=new DataTransfer();dt.setData("text/plain",text);el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));},raw);
+  const paste = async (raw, target = input) => {
+    const side = target === input ? "旧版" : "新版";
+    await target.fill(raw);
+    await box.getByRole("button", {name:`预览${side} JSON`,exact:true}).press("Enter");
+  };
   const valid=JSON.stringify(value);
   await paste(valid);
   await expect(box.getByRole("status")).toContainText("结构已预览");
@@ -818,29 +822,65 @@ async function checkWorkflowFilePreview(browser,url) {
     const original=File.prototype.arrayBuffer;
     File.prototype.arrayBuffer=function(){
       if(this.name!=="OLD-PENDING.json")return original.call(this);
-      return new Promise((resolve,reject)=>{
-        window.releaseWorkflowFixture=()=>original.call(this).then(resolve,reject);
-      });
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const read = gate.then(() => original.call(this));
+      window.workflowPreviewFileGate = { release, read };
+      return read;
     };
   });
-  const valid={schemaVersion:1,id:"file-fixture",name:"PRIVATE-WORKFLOW",version:"1",
+  const valid={schemaVersion:1,id:"file-fixture",name:"PRIVATE-WORKFLOW中",version:"1",
     inputs:[],roles:[{id:"runner",name:"PRIVATE-ROLE",binding:"team"}],
     steps:[{id:"run",name:"PRIVATE-STEP",role:"runner",prompt:"PRIVATE-PROMPT",output:"text"}]};
+  const json = JSON.stringify(valid);
+  const atLimit = json + " ".repeat(64 * 1024 - Buffer.byteLength(json));
   const box=page.getByRole("region",{name:"工作流离线预览",exact:true});
   await page.getByText("预览工作流定义",{exact:true}).press("Enter");
   const old=box.getByRole("group",{name:"旧版",exact:true}), next=box.getByRole("group",{name:"新版",exact:true});
   const input=old.getByRole("textbox",{name:"旧版 JSON",exact:true});
-  await old.locator("input[type=file]").setInputFiles({name:"OLD-PENDING.json",mimeType:"application/json",buffer:Buffer.from("invalid delayed")});
-  await expect(old.getByRole("status")).toHaveText("正在读取旧版。");
-  await next.locator("input[type=file]").setInputFiles({name:"NEW-PRIVATE.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(valid))});
-  await expect(next.getByRole("status")).toContainText("结构已预览");
-  await input.evaluate((el,text)=>{const dt=new DataTransfer();dt.setData("text/plain",text);el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));},JSON.stringify(valid));
+  const preview = old.getByRole("button", {name:"预览旧版 JSON",exact:true});
+  const oldStatus = old.getByRole("status");
+  const nextStatus = next.getByRole("status");
   const diff=box.getByRole("status",{name:"结构差异",exact:true});
+  await old.locator("input[type=file]").setInputFiles({name:"OLD-PENDING.json",mimeType:"application/json",buffer:Buffer.from("invalid delayed")});
+  await expect(oldStatus).toHaveText("正在读取旧版。");
+  await next.locator("input[type=file]").setInputFiles({name:"NEW-PRIVATE.json",mimeType:"application/json",buffer:Buffer.from(atLimit)});
+  await expect(nextStatus).toHaveText("新版结构已预览，未验证可运行性。");
+  await input.fill(atLimit);
+  await expect(input).toHaveValue(atLimit);
+  await expect(oldStatus).toHaveText("正在读取旧版。");
+  await expect(diff).toHaveCount(0);
+  await input.press("Tab");
+  await expect(preview).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(diff).toContainText("所比较的步骤结构一致");
-  await page.evaluate(async()=>{window.releaseWorkflowFixture();await new Promise(resolve=>setTimeout(resolve,100));});
+  await expect(input).toHaveValue("");
+  await page.evaluate(async () => {
+    const { release, read } = window.workflowPreviewFileGate;
+    release();
+    await read;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    delete window.workflowPreviewFileGate;
+  });
   await expect(diff).toContainText("所比较的步骤结构一致");
-  await expect(old.getByRole("status")).toContainText("结构已预览");
+  await expect(oldStatus).toHaveText("旧版结构已预览，未验证可运行性。");
   await expect(box).not.toContainText(/PRIVATE-|OLD-PENDING|invalid delayed/);
+
+  const tooDeep = `${json.slice(0, -1)},"extra":${"[".repeat(16)}0${"]".repeat(16)}}`;
+  for (const [source, message] of [
+    ["invalid pasted", "旧版无法预览：JSON 格式或定义结构无效。"],
+    [`${atLimit} `, "旧版 JSON 超过 64 KiB。"],
+    [tooDeep, "旧版无法预览：JSON 格式或定义结构无效。"],
+  ]) {
+    await input.fill(source);
+    await preview.press("Space");
+    await expect(oldStatus).toHaveText(message);
+    await expect(old.locator("dl")).toHaveCount(0);
+    await expect(diff).toHaveCount(0);
+    await expect(nextStatus).toHaveText("新版结构已预览，未验证可运行性。");
+    await expect(next.locator("dd").last()).toHaveText("文本");
+    await expect(input).toHaveValue("");
+  }
  });
 }
 async function checkWorkflowDraftPanePreview(browser, url) {

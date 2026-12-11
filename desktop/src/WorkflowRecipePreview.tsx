@@ -9,6 +9,7 @@ import {
   type WorkflowRecipeInvalidReason,
 } from "./workflow-recipe-preview";
 
+const maxRecipeBytes = 64 * 1024;
 const outputNames = { text: "文本", commit: "Git 提交", artifact: "产物与 SHA-256", "artifact-check": "核对前序产物" } as const;
 const bindingNames = { invoker: "调用方", team: "小队" } as const;
 const sides = ["旧版", "新版"] as const;
@@ -335,6 +336,7 @@ function resultOf(pane: Pane) {
 export default function WorkflowRecipePreview() {
   const generations = useRef<Record<Side, number>>({ 旧版: 0, 新版: 0 });
   const pickers = useRef<Record<Side, HTMLInputElement | null>>({ 旧版: null, 新版: null });
+  const pastedInputs = useRef<Record<Side, HTMLTextAreaElement | null>>({ 旧版: null, 新版: null });
   const draftStart = useRef<HTMLElement>(null);
   const [showExample, setShowExample] = useState(false);
   const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number; starter?: StarterKind }>>({
@@ -359,13 +361,28 @@ export default function WorkflowRecipePreview() {
     setPanes(current => ({ ...current, [side]: { pane, revision, starter } }));
     return revision;
   }
+  function previewPastedJson(side: Side) {
+    const input = pastedInputs.current[side];
+    if (!input) return;
+    const source = input.value;
+    input.value = "";
+    if (source.length > maxRecipeBytes || new TextEncoder().encode(source).byteLength > maxRecipeBytes) {
+      setPane(side, "oversize");
+      return;
+    }
+    try {
+      setPane(side, previewWorkflowRecipe(source));
+    } catch (error) {
+      setPane(side, invalidPane(error));
+    }
+  }
   async function openFile(side: Side, picker: HTMLInputElement, file: File) {
-    if (file.size > 64 * 1024) { setPane(side, "oversize"); return; }
+    if (file.size > maxRecipeBytes) { setPane(side, "oversize"); return; }
     const revision = setPane(side, "reading");
     try {
       const bytes = await file.arrayBuffer();
       if (!picker.isConnected || generations.current[side] !== revision) return;
-      if (bytes.byteLength > 64 * 1024) { setPane(side, "oversize", revision); return; }
+      if (bytes.byteLength > maxRecipeBytes) { setPane(side, "oversize", revision); return; }
       const decoder = new TextDecoder("utf-8", { fatal: true });
       let source: string;
       try {
@@ -407,22 +424,18 @@ export default function WorkflowRecipePreview() {
       <WorkflowDraftBuilder result={draftResult} onResultChange={updateDraftResult} />
     </section>
     <section aria-label="工作流离线预览">
-      <p>每栏可粘贴 JSON 或选择本地 JSON 文件（最多 64 KiB）。两栏都有预览时可比较步骤与选项列表。不保存原文，不导入或执行。</p>
+      <p>每栏可粘贴 JSON 后点击预览，或选择本地 JSON 文件（每栏最多 64 KiB）。两栏都有预览时可比较步骤与选项列表。不保存原文，不导入或执行。</p>
       {sides.map(side => {
         const { pane, revision, starter } = panes[side];
         const result = resultOf(pane);
         return <fieldset key={side} style={{ minInlineSize: 0 }}>
           <legend>{side}</legend>
-          <label>{side} JSON<textarea rows={2} value="" spellCheck={false}
-            placeholder="按 Ctrl+V 粘贴" onChange={() => {}}
-            onPaste={event => {
-              event.preventDefault();
-              try {
-                setPane(side, previewWorkflowRecipe(event.clipboardData.getData("text/plain")));
-              } catch (error) {
-                setPane(side, invalidPane(error));
-              }
-            }}/></label>
+          <label>{side} JSON<textarea rows={2} spellCheck={false} autoComplete="off"
+            style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }}
+            ref={element => { pastedInputs.current[side] = element; }}/></label>
+          <button className="btn small" type="button" onClick={() => previewPastedJson(side)}>
+            预览{side} JSON
+          </button>
           <input hidden type="file" accept=".json,application/json"
             ref={element => { pickers.current[side] = element; }}
             onChange={event => {
@@ -473,7 +486,7 @@ export default function WorkflowRecipePreview() {
             onClick={() => setPane(side, null)}>清空{side}</button>}
           {pane && <p role="status">{
             pane === "reading" ? `正在读取${side}。`
-              : pane === "oversize" ? `${side}文件超过 64 KiB。`
+              : pane === "oversize" ? `${side} JSON 超过 64 KiB。`
               : typeof pane === "string" ? `${side}无法预览：${pane === 'invalid' ? '无法读取文件或解析定义。' : errorLabels[pane]}`
               : `${side}结构已预览，未验证可运行性。`
           }</p>}

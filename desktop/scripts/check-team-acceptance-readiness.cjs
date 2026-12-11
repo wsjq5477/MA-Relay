@@ -40,6 +40,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       {...item("dependency-unavailable","前置不可定位","waiting"),dependsOn:["dependency-completed","dependency-missing"]},
     ],
     "evidence-ready":[delivery,verification],
+    "evidence-completed":[delivery,{...verification,state:"completed"}],
     "evidence-filter":[delivery,verification,{
       ...verification,workItemId:"evidence-needs-review",title:`补核 ${verification.workItemId}`,
       round:2,currentReportId:nextReport.reportId,reports:[verificationReport,nextReport],
@@ -126,6 +127,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     const deliveryRow=board.getByRole("article",{name:"任务：原交付",exact:true});
 
     const gaps=board.getByRole("list",{name:"当前复验证据缺项",exact:true});
+    const breakdown=status.getByText(/^交付任务已验收 /);
 
     series="evidence-ready";
     await refresh.press("Enter");
@@ -133,6 +135,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     await expect(candidate).toHaveCount(0);
     await expect(gaps).toHaveCount(0);
     await expect(deliveryRow).toHaveCount(0);
+    await expect(breakdown).toHaveText("交付任务已验收 1 / 1 · 独立复验任务已验收 0 / 1");
     await expect(locateArtifact).toHaveCount(0);
     await followUp.uncheck();
     await search.fill(verification.workItemId);
@@ -173,6 +176,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
       await expect(ready).toHaveCount(0);
       await expect(locateArtifact).toHaveCount(0);
       await expect(gaps.getByRole("listitem")).toHaveText(reasons);
+      if(fixture==="evidence-duplicate-source") await expect(breakdown).toHaveCount(0);
     }
 
     series="evidence-pending";
@@ -250,6 +254,7 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     series="stale";
     await refresh.evaluate(button=>button.click());
     await expect(status).toContainText("无法确认最新验收进度");
+    await expect(breakdown).toHaveCount(0);
     await expect(evidenceFilter).toHaveCount(0);
     await expect(search).toBeFocused();
     await expect(dependencyRow).toBeVisible();
@@ -266,6 +271,10 @@ async function checkTeamAcceptanceReadiness(browser,url) {
     series="all";
     await refresh.press("Enter");
     await expect(status).toContainText("所有任务均已验收，仍需人工核对总工作完成标准。");
+    await expect(status.getByText("当前工作没有独立复验任务",{exact:true})).toBeVisible();
+    series="evidence-completed";
+    await refresh.press("Enter");
+    await expect(breakdown).toHaveText("交付任务已验收 1 / 1 · 独立复验任务已验收 1 / 1");
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

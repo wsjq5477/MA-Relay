@@ -215,6 +215,9 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
   </section>;
   const historyContext = context?.run.runId === runId ? context : null;
   const tail = historyContext?.messages;
+  const lastHistorySequence = useMemo(() => allMessages?.reduce((last, row) => Math.max(last, row.seq), 0) ?? 0, [allMessages]);
+  const incompleteMessageRange = historyContext?.hasOlderMessages && (allMessages === null ||
+    !historyContext.messages.some(row => row.runId === runId && row.seq <= lastHistorySequence + 1));
   const visibleMessages = useMemo(() => {
     if (!tail) return [];
     if (allMessages === null) return tail;
@@ -350,22 +353,27 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
     if (task) onOpenOriginalTask(task);
   }}>查看原任务</button>
 )}
-{a.runId === runId && context.run.runId === runId && !attemptMessages.get(a.attemptId)?.length && (
-  <p className="team-meta">已读取的群消息中暂无本轮关联消息。</p>
-)}
-{a.runId === runId && context.run.runId === runId && (attemptMessages.get(a.attemptId)?.length ?? 0) > 0 && (
-  <details key={JSON.stringify([directory, runId, a.attemptId])} className="team-attempt-messages">
-    <summary>本次执行的群消息 · {attemptMessages.get(a.attemptId)?.length} 条</summary>
-    <p className="team-meta">仅显示当前已读取且明确关联到本轮的消息。</p>
-    <ol>
-      {attemptMessages.get(a.attemptId)?.map(message => (
-        <li key={message.messageId}>
-          <div className="team-row"><strong>{name(message.senderId)}</strong><time>{time(message.createdAt)}</time></div>
-          <pre>{message.content}</pre>
-        </li>
-      ))}
-    </ol>
-  </details>
+{a.runId === runId && historyContext && draftOwner && draftOwner === historyOwner.current && (
+  <>
+    {incompleteMessageRange && (
+      <p className="team-meta">当前读取范围可能有缺口，无法确认本轮是否还有关联消息。</p>
+    )}
+    {attemptMessages.get(a.attemptId)?.length ? (
+      <details key={JSON.stringify([directory, runId, a.attemptId])} className="team-attempt-messages">
+        <summary>本轮已读取的关联群消息 · {attemptMessages.get(a.attemptId)?.length} 条</summary>
+        <ol>
+          {attemptMessages.get(a.attemptId)?.map(message => (
+            <li key={message.messageId}>
+              <div className="team-row"><strong>{name(message.senderId)}</strong><time>{time(message.createdAt)}</time></div>
+              <pre>{message.content}</pre>
+            </li>
+          ))}
+        </ol>
+      </details>
+    ) : (
+      <p className="team-meta">本轮已读取的关联群消息 · 0 条</p>
+    )}
+  </>
 )}{a.result && <pre>{a.result}</pre>}{a.error && <p role="status">{a.error.message}</p>}</article>)}</section>
       </>}
     </>}

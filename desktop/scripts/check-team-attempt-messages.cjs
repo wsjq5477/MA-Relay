@@ -35,12 +35,15 @@ async function checkTeamAttemptMessages(browser,url){
       {...attempt(r),state:"failed",waiting:undefined},
       {attemptId:nextId,runId:r,agentId:member.agentId,nodeId:"synthetic-n",requestId:"req-808",message:"下一轮合成执行",state:"running"},
      ]:[attempt(r)];
-     const tail=messages.filter(m=>!moved||m.attemptId!==id);
+     const tail=moved?[msg(r,12,r+" 新近无关联消息")]:messages;
      tail.push(msg(other,7,"其他工作同 ID",moved?nextId:id));
      result={run:run(r),members:[member],documents:[],messages:tail,hasOlderMessages:true,deliveries:[],attempts,workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
     }else if(r==="A"&&params.after===0){
      historyReads++;
-     result={items:[msg(r,1,"A 上轮历史消息",id),...messages],cursor:8,hasMore:false};
+     result={items:[msg(r,1,"A 上轮历史消息",id)],cursor:1,hasMore:true};
+    }else if(r==="A"&&params.after===1){
+     historyReads++;
+     result={items:messages,cursor:8,hasMore:false};
     }
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
@@ -52,10 +55,13 @@ async function checkTeamAttemptMessages(browser,url){
   const card=team.locator(".team-attempt").filter({has:page.getByText("本轮合成执行",{exact:true})});
   const links=card.locator(".team-attempt-messages");
   const shown=links.locator("li pre");
+  const incomplete="当前读取范围可能有缺口，无法确认本轮是否还有关联消息。";
   await picker.selectOption("A");
   await expect(card.getByText(/原生权限等待/)).toBeVisible();
   await expect(card.getByText(/会话身份异常/)).toBeVisible();
   await expect(links.locator("summary")).toBeVisible();
+  await expect(links.locator("summary")).toHaveText("本轮已读取的关联群消息 · 2 条");
+  await expect(card.getByText(incomplete,{exact:true})).toBeVisible();
   await expect(shown.first()).not.toBeVisible();
   const before=remoteReads.length;
   await links.locator("summary").press("Enter");
@@ -65,23 +71,29 @@ async function checkTeamAttemptMessages(browser,url){
   assert.ok(await links.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   if(process.env.TEAM_ATTEMPT_SCREENSHOT)await links.screenshot({path:process.env.TEAM_ATTEMPT_SCREENSHOT});
   assert.ok(remoteReads.slice(before).every(x=>x==="A"));
+  assert.equal(historyReads,0);
   await team.getByRole("button",{name:"读取更早消息",exact:true}).click();
   const previousEvidence=["A 上轮历史消息","A 发送通知","A 等待提醒"];
   await expect(shown).toHaveText(previousEvidence);
+  await expect(links.locator("summary")).toHaveText("本轮已读取的关联群消息 · 3 条");
+  await expect(card.getByText(incomplete,{exact:true})).toHaveCount(0);
   advanced=true;
   const current=team.locator(".team-attempt").filter({has:page.getByText("下一轮合成执行",{exact:true})});
-  await expect(current.getByText("已读取的群消息中暂无本轮关联消息。",{exact:true})).toBeVisible({timeout:10000});
+  await expect(current.getByText("本轮已读取的关联群消息 · 0 条",{exact:true})).toBeVisible({timeout:10000});
+  await expect(current.getByText(incomplete,{exact:true})).toBeVisible();
   await expect(current.locator(".team-attempt-messages")).toHaveCount(0);
+  await expect(links.locator("summary")).toHaveText("本轮已读取的关联群消息 · 3 条");
   await expect(shown).toHaveText(previousEvidence);
   await expect(shown.first()).toBeVisible();
   await picker.selectOption("B");
   await expect(team.getByRole("button",{name:"读取更早消息",exact:true})).toBeVisible();
   await expect(links.locator("summary")).toBeVisible();
+  await expect(links.locator("summary")).toHaveText("本轮已读取的关联群消息 · 2 条");
   await expect(shown.first()).not.toBeVisible();
   await links.locator("summary").press("Enter");
   await expect(shown).toHaveText(["B 发送通知","B 等待提醒"]);
   await expect(shown.first()).toBeVisible();
-  assert.equal(historyReads,1);
+  assert.equal(historyReads,2);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

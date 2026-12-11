@@ -305,6 +305,10 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
 
   const jumpAction = currentJump ? dependencyJumpAction(currentJump) : null;
   const acceptanceReceipt = !stale ? teamAcceptanceReceipt(context) : null;
+  const verificationItems = acceptanceReceipt && items.every(item => item.kind === "delivery" || item.kind === "verification")
+    ? items.filter(item => item.kind === "verification")
+    : null;
+  const verificationAccepted = verificationItems?.filter(item => item.state === "completed").length ?? 0;
   const grant = context.handoffGrants.find(g => g.fromTaskId === fromId && g.toTaskId === toId);
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
   const form = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
@@ -323,6 +327,11 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         {policyOnly && <p>此处只查看任务验收记录。</p>}
         {acceptanceReceipt ? <TeamAcceptanceReceipt key={JSON.stringify([runId, acceptanceReceipt])} text={acceptanceReceipt} />
           : <p className="team-meta">任务标识、状态或验收记录未核对，暂不能复制验收摘要。</p>}
+        {verificationItems && items.length > 0 && <p className="team-meta">
+          {verificationItems.length === 0 ? "当前工作没有独立复验任务" :
+            `交付任务已验收 ${accepted - verificationAccepted} / ${items.length - verificationItems.length}` +
+            ` · 独立复验任务已验收 ${verificationAccepted} / ${verificationItems.length}`}
+        </p>}
         {items.length > 0 && accepted !== items.length && <ul>{Object.entries(states).map(([id, label]) => {
           const count = stateCounts.get(id);
           return id !== "completed" && count ? <li key={id}>{label} {count} 项</li> : null;
