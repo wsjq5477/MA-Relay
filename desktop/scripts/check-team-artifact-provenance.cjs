@@ -16,7 +16,7 @@ async function checkTeamArtifactProvenance(browser,url) {
   const items=[item("origin-a",[old,newest,sameMetadata],newest.reportId),item("origin-b",[other],other.reportId)];
   const art=(artifactId,workItemId,version,reference)=>({artifactId,workItemId,version,reference,access:"reference-not-checked"});
   const artifacts=[art("mat-a1","origin-a","v1",ref1),art("mat-a2","origin-a","v2","E:/only-synthetic/wrong-reference.zip"),art("unknown-art","missing-item","v3","E:/only-synthetic/missing.zip")];
-  let stale=false,materialReads=0;
+  let stale=false,materialReads=0,workItems=items;
   const unexpected=[],errors=[];
   try{
     page.on("pageerror",e=>errors.push(e.message));
@@ -30,11 +30,12 @@ async function checkTeamArtifactProvenance(browser,url) {
       if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
       if(method==="team.refresh"&&params.runId===run.runId){
         if(stale)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
-        result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:items,handoffGrants:[],handoffs:[],acceptance:null};
+        result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems,handoffGrants:[],handoffs:[],acceptance:null};
       }
       if(method==="team.materials"&&params.runId===run.runId){
         materialReads++;
-        result={schema:1,readOnly:true,snapshotId:"fixture-index",markdown:"# only synthetic",run:{runId:run.runId,name:run.name,state:run.state},documents:{items:[],total:0,hasMore:false,next:null},artifacts};
+        const indexedArtifacts=materialReads===1?artifacts:[artifacts[1],artifacts[0],artifacts[2]];
+        result={schema:1,readOnly:true,snapshotId:"fixture-index",markdown:"# only synthetic",run:{runId:run.runId,name:run.name,state:run.state},documents:{items:[],total:0,hasMore:false,next:null},artifacts:indexedArtifacts};
       }
       if(result!==undefined)return route.fulfill({json:{ok:true,result}});
       unexpected.push(method);return route.abort();
@@ -67,9 +68,9 @@ async function checkTeamArtifactProvenance(browser,url) {
     await expect(mismatch).toContainText("当前记录无法确认产出报告。");
     await expect(refs.nth(2)).toContainText("当前记录无法确认关联任务。");
     await exact.getByText("对比此任务的产物版本",{exact:true}).press("Enter");
-    const comparison=exact.locator(".team-artifact-comparison");
-    const a=comparison.getByRole("combobox",{name:"产物对比版本 A",exact:true});
-    const b=comparison.getByRole("combobox",{name:"产物对比版本 B",exact:true});
+    const comparison=panel.locator(".team-artifact-comparison");
+    const a=comparison.locator('select[aria-label="产物对比版本 A"]');
+    const b=comparison.locator('select[aria-label="产物对比版本 B"]');
     await a.selectOption({label:"v1 · exact-old-r1"});
     await b.selectOption({label:"v1 · exact-old-r1"});
     await expect(comparison).toContainText("请选择两个不同的报告。");
@@ -77,16 +78,33 @@ async function checkTeamArtifactProvenance(browser,url) {
     const recordA=comparison.getByRole("region",{name:"版本 A 记录",exact:true});
     const recordB=comparison.getByRole("region",{name:"版本 B 记录",exact:true});
     await expect(recordA).toContainText("当前材料索引一致");
-    await expect(recordB).toContainText("当前索引未确认");
+    await expect(recordB).toContainText("报告已保留，当前索引未确认");
     await expect(recordA.getByText("轮次：1",{exact:true})).toBeVisible();
     await expect(recordB.getByText("轮次：2",{exact:true})).toBeVisible();
     await expect(comparison.getByRole("status")).toHaveText("记录差异：版本、轮次");
     await b.selectOption({label:"v1 · same-metadata-r1"});
     await expect(comparison.getByRole("status")).toHaveText("版本和轮次的记录一致。");
-    await expect(recordB).toContainText("当前索引未确认");
+    await expect(recordB).toContainText("报告已保留，本页索引未收录此版本");
     await expect(comparison.getByText("仅核对报告和索引记录。文件和内容是否相同、引用是否可达均未核验。",{exact:true})).toBeVisible();
     await expect(comparison).not.toContainText("E:/only-synthetic");
     assert.equal(materialReads,1);
+    const selectedA=await a.inputValue(),selectedB=await b.inputValue();
+    await panel.getByRole("button",{name:"刷新材料索引",exact:true}).press("Enter");
+    await expect(refs.first()).toContainText("v2 · E:/only-synthetic/wrong-reference.zip");
+    await panel.getByText("当前产物引用（未检查可达性）",{exact:true}).press("Enter");
+    await comparison.getByText("对比此任务的产物版本",{exact:true}).press("Enter");
+    await expect(a).toHaveValue(selectedA);
+    await expect(b).toHaveValue(selectedB);
+    await expect(recordA).toContainText("报告 ID：exact-old-r1");
+    await expect(recordB).toContainText("报告 ID：same-metadata-r1");
+    await expect(recordB).toContainText("报告已保留，本页索引未收录此版本");
+    assert.equal(materialReads,2);
+    workItems=[item("origin-a",[old,newest],newest.reportId),items[1]];
+    await team.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
+    await expect(b.locator("option",{hasText:"v1 · same-metadata-r1"})).toHaveCount(0);
+    await expect(b).toHaveValue("");
+    await expect(a).toHaveValue(selectedA);
+    await expect(comparison.locator(".team-artifact-comparison-values")).toHaveCount(0);
     stale=true;
     await team.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
     await expect(panel.getByText("当前工作记录未确认，暂无法核对产物来源。",{exact:true})).toBeVisible();
@@ -95,7 +113,7 @@ async function checkTeamArtifactProvenance(browser,url) {
     await expect(handoff).toContainText("索引中的产物引用：3 条");
     await expect(panel.getByText("第一版的交付结果",{exact:true})).toHaveCount(0);
     await expect(comparison).toHaveCount(0);
-    assert.equal(materialReads,1);
+    assert.equal(materialReads,2);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Task } from "./types";
 
 export type AuditBookmark = readonly [directory: string, machineId: string, nodeId: string, taskId: string, requestId: string, executionId: string, conversationId: string];
@@ -100,19 +100,39 @@ export function AuditBookmarksPanel({ directory, tasks, current, items, onOpen, 
   onOpen: (bookmark: AuditBookmark) => void;
   onRemove: (bookmark: AuditBookmark) => void;
 }) {
+  const [search, setSearch] = useState({ directory, query: "" });
+  const searchInput = useRef<HTMLInputElement>(null);
+  if (search.directory !== directory) setSearch({ directory, query: "" });
+  const query = search.directory === directory ? search.query : "";
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleBookmarks = items?.map(bookmark => ({ bookmark, label: bookmark[1] + " / " + bookmark[3] }))
+    .filter(({ label }) => label.toLowerCase().includes(normalizedQuery)) ?? [];
+
   return <section className="audit-bookmarks" aria-label="已保存的执行记录">
     {!items ? <p role="status">无法读取本机收藏；未改动已有记录。</p>
       : items.length === 0 ? <p>尚未收藏。可在下方任务列表中收藏已核对的记录。</p>
-      : <ul>{items.map(bookmark => {
-        const match = current ? inspectAuditBookmark(bookmark, directory, tasks) : null;
-        const label = bookmark[1] + " / " + bookmark[3];
-        return <li key={identity(bookmark)}>
-          <span>{label}</span>
-          <button type="button" className="btn small" disabled={match?.status !== "exact"} aria-label={"打开收藏：" + label}
-            onClick={() => { if (current && resolveAuditBookmark(bookmark, directory, tasks)) onOpen(bookmark); }}>打开原记录</button>
-          <button type="button" className="text-btn" aria-label={"移除收藏：" + label} onClick={() => onRemove(bookmark)}>移除</button>
-          <small>{match ? auditBookmarkStatusLabel[match.status] : "当前快照未验证"}</small>
-        </li>;
-      })}</ul>}
+      : <>
+        <label>
+          查找收藏
+          <input ref={searchInput} type="search" maxLength={256} value={query}
+            onChange={event => setSearch({ directory, query: event.target.value })} />
+        </label>
+        <button type="button" className="text-btn" disabled={query.length === 0} onClick={() => {
+          setSearch({ directory, query: "" });
+          searchInput.current?.focus();
+        }}>清除搜索</button>
+        <p role="status">显示 {visibleBookmarks.length} / {items.length} 条收藏</p>
+        {visibleBookmarks.length === 0 ? <p>没有匹配的收藏。</p>
+          : <ul>{visibleBookmarks.map(({ bookmark, label }) => {
+            const match = current ? inspectAuditBookmark(bookmark, directory, tasks) : null;
+            return <li key={identity(bookmark)}>
+              <span>{label}</span>
+              <button type="button" className="btn small" disabled={match?.status !== "exact"} aria-label={"打开收藏：" + label}
+                onClick={() => { if (current && resolveAuditBookmark(bookmark, directory, tasks)) onOpen(bookmark); }}>打开原记录</button>
+              <button type="button" className="text-btn" aria-label={"移除收藏：" + label} onClick={() => onRemove(bookmark)}>移除</button>
+              <small>{match ? auditBookmarkStatusLabel[match.status] : "当前快照未验证"}</small>
+            </li>;
+          })}</ul>}
+      </>}
   </section>;
 }

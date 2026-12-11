@@ -18,6 +18,7 @@ async function checkConversationTurnFinder(browser,url){
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
  const empty=build(c,"丙的原会话",1);
+ empty.items[0].turn=0;
  empty.items[0].message="";
  empty.items[0].result.message=" ";
  first.items[25].turn=25;
@@ -38,7 +39,7 @@ async function checkConversationTurnFinder(browser,url){
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot")result={directory:"",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:listed};
    if(method==="ipc"&&params.op==="conversation"){
-     reads.push([params.machineId,params.conversationId]);
+     reads.push([params.machineId,params.conversationId,JSON.stringify(params)]);
      result=conversations.find(c=>c.machineId===params.machineId&&c.conversationId===params.conversationId);
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
@@ -159,6 +160,45 @@ async function checkConversationTurnFinder(browser,url){
   await input.fill("不存在的关键词");
   await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);
+  const mode=finder.getByRole("button",{name:"按轮次编号查找",exact:true});
+  const ordinal=finder.getByRole("textbox",{name:"轮次编号",exact:true});
+  const direct=finder.getByRole("button",{name:/^定位第 \d+ 轮$/});
+  await expect(mode).toHaveAttribute("aria-pressed","false");
+  await expect(ordinal).toHaveCount(0);
+  const existingReads=new Set(reads.map(([, , request])=>request));
+  await mode.press("Enter");
+  await expect(mode).toHaveAttribute("aria-pressed","true");
+  await expect(input).toHaveCount(0);
+  for(const [value,message] of [
+   ["1e2","请输入正整数轮次编号。"],
+   ["9007199254740992","请输入正整数轮次编号。"],
+   ["26","第 26 轮未加载。"],
+   ["25","第 25 轮的编号重复，无法唯一定位。"],
+   ["40","第 40 轮的原记录标识重复，无法唯一定位。"],
+  ]){
+   await ordinal.fill(value);
+   await expect(status).toHaveText(message);
+   await expect(direct).toHaveCount(0);
+  }
+  await ordinal.fill("117");
+  await expect(direct).toHaveText("定位第 117 轮");
+  await ordinal.press("Enter");
+  await expect(ordinal).toBeFocused();
+  for(const control of [mode,ordinal,direct]){
+   const bounds=await control.boundingBox();
+   assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=390,JSON.stringify(bounds));
+  }
+  await page.keyboard.press("Tab");
+  await expect(direct).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(turns.nth(116)).toBeFocused();
+  await expect(turns.nth(116)).toContainText("回执：turn-finder-a / 117");
+  await page.keyboard.press("Escape");
+  await expect(direct).toBeFocused();
+  await mode.press("Enter");
+  await expect(input).toHaveValue("不存在的关键词");
+  await expect(role).toHaveValue("both");
+  assert.ok(reads.every(([, , request])=>existingReads.has(request)));
   await input.fill(" 同一条关键词 ");
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
@@ -191,6 +231,12 @@ async function checkConversationTurnFinder(browser,url){
   await expect(role).toHaveValue("answer");
   await expect(role).toBeFocused();
   await expect(status).toHaveText("当前没有已加载的原始回答可供搜索。");
+  await mode.press("Enter");
+  await expect(ordinal).toHaveValue("");
+  await ordinal.fill("117");
+  await expect(finder.getByText(/^仅查找已加载的轮次编号。/)).toContainText("1 条已加载记录的轮次编号未知。");
+  await expect(status).toHaveText("无法确认第 117 轮是否已加载，部分已加载记录的轮次编号未知。");
+  await expect(direct).toHaveCount(0);
   assert.ok(reads.some(([machineId,conversationId])=>machineId===c.machineId&&conversationId===id));
   const [originalFirst,originalSecond]=first.items;
   first.items.splice(0,2,{...originalSecond,turn:1},{...originalFirst,turn:2});

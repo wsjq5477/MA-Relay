@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MCP_OBSERVATION_TTL, mcpConnectionView } from "./mcp-connection-view";
 import type { McpStatus } from "./types";
 
@@ -9,8 +9,14 @@ function supportText(status: McpStatus | null, now: number) {
   const observation = status?.evidence?.observation;
   const at = Date.parse(observation?.observedAt || "");
   const valid = observation?.freshness === "current" && Number.isFinite(at) && now >= at;
-  const freshness = status?.nativeTargetChanged || observation?.freshness === "stale" || (valid && now - at > MCP_OBSERVATION_TTL)
-    ? "已过期或失效" : valid ? "当前" : "未确认";
+  const stale =
+    status?.nativeTargetChanged ||
+    observation?.freshness === "stale" ||
+    (valid && now - at > MCP_OBSERVATION_TTL);
+  const unmeasured =
+    status?.nativeProbeSupported === false || status?.nativeSupport === false;
+  const freshness = stale ? "已过期或失效"
+    : unmeasured ? "未测量" : valid ? "当前" : "不可用";
   return ["Bridge MCP 就绪状态", "整体：" + readiness, "原生观测：" + freshness].join("\n");
 }
 
@@ -19,6 +25,10 @@ export default function McpReadinessCopy({ status, now }: { status: McpStatus | 
   const [feedback, setFeedback] = useState<{ text: string; copied: boolean } | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef(0);
+  useLayoutEffect(() => {
+    attempt.current++;
+    setFeedback(null);
+  }, [text]);
   const result = feedback?.text === text ? feedback : null;
   return <details className="mcp-readiness-copy">
     <summary>脱敏就绪摘要</summary>

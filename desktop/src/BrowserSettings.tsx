@@ -7,7 +7,12 @@ interface Pair { pairingId:string; browserInstanceId:string; origin:string; stat
 interface BrowserStatus { ready:boolean; pairs:Pair[]; error?:{code:string;message:string} }
 interface Intent { operationId:string; extensionId:string; pairingId?:string }
 interface Bundle { pairingId:string; browserInstanceId:string; expiresAt:number; state:string; [key:string]:unknown }
-const pairingLabel=(p:Pair)=>p.state==="revoked"?"已撤销":p.state==="pending"?"等待扩展完成配对":p.online?"已连接":"未连接，原配对保留";
+function pairingLabel(p:Pair,currentStatus:boolean) {
+  if(p.state==="revoked")return "已撤销";
+  if(p.state==="pending")return "等待扩展完成配对";
+  if(!currentStatus)return "连接状态未知，原配对保留";
+  return p.online?"已连接":"未连接，原配对保留";
+}
 
 function PairingMachine({machine,directory}:{machine:Machine;directory:string}) {
   const storageKey="agentbridge.browser-pair.v1:"+directory+":"+machine.machineId;
@@ -22,6 +27,7 @@ function PairingMachine({machine,directory}:{machine:Machine;directory:string}) 
   const [intent,setIntent]=useState<Intent|undefined>(loaded.intent);
   const [extensionId,setExtensionId]=useState(loaded.intent?.extensionId||"");
   const [status,setStatus]=useState<BrowserStatus>();
+  const [pairFilter,setPairFilter]=useState("all");
   const [read,setRead]=useState<{phase:"reading"|"current"|"failed";error?:string}>({phase:"reading"});
   const [bundle,setBundle]=useState<Bundle>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[note,setNote]=useState("");
@@ -63,6 +69,7 @@ function PairingMachine({machine,directory}:{machine:Machine;directory:string}) 
     setNote(result.state==="committed"?"扩展已完成原配对，请扫描并接入 ChatGPT Web 节点。":result.state==="revoked"?"原配对已撤销。":result.expiresAt<=Date.now()?"原配对包已过期，保留原身份；可撤销该配对后再创建。":"配对包已生成，两分钟内复制到扩展设置页。");
     await refresh();
   }
+  const pairs=status?.pairs.filter(p=>pairFilter==="all"||p.state===pairFilter)??[];
   const readiness=status?.ready?"本机网页通道已就绪":"尚未启用网页连接";
   const prefix="browser-"+machine.machineId.replace(/[^\w-]/g,"_");
   return <div className="browser-settings-fields" aria-busy={busy}>
@@ -83,7 +90,15 @@ function PairingMachine({machine,directory}:{machine:Machine;directory:string}) 
     {intent&&currentStatus&&!canCreate&&!loaded.error&&<p className="settings-footnote">保留原配对意图；回应未确认时只查询原操作，未找到也不自动新建。</p>}
     {status&&<div className="browser-settings-pairs">
       {!currentStatus&&<p className="settings-footnote">上次状态：{readiness}。</p>}
-      {!status.pairs.length?<p className="settings-footnote">这台机器尚无浏览器配对。</p>:status.pairs.map(p=><div key={p.pairingId} className="browser-settings-pair"><div><strong>{pairingLabel(p)}</strong><code>{p.browserInstanceId}</code><span className="settings-footnote">{p.origin.slice("chrome-extension://".length)}</span>{revoking===p.pairingId&&<><p>撤销后将拒绝此浏览器连接，原任务继续保留。</p><div className="browser-settings-actions"><button className="btn" disabled={busy||!currentStatus} onClick={()=>{if(currentStatus)void act(async()=>{await call("browser.revoke",{machineId:machine.machineId,pairingId:p.pairingId});setRevoking(undefined);setBundle(undefined);await refresh();setNote("已撤销原配对；网页任务不会因此变为已取消。");});}}>确认撤销 {p.browserInstanceId.slice(0,8)}</button><button className="btn" disabled={busy} onClick={()=>setRevoking(undefined)}>返回</button></div></>}</div>{p.state!=="revoked"&&revoking!==p.pairingId&&<button className="btn" disabled={busy||!currentStatus} onClick={()=>{if(currentStatus)setRevoking(p.pairingId);}}>撤销配对</button>}</div>)}
+      {status.pairs.length>0&&<>
+        <label htmlFor={prefix+"-filter"}>筛选配对记录</label>
+        <select id={prefix+"-filter"} value={pairFilter} onChange={e=>{setPairFilter(e.target.value);setRevoking(undefined);}}>
+          <option value="all">全部记录</option>
+          <option value="committed">已保存配对</option>
+          <option value="revoked">已撤销记录</option>
+        </select>
+      </>}
+      {!pairs.length?<p className="settings-footnote">{status.pairs.length?"没有符合筛选条件的配对。":"这台机器尚无浏览器配对。"}</p>:pairs.map(p=><div key={p.pairingId} className="browser-settings-pair"><div><strong>{pairingLabel(p,currentStatus)}</strong><code>{p.browserInstanceId}</code><span className="settings-footnote">{p.origin.slice("chrome-extension://".length)}</span>{revoking===p.pairingId&&<><p>撤销后将拒绝此浏览器连接，原任务继续保留。</p><div className="browser-settings-actions"><button className="btn" disabled={busy||!currentStatus} onClick={()=>{if(currentStatus)void act(async()=>{await call("browser.revoke",{machineId:machine.machineId,pairingId:p.pairingId});setRevoking(undefined);setBundle(undefined);await refresh();setNote("已撤销原配对；网页任务不会因此变为已取消。");});}}>确认撤销 {p.browserInstanceId.slice(0,8)}</button><button className="btn" disabled={busy} onClick={()=>setRevoking(undefined)}>返回</button></div></>}</div>{p.state!=="revoked"&&revoking!==p.pairingId&&<button className="btn" disabled={busy||!currentStatus} onClick={()=>{if(currentStatus)setRevoking(p.pairingId);}}>撤销配对</button>}</div>)}
     </div>}
   </div>;
 }

@@ -29,6 +29,8 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const listId = useId();
   const [input, setInput] = useState("");
   const [scope, setScope] = useState<TurnSearchScope>("both");
+  const [byTurn, setByTurn] = useState(false);
+  const [turnInput, setTurnInput] = useState("");
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState(false);
   const returnPoint = useRef<{ button: HTMLButtonElement; recordId: string; turn: HTMLElement | null } | null>(null);
@@ -74,7 +76,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     let unknown = 0;
     let missingAnswers = 0;
     const ordinals = records.map(task => {
-      if (!originalTurnAnswer(task).trim()) missingAnswers++;
+      if (!byTurn && !originalTurnAnswer(task).trim()) missingAnswers++;
       const { turn } = task;
       if (typeof turn === "number" && Number.isSafeInteger(turn) && turn > 0) {
         unique.add(turn);
@@ -90,9 +92,34 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       else ranges.push({ first: turn, last: turn });
     }
     return { ordinals, ranges, unknown, missingAnswers };
-  }, [records]);
+  }, [records, byTurn]);
 
-  const needle = input.trim().toLocaleLowerCase();
+  const directMatch = useMemo(() => {
+    const value = turnInput.trim();
+    if (!byTurn || !value) return null;
+    const turn = Number(value);
+    if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(turn) || turn < 1) {
+      return { status: "请输入正整数轮次编号。" };
+    }
+    const index = loaded.ordinals.indexOf(turn);
+    if (index < 0) {
+      return { status: loaded.unknown
+        ? `无法确认第 ${turn} 轮是否已加载，部分已加载记录的轮次编号未知。`
+        : `第 ${turn} 轮未加载。` };
+    }
+    if (loaded.ordinals.lastIndexOf(turn) !== index) {
+      return { status: `第 ${turn} 轮的编号重复，无法唯一定位。` };
+    }
+    const id = turnRecordId(records[index]!);
+    if (!id) return { status: `第 ${turn} 轮缺少可定位的原记录标识。` };
+    if (records.some((task, position) => position !== index && turnRecordId(task) === id)) {
+      return { status: `第 ${turn} 轮的原记录标识重复，无法唯一定位。` };
+    }
+    return { target: { id, turn } };
+  }, [records, loaded, byTurn, turnInput]);
+  const directTarget = directMatch?.target;
+
+  const needle = byTurn ? "" : input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
     if (!needle) return { rows: [], unavailable: 0, hasSearchableText: false };
     const ids = records.map(turnRecordId);
@@ -168,25 +195,39 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
 
   return <details className="conversation-turn-finder">
     <summary>查找本会话轮次</summary>
-    <label htmlFor={listId}>搜索当前会话文字</label>
-    <input id={listId} type="search" maxLength={120} value={input} aria-describedby={listId + "-scope"}
-      onChange={event => {
-        setInput(event.currentTarget.value);
-        resetSearch();
-      }}
-      placeholder="问题或回答中的词" />
-    <label htmlFor={listId + "-role"}>搜索范围</label>
-    <select id={listId + "-role"} value={scope} aria-describedby={listId + "-scope"}
-      onChange={event => {
-        setScope(event.currentTarget.value as TurnSearchScope);
-        resetSearch();
-      }}>
-      <option value="both">问题与显示文字</option>
-      <option value="question">仅问题</option>
-      <option value="answer">仅回答</option>
-    </select>
+    {!byTurn && <>
+      <label htmlFor={listId}>搜索当前会话文字</label>
+      <input id={listId} type="search" maxLength={120} value={input} aria-describedby={listId + "-scope"}
+        onChange={event => {
+          setInput(event.currentTarget.value);
+          resetSearch();
+        }}
+        placeholder="问题或回答中的词" />
+      <label htmlFor={listId + "-role"}>搜索范围</label>
+      <select id={listId + "-role"} value={scope} aria-describedby={listId + "-scope"}
+        onChange={event => {
+          setScope(event.currentTarget.value as TurnSearchScope);
+          resetSearch();
+        }}>
+        <option value="both">问题与显示文字</option>
+        <option value="question">仅问题</option>
+        <option value="answer">仅回答</option>
+      </select>
+    </>}
+    <button type="button" className="text-btn" aria-pressed={byTurn} onClick={() => {
+      setByTurn(!byTurn);
+      resetSearch();
+    }}>按轮次编号查找</button>
+    {byTurn && <>
+      <label htmlFor={listId + "-turn"}>轮次编号</label>
+      <input id={listId + "-turn"} type="text" inputMode="numeric" value={turnInput} aria-describedby={listId + "-scope"}
+        onChange={event => {
+          setTurnInput(event.currentTarget.value);
+          resetSearch();
+        }} />
+    </>}
     <p id={listId + "-scope"}>
-      仅搜索已加载内容。仅回答不包含摘要或错误说明。
+      {byTurn ? "仅查找已加载的轮次编号。" : "仅搜索已加载内容。仅回答不包含摘要或错误说明。"}
       {loaded.ranges.length > 0
         ? `已加载轮次 ${loaded.ranges.map(({ first, last }) => first === last ? first : `${first}–${last}`).join("、")}。`
         : "暂无可确认的轮次编号。"}
@@ -196,14 +237,20 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         `${loaded.missingAnswers} 条已加载记录没有可搜索的原始回答。`}
     </p>
     <p role="status">
+      {byTurn && directMatch?.status}
       {needle && (results.rows.length
         ? `已加载内容中 ${results.rows.length - results.unavailable} 条可定位`
         : emptySearchStatus)}
       {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
       {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条匹配结果。`}
       {failed && " 原轮次已变化，请重新选择。"}
+      {directTarget && " 定位后按 Esc 返回。"}
       {shown.some(result => result.id !== null) && " 在结果上按 ↑ 或 ↓ 移动，按 Enter 定位，定位后按 Esc 返回。"}
     </p>
+    {directTarget && <button key={directTarget.id} type="button" className="text-btn"
+      onClick={event => locateResult(directTarget.id, event.currentTarget)}>
+      定位第 {directTarget.turn} 轮
+    </button>}
     {lastPage > 0 && <div role="group" aria-label="匹配轮次分页">
       <button type="button" className="text-btn" aria-disabled={currentPage === 0}
         onClick={() => changePage(currentPage - 1)}>

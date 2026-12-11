@@ -18,8 +18,13 @@ function artifactOrigin(items: TeamWorkItem[], row: ArtifactRow): { item: TeamWo
     && report.artifact?.reference === row.reference ? report : undefined };
 }
 
-function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index: ArtifactRow[] }) {
-  const [left, setLeft] = useState(''), [right, setRight] = useState('');
+type ComparisonSelection = { left: string; right: string };
+function ArtifactVersionComparison({ item, index, selection, onSelect }: {
+  item: TeamWorkItem; index: ArtifactRow[];
+  selection?: ComparisonSelection;
+  onSelect: (selection: ComparisonSelection) => void;
+}) {
+  const { left = '', right = '' } = selection ?? {};
   const reports = Array.isArray(item.reports) ? item.reports : [];
   const choices = reports.flatMap(report => {
     const artifact = report.artifact;
@@ -27,7 +32,8 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
     if (reports.filter(r => r.reportId === report.reportId).length !== 1 || reports.filter(r =>
       r.artifact?.artifactId === artifact.artifactId && r.artifact?.version === artifact.version).length !== 1) return [];
     const match = index.filter(row => row.workItemId === item.workItemId && row.artifactId === artifact.artifactId && row.version === artifact.version);
-    const evidence = match.length === 1 && match[0]?.reference === artifact.reference ? '当前材料索引一致' : '当前索引未确认';
+    const evidence = match.length === 0 ? '报告已保留，本页索引未收录此版本'
+      : match.length === 1 && match[0]?.reference === artifact.reference ? '当前材料索引一致' : '报告已保留，当前索引未确认';
     return [{
       key: JSON.stringify([report.reportId, artifact.artifactId, artifact.version, artifact.reference]),
       reportId: report.reportId, artifactId: artifact.artifactId, version: artifact.version, round: report.round, evidence,
@@ -35,9 +41,8 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
   });
   const a = choices.find(row => row.key === left), b = choices.find(row => row.key === right);
   useEffect(() => {
-    if (left && !a) setLeft('');
-    if (right && !b) setRight('');
-  }, [left, right, a, b]);
+    if ((left && !a) || (right && !b)) onSelect({ left: a?.key ?? '', right: b?.key ?? '' });
+  }, [left, right, a, b, onSelect]);
   if (choices.length < 2) return null;
   const options = choices.map(row => <option key={row.reportId} value={row.key}>{row.version} · {row.reportId}</option>);
   const changedFields = a && b ? [
@@ -47,9 +52,9 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
   return <details className="team-artifact-comparison">
     <summary>对比此任务的产物版本</summary>
     <p>仅核对报告和索引记录。文件和内容是否相同、引用是否可达均未核验。</p>
-    <label>版本 A<select aria-label="产物对比版本 A" value={a?.key ?? ""} onChange={event => setLeft(event.currentTarget.value)}>
+    <label>版本 A<select aria-label="产物对比版本 A" value={a?.key ?? ""} onChange={event => onSelect({ left: event.currentTarget.value, right })}>
       <option value="">选择报告版本</option>{options}</select></label>
-    <label>版本 B<select aria-label="产物对比版本 B" value={b?.key ?? ""} onChange={event => setRight(event.currentTarget.value)}>
+    <label>版本 B<select aria-label="产物对比版本 B" value={b?.key ?? ""} onChange={event => onSelect({ left, right: event.currentTarget.value })}>
       <option value="">选择报告版本</option>{options}</select></label>
     {a && b && a.reportId === b.reportId ? <p role="status">请选择两个不同的报告。</p>
       : a && b && <div className="team-artifact-comparison-values" aria-label="产物版本对比">
@@ -159,6 +164,7 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
   const [chosen, setChosen] = useState<Materials['documents']['items'][number] | null>(null);
   const [revision, setRevision] = useState(''), [document, setDocument] = useState<PinnedTeamDocument | null>(null);
   const [referenceType, setReferenceType] = useState('all');
+  const [comparisonSelections, setComparisonSelections] = useState(() => new Map<string, ComparisonSelection>());
   const alive = useRef(true), generation = useRef(0), documentGeneration = useRef(0);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; documentGeneration.current++; }; }, []);
   async function load(next?: string, previous: (string | undefined)[] = []) {
@@ -257,7 +263,9 @@ function TeamMaterialsForRun({ runId, workContext }: TeamMaterialsProps) {
                 </> : <p>当前记录无法确认产出报告。</p>}
               </details> : source && <p>当前记录无法确认关联任务。</p>}
               {origin?.item && index.artifacts.findIndex(a => a.workItemId === row.workItemId) === position &&
-                <ArtifactVersionComparison key={origin.item.workItemId} item={origin.item} index={index.artifacts} />}
+                <ArtifactVersionComparison key={origin.item.workItemId} item={origin.item} index={index.artifacts}
+                  selection={comparisonSelections.get(origin.item.workItemId)}
+                  onSelect={selection => setComparisonSelections(current => new Map(current).set(origin.item.workItemId, selection))} />}
             </li>;
           })}</ul>
         </details>}
