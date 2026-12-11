@@ -357,7 +357,37 @@ const scenarioChangeLabels = {
   removed: "移除位置",
 };
 
-function ScenarioComparison({ before, after }: { before: Preview; after: Preview }) {
+function ScenarioSummary({ text }: { text: string }) {
+  const [copyStatus, setCopyStatus] = useState("");
+  const copyAttempt = useRef(0);
+
+  async function copy(button: HTMLButtonElement) {
+    const isVisible = () => button.isConnected && !button.closest("details:not([open])");
+    if (!isVisible()) return;
+    const attempt = ++copyAttempt.current;
+    setCopyStatus("");
+    let status: string;
+    try {
+      await navigator.clipboard.writeText(text);
+      status = "已复制分支情景摘要。";
+    } catch {
+      status = "无法写入剪贴板。请从只读文本框手动复制。";
+    }
+    if (attempt === copyAttempt.current && isVisible()) setCopyStatus(status);
+  }
+
+  return <>
+    <label>分支情景摘要（只读）<textarea rows={6} readOnly spellCheck={false}
+      style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }} value={text} />
+    </label>
+    <button className="btn small" type="button" onClick={event => void copy(event.currentTarget)}>
+      复制分支情景摘要
+    </button>
+    <div aria-live="polite">{copyStatus}</div>
+  </>;
+}
+
+function ScenarioComparison({ before, after, open }: { before: Preview; after: Preview; open: boolean }) {
   const [alignment, setAlignment] = useState<Awaited<ReturnType<typeof alignWorkflowRecipeScenarioInputs>>>();
   const [selected, setSelected] = useState<Selection>({});
   const [changesOnly, setChangesOnly] = useState(false);
@@ -425,6 +455,19 @@ function ScenarioComparison({ before, after }: { before: Preview; after: Preview
   const visibleRows = changesOnly ? rows.filter(row => row.changed) : rows;
   const noChanges = "当前选择下没有可判定的预测变化。";
   const predictionNote = "按两版各自的步骤位置比较条件预测。未执行工作流。";
+  const partialAlignment = alignment.inputs.length !== before.inputChoiceCounts.length ||
+    alignment.inputs.length !== after.inputChoiceCounts.length;
+  const summaryText = [
+    "分支情景摘要",
+    predictionNote,
+    partialAlignment ? "输入对齐 · 部分（仅核对分支输入）" : "输入对齐 · 完整",
+    changesOnly ? "仅显示预测变化" : "全部位置",
+    `预测变化 ${counts.run + counts.skip} · ${countsText}`,
+    ...alignment.inputs.map(input =>
+      `旧版输入 ${input.before} → 新版输入 ${input.after} · ${displayOption(selected[input.before])}`,
+    ),
+    ...(visibleRows.length ? visibleRows.map(row => row.text) : [noChanges]),
+  ].join("\n");
   return <>
     <p>{predictionNote}</p>
     {alignment.inputs.map(input => <div key={input.before}>
@@ -454,21 +497,11 @@ function ScenarioComparison({ before, after }: { before: Preview; after: Preview
     <ul aria-label="分支位置比较" aria-live="polite">
       {visibleRows.map(({ position, text }) => <li key={position}>{text}</li>)}
     </ul>
-    <details onToggle={event => setShowDeltaText(event.currentTarget.open)}>
-      <summary>查看分支预测差异文本</summary>
-      {showDeltaText && <label>分支预测差异（只读）<textarea rows={6} readOnly spellCheck={false}
-        style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }}
-        value={[
-          "分支预测差异",
-          predictionNote,
-          changesOnly ? "仅显示预测变化" : "全部位置",
-          countsText,
-          ...alignment.inputs.map(input =>
-            `旧版输入 ${input.before} → 新版输入 ${input.after} · ${displayOption(selected[input.before])}`,
-          ),
-          ...(visibleRows.length ? visibleRows.map(row => row.text) : [noChanges]),
-        ].join("\n")} />
-      </label>}
+    <details onToggle={event => {
+      if (event.target === event.currentTarget) setShowDeltaText(event.currentTarget.open);
+    }}>
+      <summary>查看分支情景摘要</summary>
+      {open && showDeltaText && <ScenarioSummary key={summaryText} text={summaryText} />}
     </details>
   </>;
 }
@@ -580,6 +613,8 @@ export default function WorkflowRecipePreview() {
   const pickers = useRef<Record<Side, HTMLInputElement | null>>({ 旧版: null, 新版: null });
   const pastedInputs = useRef<Record<Side, HTMLTextAreaElement | null>>({ 旧版: null, 新版: null });
   const draftStart = useRef<HTMLElement>(null);
+  const [inspectionOpen, setInspectionOpen] = useState(false);
+  const [scenarioOpen, setScenarioOpen] = useState(false);
   const [showExample, setShowExample] = useState(false);
   const [panes, setPanes] = useState<Record<Side, { pane: Pane; revision: number; starter?: StarterKind }>>({
     旧版: { pane: null, revision: 0 },
@@ -646,7 +681,9 @@ export default function WorkflowRecipePreview() {
     return result ? [{ side, edges: result.dataflowEdges }] : [];
   });
 
-  return <details className="settings-local-inspection">
+  return <details className="settings-local-inspection" onToggle={event => {
+    if (event.target === event.currentTarget) setInspectionOpen(event.currentTarget.open);
+  }}>
     <summary>预览工作流定义</summary>
     <button className="btn small" type="button" aria-expanded={showExample}
       onClick={() => setShowExample(current => !current)}>
@@ -764,10 +801,14 @@ export default function WorkflowRecipePreview() {
       {old && next && <ChoiceComparison
         key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next}
       />}
-      {old && next && (old.stepConditions.some(Boolean) || next.stepConditions.some(Boolean)) && <details>
+      {old && next && (old.stepConditions.some(Boolean) || next.stepConditions.some(Boolean)) && <details onToggle={event => {
+        if (event.target === event.currentTarget) setScenarioOpen(event.currentTarget.open);
+      }}>
         <summary>比较分支情景</summary>
         <section aria-label="分支情景比较">
-          <ScenarioComparison key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next} />
+          <ScenarioComparison key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next}
+            open={inspectionOpen && scenarioOpen}
+          />
         </section>
       </details>}
       {(old || next) && <details>

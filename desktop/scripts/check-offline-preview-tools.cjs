@@ -702,8 +702,9 @@ async function checkWorkflowRecipePreview(browser,url){
     `第 5 步 · 旧版 输入 1 的选项 1（${oldStatus}） · 新版 输入 2 的选项 ${newOption}（${newStatus}）`;
   const changesOnly = scenario.getByRole("checkbox", { name: "仅显示预测变化", exact: true });
   const predictionCounts = scenario.getByRole("status", { name: "分支预测统计", exact: true });
-  const deltaToggle = scenario.getByText("查看分支预测差异文本", { exact: true });
-  const deltaText = scenario.getByRole("textbox", { name: "分支预测差异（只读）", exact: true });
+  const deltaToggle = scenario.getByText("查看分支情景摘要", { exact: true });
+  const deltaText = scenario.getByRole("textbox", { name: "分支情景摘要（只读）", exact: true });
+  const copyScenario = scenario.getByRole("button", { name: "复制分支情景摘要", exact: true });
   const countLine = (run, skip, unchanged, unknown, added = 0, removed = 0) =>
     `改为预计进入 ${run} · 改为预计跳过 ${skip} · 预测未变 ${unchanged} · ` +
     `预测待定 ${unknown} · 新增位置 ${added} · 移除位置 ${removed}`;
@@ -722,6 +723,18 @@ async function checkWorkflowRecipePreview(browser,url){
   await changesOnly.press("Space");
   await expect(scenarioRows).toHaveCount(0);
   await expect(predictionCounts).toHaveText(countLine(0, 0, 5, 0));
+  await deltaToggle.press("Enter");
+  await expect(deltaText).toHaveValue([
+    "分支情景摘要",
+    "按两版各自的步骤位置比较条件预测。未执行工作流。",
+    "输入对齐 · 部分（仅核对分支输入）",
+    "仅显示预测变化",
+    `预测变化 0 · ${countLine(0, 0, 5, 0)}`,
+    "旧版输入 1 → 新版输入 2 · 选项 2",
+    "当前选择下没有可判定的预测变化。",
+  ].join("\n"));
+  await deltaToggle.press("Enter");
+  await expect(copyScenario).toHaveCount(0);
   await expect(oldPicker).toHaveValue("1");
   await expect(newRehearsal.getByRole("combobox", { name: "输入 2", exact: true })).toHaveValue("");
   await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
@@ -767,21 +780,22 @@ async function checkWorkflowRecipePreview(browser,url){
   await changesOnly.press("Space");
   await expect(scenarioRows).toHaveText([skippedFifth]);
   await page.evaluate(() => {
-    for (const method of ["write", "writeText"]) {
-      navigator.clipboard[method] = async () => { window.workflowCompatibilityCopies.push(method); };
-    }
+    window.workflowScenarioCopies = [];
+    navigator.clipboard.write = async () => { window.workflowCompatibilityCopies.push("write"); };
+    navigator.clipboard.writeText = async text => { window.workflowScenarioCopies.push(text); };
   });
-  const deltaValue = (counts, mode, detail, rows) => [
-    "分支预测差异",
+  const deltaValue = (predicted, counts, mode, detail, rows) => [
+    "分支情景摘要",
     "按两版各自的步骤位置比较条件预测。未执行工作流。",
+    "输入对齐 · 完整",
     "仅显示预测变化",
-    counts,
+    `预测变化 ${predicted} · ${counts}`,
     `旧版输入 1 → 新版输入 2 · ${mode}`,
     `旧版输入 2 → 新版输入 1 · ${detail}`,
     ...rows,
   ].join("\n");
   await deltaToggle.press("Enter");
-  const initialDelta = deltaValue(firstCounts, "选项 1", "选项 2", [skippedFifth]);
+  const initialDelta = deltaValue(1, firstCounts, "选项 1", "选项 2", [skippedFifth]);
   await expect(deltaText).toHaveValue(initialDelta);
   await expect(deltaText).toHaveJSProperty("readOnly", true);
   await page.keyboard.press("Tab");
@@ -793,6 +807,31 @@ async function checkWorkflowRecipePreview(browser,url){
   await deltaText.press("x");
   await expect(deltaText).toHaveValue(initialDelta);
 
+  const copiedScenario = scenario.getByText("已复制分支情景摘要。", { exact: true });
+  const scenarioCopyFailure = scenario.getByText("无法写入剪贴板。请从只读文本框手动复制。", { exact: true });
+  const scenarioCopies = () => page.evaluate(() => window.workflowScenarioCopies);
+  assert.deepEqual(await scenarioCopies(), []);
+  await copyScenario.press("Enter");
+  await expect(copiedScenario).toBeVisible();
+  assert.deepEqual(await scenarioCopies(), [initialDelta]);
+
+  const holdScenarioCopy = async () => {
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = text => new Promise((resolve, reject) => {
+        window.workflowScenarioCopy = { text, resolve, reject };
+      });
+    });
+    await copyScenario.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.workflowScenarioCopy?.text)).toBe(await deltaText.inputValue());
+  };
+  const finishScenarioCopy = fail => page.evaluate(async shouldFail => {
+    const { resolve, reject } = window.workflowScenarioCopy;
+    delete window.workflowScenarioCopy;
+    if (shouldFail) reject(new Error("Fixture clipboard failure"));
+    else resolve();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, fail);
+  await holdScenarioCopy();
   await scenarioInput.selectOption("2");
   const changedRows = [
     "第 4 步 · 旧版 无条件（条件符合） · 新版 输入 2 的选项 1（条件未满足） · 改为预计跳过",
@@ -801,7 +840,25 @@ async function checkWorkflowRecipePreview(browser,url){
   const secondCounts = countLine(1, 1, 3, 0, 1);
   await expect(scenarioRows).toHaveText(changedRows);
   await expect(predictionCounts).toHaveText(secondCounts);
-  await expect(deltaText).toHaveValue(deltaValue(secondCounts, "选项 2", "选项 2", changedRows));
+  const currentDelta = deltaValue(2, secondCounts, "选项 2", "选项 2", changedRows);
+  await expect(deltaText).toHaveValue(currentDelta);
+  await finishScenarioCopy(true);
+  await expect(scenarioCopyFailure).toHaveCount(0);
+  await expect(copiedScenario).toHaveCount(0);
+  await page.evaluate(() => { delete navigator.clipboard.writeText; });
+  await copyScenario.press("Enter");
+  await expect(scenarioCopyFailure).toBeVisible();
+  assert.equal(await deltaText.inputValue(), currentDelta);
+
+  await holdScenarioCopy();
+  await scenarioToggle.press("Enter");
+  await expect(scenario.locator("textarea[readonly]")).toHaveCount(0);
+  await scenarioToggle.press("Enter");
+  await expect(deltaText).toHaveValue(currentDelta);
+  await finishScenarioCopy(false);
+  await expect(copiedScenario).toHaveCount(0);
+  await expect(scenarioCopyFailure).toHaveCount(0);
+
   await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
   const resetCounts = countLine(0, 0, 3, 2, 1);
   await expect(scenarioInput).toHaveValue("");
@@ -809,20 +866,27 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(changesOnly).toBeChecked();
   await expect(scenarioRows).toHaveCount(0);
   await expect(predictionCounts).toHaveText(resetCounts);
-  await expect(deltaText).toHaveValue(deltaValue(resetCounts, "未选择", "未选择", [
+  await expect(deltaText).toHaveValue(deltaValue(0, resetCounts, "未选择", "未选择", [
     "当前选择下没有可判定的预测变化。",
   ]));
   await expect(oldPicker).toHaveValue("1");
   await expect(input).toHaveValue("");
   await expect(next).toHaveValue("");
   assert.deepEqual(await page.evaluate(() => window.workflowCompatibilityCopies), [comparedSummary]);
+  assert.deepEqual(await scenarioCopies(), [initialDelta]);
 
+  await holdScenarioCopy();
   await paste(JSON.stringify({ ...reordered, steps: reordered.steps.slice(0, -1) }), next);
   await expect(scenarioRows.nth(4)).toHaveText("第 5 步 · 移除位置 · 旧版 输入 1 的选项 1（待定） · 新版 无此位置");
   await expect(scenarioDetail).toHaveCount(0);
   await expect(predictionCounts).toHaveText(countLine(0, 0, 4, 0, 0, 1));
   await expect(changesOnly).not.toBeChecked();
   await expect(deltaText).toHaveCount(0);
+  await expect(copyScenario).toHaveCount(0);
+  await deltaToggle.press("Enter");
+  await expect(copyScenario).toBeVisible();
+  await finishScenarioCopy(false);
+  await expect(copiedScenario).toHaveCount(0);
 
   const expectRefusal = async message => {
     await expect(scenario.getByRole("status")).toHaveText(message);
@@ -830,6 +894,7 @@ async function checkWorkflowRecipePreview(browser,url){
     await expect(scenarioRows).toHaveCount(0);
     await expect(changesOnly).toHaveCount(0);
     await expect(deltaToggle).toHaveCount(0);
+    await expect(copyScenario).toHaveCount(0);
   };
   for (const choices of [["gamma", "beta"], ["beta", "alpha"]]) {
     await paste(JSON.stringify({
