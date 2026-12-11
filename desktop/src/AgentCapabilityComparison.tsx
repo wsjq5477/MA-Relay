@@ -91,6 +91,11 @@ function CompareSelectedAgents({ groups }: { groups: ComparisonGroup[] }) {
   })));
   const selected = selection.map(key => options.find(option => option.key === key));
   const [first, second] = selected;
+  const summary = first && second && first.key !== second.key
+    ? fields.map((field, i) =>
+      `${field} · Agent 1：${label(first.row.facts[i]!)} · Agent 2：${label(second.row.facts[i]!)}`
+    ).concat("仅反映已记录的能力，不代表在线、授权或可运行。").join("\n")
+    : null;
   if (options.length < 2) return null;
 
   return (
@@ -119,7 +124,37 @@ function CompareSelectedAgents({ groups }: { groups: ComparisonGroup[] }) {
           <dd>{result} · Agent 1：{firstLabel} · Agent 2：{secondLabel}</dd>
         </div>;
       })}</dl>}
+      {first && second && summary !== null && <CopyCapabilitySummary
+        key={JSON.stringify([first.key, second.key, first.row.adapter, second.row.adapter, summary])}
+        summary={summary} />}
     </fieldset>
+  );
+}
+
+function CopyCapabilitySummary({ summary }: { summary: string }) {
+  const [status, setStatus] = useState<"pending" | "copied" | "manual" | null>(null);
+  return (
+    <div>
+      <button type="button" className="btn" aria-disabled={status === "pending"} onClick={async () => {
+        if (status === "pending") return;
+        setStatus("pending");
+        try {
+          await navigator.clipboard.writeText(summary);
+          setStatus("copied");
+        } catch {
+          setStatus("manual");
+        }
+      }}>复制能力摘要</button>
+      <div role="status">
+        {status === "copied" && "已复制能力摘要。"}
+        {status === "manual" && "无法自动复制，请选中摘要并手动复制。"}
+      </div>
+      {status === "manual" && <label>
+        手动复制能力摘要
+        <textarea readOnly value={summary} rows={4} onFocus={event => event.currentTarget.select()}
+          style={{ display: "block", width: "100%", boxSizing: "border-box" }} />
+      </label>}
+    </div>
   );
 }
 

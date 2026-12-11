@@ -33,6 +33,18 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
   const unexpected = [], errors = [];
   try {
     page.on("pageerror", error => errors.push(error.message));
+    await page.addInitScript(() => {
+      const clipboard = {
+        writes: [],
+        writeText(text) {
+          this.writes.push(text);
+          return new Promise((resolve, reject) => {
+            this.finish = ok => ok ? resolve() : reject(new Error("fixture clipboard rejected"));
+          });
+        },
+      };
+      Object.defineProperty(navigator, "clipboard", { value: clipboard });
+    });
     await page.route("**/*", async route => {
       const req = route.request(), u = new URL(req.url());
       if (u.origin !== origin) { unexpected.push(u.origin); return route.abort(); }
@@ -71,11 +83,15 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     const first = pair.getByRole("combobox", { name: "Agent 1" });
     const second = pair.getByRole("combobox", { name: "Agent 2" });
     const result = pair.locator("dl");
+    const copy = pair.getByRole("button", { name: "复制能力摘要" });
+    const status = pair.getByRole("status");
+    const fallback = pair.getByRole("textbox", { name: "手动复制能力摘要" });
     const firstOption = `${a.name} · 调用不支持`;
     const secondOption = `${b.name} · 使用旧字段调用`;
     const emptyFirst = await first.inputValue();
     await first.selectOption({ label: firstOption });
     await expect(result).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
     await expect(second.locator("option:disabled").filter({ hasText: firstOption })).toHaveCount(1);
     await second.selectOption({ label: secondOption });
     await expect(result.locator("dt")).toHaveText(["调用 Bridge MCP", "接收 Bridge 委派", "支持会话恢复"]);
@@ -85,12 +101,45 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
       "证据不足 · Agent 1：未确认 · Agent 2：已记录支持",
     ];
     await expect(result.locator("dd")).toHaveText(recordedComparison);
+    const summary = [
+      "调用 Bridge MCP · Agent 1：已记录不支持 · Agent 2：已记录支持",
+      "接收 Bridge 委派 · Agent 1：已记录支持 · Agent 2：已记录不支持",
+      "支持会话恢复 · Agent 1：未确认 · Agent 2：已记录支持",
+      "仅反映已记录的能力，不代表在线、授权或可运行。",
+    ].join("\n");
+    assert.deepEqual(await page.evaluate(() => navigator.clipboard.writes), []);
+    await copy.press("Enter");
+    assert.deepEqual(await page.evaluate(() => navigator.clipboard.writes), [summary]);
+    await page.evaluate(() => navigator.clipboard.finish(true));
+    await expect(status).toHaveText("已复制能力摘要。");
+    await copy.press("Space");
+    await expect(copy).toBeDisabled();
     await second.selectOption({ label: `${b.name} · 旧版只有执行字段` });
     await expect(result.locator("dd")).toHaveText([
       "证据不足 · Agent 1：已记录不支持 · Agent 2：未确认（缺少能力声明）",
       "证据不足 · Agent 1：已记录支持 · Agent 2：未确认（缺少能力声明）",
       "证据不足 · Agent 1：未确认 · Agent 2：未确认（缺少能力声明）",
     ]);
+    await expect(copy).toBeEnabled();
+    await page.evaluate(async () => {
+      navigator.clipboard.finish(true);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await expect(status).toBeEmpty();
+    await copy.press("Enter");
+    await page.evaluate(() => navigator.clipboard.finish(false));
+    await expect(status).toHaveText("无法自动复制，请选中摘要并手动复制。");
+    await page.keyboard.press("Tab");
+    await expect(fallback).toBeFocused();
+    const fallbackSummary = [
+      "调用 Bridge MCP · Agent 1：已记录不支持 · Agent 2：未确认",
+      "接收 Bridge 委派 · Agent 1：已记录支持 · Agent 2：未确认",
+      "支持会话恢复 · Agent 1：未确认 · Agent 2：未确认",
+      "仅反映已记录的能力，不代表在线、授权或可运行。",
+    ].join("\n");
+    await expect(fallback).toHaveValue(fallbackSummary);
+    assert.equal(await fallback.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), fallbackSummary);
+    assert.deepEqual(await page.evaluate(() => navigator.clipboard.writes), [summary, summary, fallbackSummary]);
     assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     if (screenshot) await comparison.screenshot({ path: screenshot });
     await page.getByRole("searchbox", { name: "搜索机器与 Agent" }).fill("");
@@ -99,8 +148,8 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     const secondValue = await second.inputValue();
     assert.notEqual(firstValue, secondValue);
 
-    const status = page.getByRole("group", { name: "Agent 状态筛选" });
-    await status.getByRole("button", { name: "待设置或异常" }).click();
+    const inventoryStatus = page.getByRole("group", { name: "Agent 状态筛选" });
+    await inventoryStatus.getByRole("button", { name: "待设置或异常" }).click();
     await expect(page.locator(".inventory-node")).toHaveCount(0);
     await expect(first).toHaveValue(firstValue);
     await expect(second).toHaveValue(secondValue);
@@ -124,6 +173,8 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await expect(second).toHaveValue("");
     await expect(first.locator("option").filter({hasText:firstOption})).toHaveCount(0);
     await expect(result).toHaveCount(0);
+    await expect(copy).toHaveCount(0);
+    await expect(fallback).toHaveCount(0);
     await toggle.press("Space");
     await expect(comparison.getByRole("listitem")).toHaveCount(0);
     assert.deepEqual(unexpected, []);

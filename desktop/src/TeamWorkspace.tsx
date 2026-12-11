@@ -350,6 +350,9 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
     if (task) onOpenOriginalTask(task);
   }}>查看原任务</button>
 )}
+{a.runId === runId && context.run.runId === runId && !attemptMessages.get(a.attemptId)?.length && (
+  <p className="team-meta">已读取的群消息中暂无本轮关联消息。</p>
+)}
 {a.runId === runId && context.run.runId === runId && (attemptMessages.get(a.attemptId)?.length ?? 0) > 0 && (
   <details key={JSON.stringify([directory, runId, a.attemptId])} className="team-attempt-messages">
     <summary>本次执行的群消息 · {attemptMessages.get(a.attemptId)?.length} 条</summary>
