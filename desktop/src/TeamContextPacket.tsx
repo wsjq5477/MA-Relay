@@ -11,13 +11,17 @@ function selectionCoverage<Item>(
   itemId: (item: Item) => string,
   matchesVersion: (selection: Item, row: Item) => boolean,
   versionLabel: (item: Item) => string,
+  complete: boolean,
 ) {
   let current = 0, ambiguous = 0, stale = 0;
-  const issues: {id: string; version: string; reason: string}[] = [];
+  const issues: {id: string; version: string; reason: string; removable: boolean}[] = [];
+  const retained: Item[] = [];
   for (const selection of selections) {
     const selectedId = itemId(selection);
     const candidates = rows.filter(row => itemId(row) === selectedId);
     const count = candidates.filter(row => matchesVersion(selection, row)).length;
+    const removable = complete && count === 0;
+    if (!removable) retained.push(selection);
     if (count === 1) {
       current++;
       continue;
@@ -33,9 +37,9 @@ function selectionCoverage<Item>(
     } else {
       reason = '当前核对范围内没有同一标识的记录。';
     }
-    issues.push({id: selectedId, version: versionLabel(selection), reason});
+    issues.push({id: selectedId, version: versionLabel(selection), reason, removable});
   }
-  return { current, ambiguous, stale, missing: selections.length - current - ambiguous, total: selections.length, issues };
+  return { current, ambiguous, stale, missing: selections.length - current - ambiguous, total: selections.length, issues, retained };
 }
 
 export default function TeamContextPacket({runId, context}: {runId: string; context: TeamContext}) {
@@ -117,17 +121,23 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       ...liveMessages,
       ...older.filter(message => message.runId === runId && !liveIds.has(message.messageId)),
     ];
+    const documents = selectionCoverage(selected.documents, documentVersions, row => row.documentId,
+      (choice, row) => choice.revision === row.revision, row => `第 ${row.revision} 版`, true);
+    const tasks = selectionCoverage(selected.tasks, context.workItems, row => row.workItemId,
+      (choice, row) => choice.revision === row.revision && choice.round === row.round,
+      row => `第 ${row.round} 轮 · 修订 ${row.revision}`, true);
+    const messageChoices = selectionCoverage(selected.messages, messages, row => row.messageId,
+      (choice, row) => choice.seq === row.seq, row => `序号 ${row.seq}`, context.hasOlderMessages === false);
+    const artifactChoices = selectionCoverage(selected.artifacts, artifacts, row => row.artifactId,
+      (choice, row) => choice.version === row.version, row => `版本 ${row.version}`, true);
     const coverage = [
-      ['documents', '文档版本', selectionCoverage(selected.documents, documentVersions, row => row.documentId,
-        (choice, row) => choice.revision === row.revision, row => `第 ${row.revision} 版`)],
-      ['tasks', '任务轮次', selectionCoverage(selected.tasks, context.workItems, row => row.workItemId,
-        (choice, row) => choice.revision === row.revision && choice.round === row.round,
-        row => `第 ${row.round} 轮 · 修订 ${row.revision}`)],
-      ['messages', '消息', selectionCoverage(selected.messages, messages, row => row.messageId,
-        (choice, row) => choice.seq === row.seq, row => `序号 ${row.seq}`)],
-      ['artifacts', '产物版本引用', selectionCoverage(selected.artifacts, artifacts, row => row.artifactId,
-        (choice, row) => choice.version === row.version, row => `版本 ${row.version}`)],
+      ['documents', '文档版本', documents],
+      ['tasks', '任务轮次', tasks],
+      ['messages', '消息', messageChoices],
+      ['artifacts', '产物版本引用', artifactChoices],
     ] as const;
+    const removable = coverage.flatMap(([, label, counts]) => counts.issues
+      .filter(issue => issue.removable).map(issue => ({label, ...issue})));
     const summary = coverage.reduce((sum, [, , counts]) => ({
       total: sum.total + counts.total,
       current: sum.current + counts.current,
@@ -142,6 +152,16 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
           <span>{label} · 已选 {counts.total} · 当前 {counts.current} · 过期 {counts.stale} · 不可用 {counts.total - counts.current - counts.stale}</span>
           {key && counts.stale > 0 && <button type="button" className="btn small" onClick={() => jumpToSelector(key)}>返回{label}选择</button>}
         </li>)}</ul>
+        {context.hasOlderMessages !== false && <p className="team-meta">较早消息未完整核对，保留未匹配的消息选择。</p>}
+        <p role="status">可移除 {removable.length} 项选材。</p>
+        {removable.length > 0 && <ul aria-label="可移除的选材">{removable.map(({label, id, version, reason}) =>
+          <li key={`${label}:${id}:${version}`}>{label} · {id} · {version} · {reason}</li>
+        )}</ul>}
+        <button type="button" className="btn small" aria-disabled={removable.length === 0} onClick={() => {
+          if (!removable.length) return;
+          change({documents: documents.retained, tasks: tasks.retained,
+            messages: messageChoices.retained, artifacts: artifactChoices.retained});
+        }}>移除已确认不可用的选材</button>
       </section> : <>
         <h3>当前选材核对</h3>
         <ul>{coverage.map(([, label, counts]) => <li key={label}>

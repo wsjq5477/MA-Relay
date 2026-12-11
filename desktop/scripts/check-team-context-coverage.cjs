@@ -7,7 +7,7 @@ async function checkTeamContextCoverage(browser,url) {
  const other={...run,runId:"coverage-other",name:"其他工作"};
  const stamp="2031-01-10T00:00:00Z";
  const message={messageId:"coverage-message",runId:run.runId,senderId:member.agentId,seq:1,content:"模拟选材",createdAt:stamp};
- let messages=[message];
+ let messages=[message], hasOlderMessages=false;
  function receipt(id,receiver,ack){
   return {schema:1,transferId:id,runId:run.runId,packetId:"a".repeat(64),senderId:member.agentId,senderName:member.name,targetAgentId:receiver,targetName:"同名成员",createdAt:stamp,stage:ack?"acknowledged":"pending_receipt",recipientAuthorized:receiver!=="receiver-b",materials:{documents:1,messages:0,tasks:0,artifacts:0},executionStarted:false,grantsAccess:false,businessAccepted:false,evidence:ack?"recipient_acknowledgement":"durable_packet",...(ack?{acknowledgedAt:stamp}:{})};
  }
@@ -22,7 +22,7 @@ async function checkTeamContextCoverage(browser,url) {
    if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run,other]};
-   if(method==="team.refresh"&&[run.runId,other.runId].includes(params.runId)) result={run:params.runId===run.runId?run:other,members:[member],documents:[],messages:params.runId===run.runId?messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
+   if(method==="team.refresh"&&[run.runId,other.runId].includes(params.runId)) result={run:params.runId===run.runId?run:other,members:[member],documents:[],messages:params.runId===run.runId?messages:[],hasOlderMessages:params.runId===run.runId&&hasOlderMessages,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
    if(method==="team.contextTransfers"){
     receiptReads.push([params.runId,params.after]);
     if(params.runId!==run.runId){unexpected.push("wrong run");return route.abort();}
@@ -243,6 +243,42 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 当前核对范围内没有同一标识的记录。"],{timeout:10000});
   await expect(rehearsalRows).toHaveText(rehearsed(0,0,1));
   await expect(jump).toHaveCount(0);
+  const retainedMessage={...message,messageId:"coverage-retained",seq:3};
+  const uncertainMessage={...message,messageId:"coverage-ambiguous",seq:4};
+  const expiredMessage={...message,messageId:"coverage-expired",seq:5};
+  const checkbox=seq=>packet.getByRole("checkbox",{name:`选择消息：序号 ${seq}`,exact:true});
+  const prune=rehearsal.getByRole("button",{name:"移除已确认不可用的选材",exact:true});
+  const candidates=rehearsal.getByRole("list",{name:"可移除的选材",exact:true});
+  messages=[message,retainedMessage,uncertainMessage,expiredMessage];
+  for(const seq of [3,4,5])await checkbox(seq).press("Space");
+  await expect(rehearsalRows).toHaveText(rehearsed(4,0,0,4));
+  await page.evaluate(()=>{
+   window.coverageClipboardWrites=0;
+   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async()=>{window.coverageClipboardWrites++;}}});
+  });
+  hasOlderMessages=true;
+  messages=[retainedMessage,uncertainMessage,{...uncertainMessage,content:"另一条匹配记录"},{...expiredMessage,seq:6}];
+  await expect(rehearsalRows).toHaveText(rehearsed(1,1,2,4),{timeout:10000});
+  await expect(prune).toBeDisabled();
+  await expect(candidates).toHaveCount(0);
+  await prune.press("Enter");
+  await expect(rehearsalRows).toHaveText(rehearsed(1,1,2,4));
+  hasOlderMessages=false;
+  await expect(prune).toBeEnabled({timeout:10000});
+  await expect(candidates.getByRole("listitem")).toHaveText([
+   "消息 · coverage-message · 序号 1 · 当前核对范围内没有同一标识的记录。",
+   "消息 · coverage-expired · 序号 5 · 未找到所选项。同一标识当前只找到序号 6。",
+  ]);
+  await prune.press("Enter");
+  await expect(prune).toBeFocused();
+  await expect(prune).toBeDisabled();
+  await expect(rehearsal.getByRole("status")).toHaveText("可移除 0 项选材。");
+  await expect(rehearsalRows).toHaveText(rehearsed(1,0,1,2));
+  await expect(checkbox(3)).toBeChecked();
+  await expect(checkbox(4)).toBeChecked();
+  await expect(checkbox(6)).not.toBeChecked();
+  await expect(target).toHaveValue(member.agentId);
+  assert.equal(await page.evaluate(()=>window.coverageClipboardWrites),0);
   await rehearsalToggle.press("Enter");
 
   appendResponse="wrong-run";
