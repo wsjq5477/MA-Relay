@@ -12,7 +12,7 @@ function selectionCoverage<Item>(
   matchesVersion: (selection: Item, row: Item) => boolean,
   versionLabel: (item: Item) => string,
 ) {
-  let current = 0, ambiguous = 0;
+  let current = 0, ambiguous = 0, stale = 0;
   const issues: {id: string; version: string; reason: string}[] = [];
   for (const selection of selections) {
     const selectedId = itemId(selection);
@@ -27,6 +27,7 @@ function selectionCoverage<Item>(
       ambiguous++;
       reason = `当前有 ${count} 条精确匹配，无法唯一确定。`;
     } else if (candidates.length > 0) {
+      stale++;
       const versions = [...new Set(candidates.map(versionLabel))];
       reason = `未找到所选项。同一标识当前只找到${versions.join('、')}。`;
     } else {
@@ -34,11 +35,13 @@ function selectionCoverage<Item>(
     }
     issues.push({id: selectedId, version: versionLabel(selection), reason});
   }
-  return { current, ambiguous, missing: selections.length - current - ambiguous, total: selections.length, issues };
+  return { current, ambiguous, stale, missing: selections.length - current - ambiguous, total: selections.length, issues };
 }
 
 export default function TeamContextPacket({runId, context}: {runId: string; context: TeamContext}) {
   const [open, setOpen] = useState(false), [target, setTarget] = useState('');
+  const [rehearsal, setRehearsal] = useState(false);
+  const selectors = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(emptySelections), [revisions, setRevisions] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{packet: ContextPacket; scope: string; readAt: string} | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
@@ -97,6 +100,12 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       setNotice('已发起材料包下载，请在本机下载记录确认文件；尚未发送给目标。');
     } catch {setNotice('下载未发起，请手动复制下方材料包文本。');}
   }
+  function jumpToSelector(key: keyof ContextSelections) {
+    const selector = selectors.current?.querySelector<HTMLDetailsElement>(`details[data-selection-section="${key}"]`);
+    if (!selector) return;
+    selector.open = true;
+    selector.querySelector('summary')?.focus();
+  }
   function renderSelectionCoverage() {
     const documentVersions = context.documents.flatMap(document => document.history.map(version => ({
       documentId: document.documentId, revision: version.revision,
@@ -109,25 +118,40 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       ...older.filter(message => message.runId === runId && !liveIds.has(message.messageId)),
     ];
     const coverage = [
-      ['文档版本', selectionCoverage(selected.documents, documentVersions, row => row.documentId,
+      ['documents', '文档版本', selectionCoverage(selected.documents, documentVersions, row => row.documentId,
         (choice, row) => choice.revision === row.revision, row => `第 ${row.revision} 版`)],
-      ['任务轮次', selectionCoverage(selected.tasks, context.workItems, row => row.workItemId,
+      ['tasks', '任务轮次', selectionCoverage(selected.tasks, context.workItems, row => row.workItemId,
         (choice, row) => choice.revision === row.revision && choice.round === row.round,
         row => `第 ${row.round} 轮 · 修订 ${row.revision}`)],
-      ['消息', selectionCoverage(selected.messages, messages, row => row.messageId,
+      ['messages', '消息', selectionCoverage(selected.messages, messages, row => row.messageId,
         (choice, row) => choice.seq === row.seq, row => `序号 ${row.seq}`)],
-      ['产物版本引用', selectionCoverage(selected.artifacts, artifacts, row => row.artifactId,
+      ['artifacts', '产物版本引用', selectionCoverage(selected.artifacts, artifacts, row => row.artifactId,
         (choice, row) => choice.version === row.version, row => `版本 ${row.version}`)],
     ] as const;
+    const summary = coverage.reduce((sum, [, , counts]) => ({
+      total: sum.total + counts.total,
+      current: sum.current + counts.current,
+      stale: sum.stale + counts.stale,
+    }), {total: 0, current: 0, stale: 0});
     return <section aria-label="当前选材核对">
-      <h3>当前选材核对</h3>
-      <ul>{coverage.map(([label, counts]) => <li key={label}>
-        {label} · 精确匹配 {counts.current} / {counts.total} · 歧义 {counts.ambiguous} · 未匹配 {counts.missing}
-      </li>)}</ul>
-      {targetMember && coverage.some(([, counts]) => counts.issues.length > 0) &&
+      {rehearsal ? <section aria-label="本机生成演练">
+        <p>{target && context.members.filter(member => member.agentId === target).length > 1 ? "目标成员无法唯一核对。"
+          : targetMember ? `目标就绪 · ${targetMember.name}` : target ? "目标已失效，请重新选择。" : "尚未明确选择目标成员。"}</p>
+        <p className="team-meta">仅核对当前已加载的材料。目标就绪仅表示已选定当前成员，不授予访问权、不发送材料、不启动执行。</p>
+        <ul>{[...coverage, [null, '合计', summary] as const].map(([key, label, counts]) => <li key={label}>
+          <span>{label} · 已选 {counts.total} · 当前 {counts.current} · 过期 {counts.stale} · 不可用 {counts.total - counts.current - counts.stale}</span>
+          {key && counts.stale > 0 && <button type="button" className="btn small" onClick={() => jumpToSelector(key)}>返回{label}选择</button>}
+        </li>)}</ul>
+      </section> : <>
+        <h3>当前选材核对</h3>
+        <ul>{coverage.map(([, label, counts]) => <li key={label}>
+          {label} · 精确匹配 {counts.current} / {counts.total} · 歧义 {counts.ambiguous} · 未匹配 {counts.missing}
+        </li>)}</ul>
+      </>}
+      {targetMember && coverage.some(([, , counts]) => counts.issues.length > 0) &&
         <section aria-label="交接前核对详情">
           <h4>交接前核对 · {targetMember.name}</h4>
-          <ul>{coverage.flatMap(([label, counts]) => counts.issues.map(issue =>
+          <ul>{coverage.flatMap(([, label, counts]) => counts.issues.map(issue =>
             <li key={`${label}:${issue.id}`}>{label} · {issue.id} · {issue.version} · {issue.reason}</li>
           ))}</ul>
         </section>}
@@ -141,26 +165,27 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       <p className="team-meta">只生成本机副本，不发送、执行、授予访问或确认已读。产物仅保留引用，未检查可达性。每类最多选 8 项；材料过大时请拆分。</p>
       <label>目标成员<select aria-label="上下文目标成员" value={target} onChange={e => {invalidate(); setTarget(e.target.value);}}><option value="">请明确选择本工作成员</option>{context.members.map(m => <option key={m.agentId} value={m.agentId}>{m.name} · {m.role === 'leader' ? '主智能体' : '队员'}</option>)}</select></label>
       {target && !validTarget && <p role="alert">原目标已不在当前有效成员中，请重新选择。</p>}
-      <div className="team-context-choices">
-        <details open><summary>文档版本（已选 {selected.documents.length}/8）</summary>{context.documents.map(d => {
+      <div className="team-context-choices" ref={selectors}>
+        <details open data-selection-section="documents"><summary>文档版本（已选 {selected.documents.length}/8）</summary>{context.documents.map(d => {
           const chosen = selected.documents.find(x => x.documentId === d.documentId), revision = chosen?.revision ?? revisions[d.documentId] ?? d.revision;
           return <article key={d.documentId}><label className="team-check"><input aria-label={'选择文档：' + d.title} type="checkbox" checked={!!chosen} disabled={!chosen && selected.documents.length >= 8} onChange={() => change({...selected, documents: chosen ? selected.documents.filter(x => x.documentId !== d.documentId) : [...selected.documents, {documentId: d.documentId, revision}]})}/>{d.title}</label>
             <label>材料修订<select aria-label={'材料修订：' + d.title} value={revision} onChange={e => {const value = Number(e.target.value); invalidate(); setRevisions({...revisions, [d.documentId]: value}); if (chosen) setSelected({...selected, documents: selected.documents.map(x => x.documentId === d.documentId ? {...x, revision: value} : x)});}}>{d.history.map(h => <option key={h.revision} value={h.revision}>第 {h.revision} 版 · {h.title}</option>)}</select></label></article>;
         })}{!context.documents.length && <p>本工作没有共享文档。</p>}</details>
-        <details><summary>任务当前轮次（已选 {selected.tasks.length}/8）</summary>{context.workItems.map(t => {
+        <details data-selection-section="tasks"><summary>任务当前轮次（已选 {selected.tasks.length}/8）</summary>{context.workItems.map(t => {
           const chosen = selected.tasks.some(x => x.workItemId === t.workItemId);
           return <label className="team-check" key={t.workItemId}><input aria-label={'选择任务：' + t.title} type="checkbox" checked={chosen} disabled={!chosen && selected.tasks.length >= 8} onChange={() => change({...selected, tasks: chosen ? selected.tasks.filter(x => x.workItemId !== t.workItemId) : [...selected.tasks, {workItemId: t.workItemId, revision: t.revision, round: t.round}]})}/>{t.title} · 第 {t.round} 轮 · 修订 {t.revision}</label>;
         })}{stale && <p role="alert">所选任务修订或轮次已变化，请取消该任务后重新选择。</p>}{!context.workItems.length && <p>尚未分配任务。</p>}</details>
-        <details><summary>消息（已选 {selected.messages.length}/8）</summary><div className="team-context-message-list">{pool.map(m => {
+        <details data-selection-section="messages"><summary>消息（已选 {selected.messages.length}/8）</summary><div className="team-context-message-list">{pool.map(m => {
           const chosen = selected.messages.some(x => x.messageId === m.messageId);
           return <label className="team-check" key={m.messageId}><input aria-label={'选择消息：序号 ' + m.seq} type="checkbox" checked={chosen} disabled={!chosen && selected.messages.length >= 8} onChange={() => change({...selected, messages: chosen ? selected.messages.filter(x => x.messageId !== m.messageId) : [...selected.messages, {messageId: m.messageId, seq: m.seq}]})}/><span>序号 {m.seq} · {time(m.createdAt)}<br/>{m.content.slice(0, 280)}{m.content.length > 280 ? '…（生成时包含完整原文）' : ''}</span></label>;
         })}</div>{more && (context.hasOlderMessages || cursor > 0) && <button className="btn small" disabled={reading} onClick={() => void history()}>{reading ? '正在读取历史消息…' : cursor ? '读取下一页历史消息' : '读取较早消息供选择'}</button>}{!pool.length && <p>尚无消息。</p>}</details>
-        <details><summary>产物版本引用（已选 {selected.artifacts.length}/8）</summary>{artifacts.map(a => {
+        <details data-selection-section="artifacts"><summary>产物版本引用（已选 {selected.artifacts.length}/8）</summary>{artifacts.map(a => {
           const chosen = selected.artifacts.some(x => x.artifactId === a.artifactId);
           return <label className="team-check" key={a.artifactId}><input aria-label={'选择产物：' + a.title + ' · ' + a.version} type="checkbox" checked={chosen} disabled={!chosen && selected.artifacts.length >= 8} onChange={() => change({...selected, artifacts: chosen ? selected.artifacts.filter(x => x.artifactId !== a.artifactId) : [...selected.artifacts, {artifactId: a.artifactId, version: a.version}]})}/><span>{a.title} · {a.version} · 第 {a.round} 轮<br/>{a.reference}（未检查可达性）</span></label>;
         })}{!artifacts.length && <p>没有已登记的产物版本。</p>}</details>
       </div>
-      {total > 0 && renderSelectionCoverage()}
+      <button type="button" className="btn small" aria-expanded={rehearsal} onClick={() => setRehearsal(!rehearsal)}>本机生成演练</button>
+      {(total > 0 || rehearsal) && renderSelectionCoverage()}
       <div className="team-actions"><span>已明确选择 {total} 项材料</span><button className="btn primary" disabled={busy || !validTarget || !total || stale} onClick={() => void generate()}>{busy ? '正在核对材料包…' : '生成只读材料包'}</button><button className="btn small" onClick={() => {change(emptySelections()); setRevisions({});}}>清空材料选择</button></div>
       {error && <p className="notice-banner" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {ready && <article className="team-context-preview" aria-label="已核对上下文包"><h3>材料包预览 · {ready.packet.target.name}</h3><p className="team-meta">读取于 {time(ready.readAt)} · 仅为本机副本，未通过此入口发送给目标。</p>

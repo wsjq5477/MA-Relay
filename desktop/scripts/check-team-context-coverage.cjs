@@ -120,6 +120,23 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(articles).toHaveCount(2);
   const packet=team.getByRole("region",{name:"选定上下文包",exact:true});
   await packet.getByRole("button",{name:"打开上下文选材",exact:true}).press("Enter");
+  const rehearsalToggle=packet.getByRole("button",{name:"本机生成演练",exact:true});
+  const rehearsal=packet.getByRole("region",{name:"本机生成演练",exact:true});
+  const rehearsalRows=rehearsal.locator("li > span");
+  const target=packet.getByRole("combobox",{name:"上下文目标成员",exact:true});
+  const rehearsed=(current,stale,unavailable,total=1)=>[
+   "文档版本 · 已选 0 · 当前 0 · 过期 0 · 不可用 0",
+   "任务轮次 · 已选 0 · 当前 0 · 过期 0 · 不可用 0",
+   `消息 · 已选 ${total} · 当前 ${current} · 过期 ${stale} · 不可用 ${unavailable}`,
+   "产物版本引用 · 已选 0 · 当前 0 · 过期 0 · 不可用 0",
+   `合计 · 已选 ${total} · 当前 ${current} · 过期 ${stale} · 不可用 ${unavailable}`,
+  ];
+  await expect(rehearsal).toHaveCount(0);
+  await expect(target).toHaveValue("");
+  await rehearsalToggle.press("Enter");
+  await expect(rehearsalRows).toHaveText(rehearsed(0,0,0,0));
+  await expect(rehearsal.getByText("尚未明确选择目标成员。",{exact:true})).toBeVisible();
+  await rehearsalToggle.press("Enter");
   await packet.getByText("消息（已选 0/8）",{exact:true}).press("Enter");
   const selectedMessage=packet.getByRole("checkbox",{name:"选择消息：序号 1",exact:true});
   await selectedMessage.check();
@@ -127,7 +144,6 @@ async function checkTeamContextCoverage(browser,url) {
   const totals=review.locator(":scope > ul").getByRole("listitem");
   const details=review.getByRole("region",{name:"交接前核对详情",exact:true});
   const reasons=details.getByRole("listitem");
-  const target=packet.getByRole("combobox",{name:"上下文目标成员",exact:true});
   await target.selectOption(member.agentId);
   const expected=(current,ambiguous,missing)=>[
    "文档版本 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
@@ -197,15 +213,37 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(target).toHaveValue(member.agentId);
   await expect(totals).toHaveText(expected(1,0,0));
 
+  await rehearsalToggle.press("Enter");
+  await expect(rehearsalRows).toHaveText(rehearsed(1,0,0));
+  await expect(rehearsal.getByText("目标就绪 · 模拟成员",{exact:true})).toBeVisible();
+  const jump=rehearsal.getByRole("button",{name:"返回消息选择",exact:true});
+  await rehearsalToggle.press("Enter");
   messages=[message,{...message,content:"同一选择的另一条记录"}];
   await expect(totals).toHaveText(expected(0,1,0),{timeout:10000});
   await expect(details.getByRole("heading")).toHaveText("交接前核对 · 模拟成员");
   await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 当前有 2 条精确匹配，无法唯一确定。"]);
+  await rehearsalToggle.press("Enter");
+  await expect(rehearsalRows).toHaveText(rehearsed(0,0,1));
+  await expect(jump).toHaveCount(0);
+  await rehearsalToggle.press("Enter");
   messages=[{...message,seq:2}];
   await expect(totals).toHaveText(expected(0,0,1),{timeout:10000});
   await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 未找到所选项。同一标识当前只找到序号 2。"]);
+  const messageSummary=packet.getByText("消息（已选 1/8）",{exact:true});
+  await messageSummary.press("Enter");
+  await rehearsalToggle.press("Enter");
+  await expect(rehearsalRows).toHaveText(rehearsed(0,1,0));
+  await expect(packet.getByRole("checkbox",{name:"选择消息：序号 2",exact:true})).not.toBeVisible();
+  await jump.press("Enter");
+  await expect(messageSummary).toBeFocused();
+  await expect(packet.getByRole("checkbox",{name:"选择消息：序号 2",exact:true})).toBeChecked();
+  await expect(target).toHaveValue(member.agentId);
+  await expect(rehearsalRows).toHaveText(rehearsed(0,1,0));
   messages=[];
   await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 当前核对范围内没有同一标识的记录。"],{timeout:10000});
+  await expect(rehearsalRows).toHaveText(rehearsed(0,0,1));
+  await expect(jump).toHaveCount(0);
+  await rehearsalToggle.press("Enter");
 
   appendResponse="wrong-run";
   await panel.getByRole("button",{name:"刷新传递审计",exact:true}).press("Enter");
