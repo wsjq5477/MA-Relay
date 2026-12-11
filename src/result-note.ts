@@ -28,7 +28,7 @@ const resultSchema = z.object({
 const responseSchema = z.object({ result: z.unknown().optional(), error: z.object({ code: z.string().regex(/^[A-Z_0-9]{1,96}$/) }).optional() });
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException)?.code;
 
-async function readResult(descriptorFile: string, taskId: string) {
+async function readResult(descriptorFile: string, taskId: string, metadataOnly: boolean) {
   const info = await lstat(descriptorFile).catch(() => undefined);
   if (!info?.isFile() || info.size > 16384)
     throw new BridgeError('NOTE_DESCRIPTOR_INVALID', '请使用独立调用方原有的私有 MCP 描述文件。');
@@ -54,7 +54,10 @@ async function readResult(descriptorFile: string, taskId: string) {
     if (error instanceof BridgeError) throw error;
     throw new BridgeError('NOTE_RESULT_UNAVAILABLE', '无法读取原结果，未写入笔记。', 503);
   }
-  if (body.error) throw new BridgeError(body.error.code, '原结果读取被拒绝，未写入笔记。', 409);
+  if (body.error) {
+    const code = metadataOnly ? 'NOTE_RESULT_REFUSED' : body.error.code;
+    throw new BridgeError(code, '原结果读取被拒绝，未写入笔记。', 409);
+  }
   const parsed = resultSchema.safeParse(body.result);
   if (!parsed.success || parsed.data.taskId !== taskId || parsed.data.invocation.taskId !== taskId || parsed.data.events.taskId !== taskId)
     throw new BridgeError('NOTE_RESULT_UNVERIFIED', '需要同一原任务的明确终态与可核对的结果来源。', 409);
@@ -118,6 +121,26 @@ function render(view: z.infer<typeof resultSchema>): string {
   return [...lines, ''].join('\n');
 }
 
+function renderMetadata(view: z.infer<typeof resultSchema>): string {
+  const { events } = view;
+  const lines = ['# AgentBridge 任务结果', '',
+    '- 笔记模式：`metadata-only`',
+    '- 原调用方与原任务核验：通过',
+    '- 原任务状态：`' + view.status + '`', '- 业务验收：未评估',
+    '', '## 原事件覆盖', ''];
+  if (!events.supported) return [...lines, '- 事件读取：不支持', ''].join('\n');
+
+  lines.push('- 事件读取：支持',
+    '- 本页事件数：`' + events.items.length + '`',
+    '- 本页游标：`' + events.cursor + '`',
+    '- 已观察到的最大序号：`' + events.highestObservedSeq + '`',
+    '- 后续事件：' + (events.hasMore ? '有' : '无'),
+    '- 历史缺口：' + (events.cursorGap ? '有' : '无'));
+  const missing = missingEventOrdinals(events);
+  if (missing !== undefined) lines.push('- 缺失原事件序号：' + missing);
+  return [...lines, ''].join('\n');
+}
+
 async function publishNote(output: string, content: string): Promise<'created' | 'unchanged'> {
   const staged = join(dirname(output), '.bridge-note-' + randomUUID() + '.tmp');
   const bytes = Buffer.from(content);
@@ -140,11 +163,11 @@ async function publishNote(output: string, content: string): Promise<'created' |
   } finally { await unlink(staged).catch(() => undefined); }
 }
 
-export async function writeResultNote(taskId: string, descriptor: string, output: string) {
+export async function writeResultNote(taskId: string, descriptor: string, output: string, metadataOnly = false) {
   if (!id.safeParse(taskId).success || !isAbsolute(descriptor) || !isAbsolute(output) || extname(output).toLowerCase() !== '.md')
     throw new BridgeError('INVALID_ARGUMENT', '需要原 Task ID、私有描述文件及 Markdown 笔记的绝对路径。');
-  const view = await readResult(descriptor, taskId);
-  const content = render(view);
+  const view = await readResult(descriptor, taskId, metadataOnly);
+  const content = metadataOnly ? renderMetadata(view) : render(view);
   const state = await publishNote(output, content);
   return { state, sha256: createHash('sha256').update(content).digest('hex') };
 }

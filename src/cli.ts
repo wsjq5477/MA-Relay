@@ -46,7 +46,7 @@ const help = [
   'agentbridge run AGENT (--stdin | --file FILE) --config FILE [--request-id ID]',
   'agentbridge tasks --config FILE [--watch] [--json]',
   'agentbridge task TASK_ID --config FILE [--watch] [--json] [--timeout-ms N] [--diagnostics]',
-  'agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --output ABSOLUTE_NOTE.md [--json]',
+  'agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --output ABSOLUTE_NOTE.md [--metadata-only] [--json]',
   'agentbridge native TASK_ID --config CLIENT [--edge-config EDGE] [--json]',
   'agentbridge native TASK_ID --config CLIENT --permission ID --decision once|reject',
   'agentbridge native TASK_ID --config CLIENT --form ID --answer-file JSON_FILE',
@@ -69,8 +69,14 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let safe = (s: string) => s;
   let retainedRequestId: string | undefined;
   try {
-    const interactive = await terminalCommand(argv);
-    if (interactive !== undefined) return interactive;
+    // Validate this restricted option before the interactive dispatcher can handle it.
+    const optionsEnd = argv.indexOf('--');
+    const hasMetadataOption = argv.some((arg, i) => (optionsEnd === -1 || i < optionsEnd) &&
+      (arg === '--metadata-only' || arg.startsWith('--metadata-only=')));
+    if (!hasMetadataOption) {
+      const interactive = await terminalCommand(argv);
+      if (interactive !== undefined) return interactive;
+    }
     const { values: v, positionals: p } = parseArgs({
       args: argv, allowPositionals: true, strict: true,
       options: {
@@ -83,18 +89,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         'edge-config': { type: 'string' }, permission: { type: 'string' }, decision: { type: 'string' },
         form: { type: 'string' }, 'answer-file': { type: 'string' },
         node: { type: 'string' }, 'profile-dir': { type: 'string' }, profile: { type: 'string' }, 'operation-id': { type: 'string' },
-        'caller-descriptor': { type: 'string' }, output: { type: 'string' },
+        'caller-descriptor': { type: 'string' }, output: { type: 'string' }, 'metadata-only': { type: 'boolean' },
       },
     });
-    if (v.help || p.length === 0) { console.log(help); return 0; }
     const command = p[0];
+    if (v['metadata-only'] && command !== 'result-note')
+      throw new BridgeError('INVALID_ARGUMENT', 'Option is not supported by this command: --metadata-only', 400);
+    if (v.help || p.length === 0) { console.log(help); return 0; }
     const allowed: Record<string, string[]> = {
       init: ['dir', 'port', 'json', 'adapter', 'workspace', 'executable', 'model'], hub: ['config'], connect: ['config'],
       doctor: ['dir', 'json'], up: ['dir'],
       native: ['config', 'edge-config', 'json', 'permission', 'decision', 'form', 'answer-file'],
       mcp: ['node', 'adapter', 'json', 'profile-dir', 'profile', 'operation-id'],
       interconnect: ['profile-dir', 'file', 'json'],
-      'result-note': ['caller-descriptor', 'output', 'json'],
+      'result-note': ['caller-descriptor', 'output', 'metadata-only', 'json'],
       agents: ['config', 'json'], run: ['config', 'json', 'stdin', 'file', 'request-id', 'watch', 'timeout-ms'],
       tasks: ['config', 'json', 'watch', 'timeout-ms'], task: ['config', 'json', 'watch', 'timeout-ms', 'diagnostics'],
     };
@@ -108,7 +116,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (command === 'result-note') {
       if (p.length !== 2 || !p[1] || !v['caller-descriptor'] || !v.output)
         throw new BridgeError('INVALID_ARGUMENT', '用法：agentbridge result-note TASK_ID --caller-descriptor ABSOLUTE_FILE --output ABSOLUTE_NOTE.md');
-      const note = await writeResultNote(p[1], v['caller-descriptor'], v.output);
+      const note = await writeResultNote(p[1], v['caller-descriptor'], v.output, v['metadata-only']);
       print(note, (note.state === 'created' ? '结果笔记已新建。' : '结果笔记与当前版本一致。') + '\nSHA-256 ' + note.sha256);
       return 0;
     }

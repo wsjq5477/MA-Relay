@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {spawn}=require('node:child_process');
+const {createHash}=require('node:crypto');
 const {createInterface}=require('node:readline');
 const path=require('node:path');
 const {fixture}=require('./interconnect-fixture.cjs');
@@ -113,26 +114,22 @@ test('a forged context in the HTTP body cannot borrow another authenticated cont
   const original=await f.tool('task_result',{taskId:task.taskId});assert.equal(original.status,'running');
 });
 
-test('an authorized caller exports its original result and expressly delegates the note to a second target',async t=>{
-  const f=await setup(t);
-  const review=await f.register(f.outsider,{name:'Review Agent'});
-  await f.admin('configure',{principalId:f.caller.principalId,expectedRevision:1,allowedAgentIds:[f.target.agentId,review.agentId]});
-  const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'source-build',message:'Compile'});
-  const other=await f.admin('openContext',{principalId:f.caller.principalId});
-  const note=path.join(f.directory,'build.md');
-  const missingOrdinals=content=>content.split('\n').filter(line=>line.startsWith('- 缺失原事件序号：'));
+function runNoteCli(args,unsupportedEvents=false){
   const trace=encodeURIComponent(`
     const originalFetch=globalThis.fetch;
-    globalThis.fetch=(url,options)=>{
+    globalThis.fetch=async(url,options)=>{
       const {name,args}=JSON.parse(options.body);
       process.send({name,args});
-      return originalFetch(url,options);
+      const response=await originalFetch(url,options);
+      if (!${unsupportedEvents} || !response.ok) return response;
+      const body=await response.json();
+      if (body.result?.events) body.result.events={supported:false,taskId:body.result.events.taskId};
+      return Response.json(body,{status:response.status});
     };
   `);
-  const run=(context,output=note)=>new Promise((resolve,reject)=>{
+  return new Promise((resolve,reject)=>{
     const cli=path.join(__dirname,'../../dist/cli.js');
-    const child=spawn(process.execPath,['--import','data:text/javascript,'+trace,cli,'result-note',task.taskId,
-      '--caller-descriptor',context.configuration.args.at(-1),'--output',output,'--json'],
+    const child=spawn(process.execPath,['--disable-warning=ExperimentalWarning','--import','data:text/javascript,'+trace,cli,...args],
       {windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
     let out='',err='';
     const calls=[];
@@ -141,7 +138,19 @@ test('an authorized caller exports its original result and expressly delegates t
     child.stderr.on('data',chunk=>{err+=chunk;});
     child.once('error',reject);
     child.once('close',code=>resolve({code,out,err,calls}));
-  }).then(({calls,...reply})=>{
+  });
+}
+
+test('an authorized caller exports its original result and expressly delegates the note to a second target',async t=>{
+  const f=await setup(t);
+  const review=await f.register(f.outsider,{name:'Review Agent'});
+  await f.admin('configure',{principalId:f.caller.principalId,expectedRevision:1,allowedAgentIds:[f.target.agentId,review.agentId]});
+  const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'source-build',message:'Compile'});
+  const other=await f.admin('openContext',{principalId:f.caller.principalId});
+  const note=path.join(f.directory,'build.md');
+  const missingOrdinals=content=>content.split('\n').filter(line=>line.startsWith('- 缺失原事件序号：'));
+  const run=(context,output=note)=>runNoteCli(['result-note',task.taskId,
+    '--caller-descriptor',context.configuration.args.at(-1),'--output',output,'--json']).then(({calls,...reply})=>{
     assert.deepEqual(calls,[{name:'task_result',args:{taskId:task.taskId,afterSeq:0,limit:20}}]);
     return reply;
   });
@@ -186,6 +195,65 @@ test('an authorized caller exports its original result and expressly delegates t
   assert.notEqual(second.targetAgent,task.targetAgent);
   assert.ok(f.state.tasks[1].message.includes(content));
   assert.equal(f.state.executions,2);
+});
+
+test('result-note metadata-only exports verified coverage through the caller service',async t=>{
+  const f=await setup(t);
+  const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'private-audit-request',message:'Private build prompt'});
+  const other=await f.admin('openContext',{principalId:f.caller.principalId});
+  const note=path.join(f.directory,'audit.md'),defaultNote=path.join(f.directory,'default.md');
+  const run=async(output=note,{context=f.opened,metadataOnly=true,unsupportedEvents=false}={})=>{
+    const {calls,...reply}=await runNoteCli(['result-note',task.taskId,'--caller-descriptor',
+      context.configuration.args.at(-1),'--output',output,'--json',...(metadataOnly?['--metadata-only']:[])],unsupportedEvents);
+    assert.deepEqual(calls,[{name:'task_result',args:{taskId:task.taskId,afterSeq:0,limit:20}}]);
+    return reply;
+  };
+  for(const args of [['task',task.taskId],['agents'],['--help'],[]]){
+    assert.deepEqual(await runNoteCli([...args,'--metadata-only']),{code:2,out:'',
+      err:'INVALID_ARGUMENT: Option is not supported by this command: --metadata-only\n',calls:[]});
+  }
+  const running=await run();
+  assert.equal(running.code,4);
+  assert.equal(running.out,'');
+  assert.match(running.err,/^NOTE_RESULT_UNVERIFIED:/);
+  assert.equal(fs.existsSync(note),false);
+
+  f.finish(task);
+  const target=f.state.tasks[0];
+  target.lastSeq=10;
+  target.events=[{seq:3,event:{kind:'accepted'}},{seq:6,event:{kind:'output',text:'Private build output'}},
+    {seq:8,event:{kind:'completed',result:target.result}}];
+  assert.deepEqual(await run(note,{context:other}),{code:4,out:'',
+    err:'NOTE_RESULT_REFUSED: 原结果读取被拒绝，未写入笔记。\n'});
+  assert.equal(fs.existsSync(note),false);
+
+  const header=['# AgentBridge 任务结果','','- 笔记模式：`metadata-only`','- 原调用方与原任务核验：通过',
+    '- 原任务状态：`succeeded`','- 业务验收：未评估','','## 原事件覆盖',''];
+  const content=[...header,'- 事件读取：支持','- 本页事件数：`3`','- 本页游标：`8`',
+    '- 已观察到的最大序号：`10`','- 后续事件：无','- 历史缺口：有',
+    '- 缺失原事件序号：`1-2`、`4-5`、`7`、`9-10`',''].join('\n');
+  const expectNote=async(output,expected,options,state='created')=>{
+    const reply=await run(output,options);
+    assert.equal(reply.code,0,reply.err);
+    assert.equal(reply.err,'');
+    assert.deepEqual(JSON.parse(reply.out),{state,sha256:createHash('sha256').update(expected).digest('hex')});
+    assert.equal(fs.readFileSync(output,'utf8'),expected);
+  };
+  await expectNote(note,content);
+  await expectNote(note,content,undefined,'unchanged');
+  // Exercise an older event response shape after the fixture authenticates and reads the task.
+  await expectNote(path.join(f.directory,'unsupported.md'),[...header,'- 事件读取：不支持',''].join('\n'),
+    {unsupportedEvents:true});
+  assert.equal((await run(defaultNote,{metadataOnly:false})).code,0);
+  const original=fs.readFileSync(defaultNote,'utf8');
+  assert.ok(original.includes(task.taskId));
+  for(const [output,options,expected] of [[note,{metadataOnly:false},content],[defaultNote,{},original]]){
+    const reply=await run(output,options);
+    assert.equal(reply.code,4);
+    assert.match(reply.err,/^NOTE_REVISION_CONFLICT:/);
+    assert.equal(fs.readFileSync(output,'utf8'),expected);
+  }
+  assert.equal(f.state.executions,1);
 });
 
 test('target revocation during preparation refuses the prompt and preserves the exact original intent',async t=>{
