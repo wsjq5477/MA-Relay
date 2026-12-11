@@ -3,6 +3,54 @@ import { resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import { decodeTaskLocator, encodeTaskLocator, maxTaskLocatorLength } from "./task-locator";
 import type { Task } from "./types";
 
+const comparisonFields = [
+  [1, "机器"], [2, "节点"], [3, "任务"], [4, "请求"], [5, "执行"], [6, "会话"],
+] as const;
+
+function TaskLocatorComparison({ directory, current, tasks, source }: {
+  directory: string; current: boolean; tasks: readonly Task[]; source: AuditBookmark | null;
+}) {
+  const [input, setInput] = useState("");
+  const [notice, setNotice] = useState("");
+  const [pasted, setPasted] = useState<AuditBookmark | null>(null);
+  const entry = useRef<HTMLTextAreaElement>(null);
+  const statusId = useId();
+  const bothResolved = Boolean(source && pasted && resolveAuditBookmark(pasted, directory, tasks));
+  const status = !current ? "当前快照未验证，无法对比。"
+    : !source ? "选择的原任务当前无法唯一核对。请从任务列表选择已核对的原任务。"
+    : notice || (pasted ? bothResolved ? "两条定位码均可在当前快照中唯一核对。"
+      : "粘贴定位码的原任务当前无法唯一核对。" : "");
+
+  return <>
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (!source || !input.trim()) return;
+      const identity = decodeTaskLocator(input, directory);
+      setPasted(identity);
+      setNotice(identity ? "" : "粘贴的任务定位码格式无效。");
+      if (identity) setInput("");
+      entry.current?.focus();
+    }}>
+      <label>粘贴要对比的定位码<textarea rows={2} ref={entry} value={input} spellCheck={false}
+        autoComplete="off" autoCapitalize="off" disabled={!source}
+        aria-describedby={statusId} aria-invalid={Boolean(notice)} onChange={event => {
+        const value = event.currentTarget.value;
+        const tooLong = value.length > maxTaskLocatorLength;
+        setInput(tooLong ? "" : value);
+        setNotice(tooLong ? "粘贴的任务定位码过长。" : "");
+        setPasted(null);
+      }}/></label>
+      <button className="btn small" type="submit" disabled={!source || !input.trim()}>对比</button>
+    </form>
+    <p id={statusId} role="status">{status}</p>
+    {pasted && <ul aria-label="定位码逐字段对比">
+      {comparisonFields.map(([index, label]) => <li key={index}>{label}：{
+        source && bothResolved ? (source[index] === pasted[index] ? "匹配" : "不匹配") : "未确认"
+      }</li>)}
+    </ul>}
+  </>;
+}
+
 export default function TaskLocatorPanel({ directory, current, tasks, selected, machineName, onOpen, onReviewScope }: {
   directory: string; current: boolean; tasks: readonly Task[];
   selected: AuditBookmark | null; onOpen: (value: AuditBookmark) => void;
@@ -13,11 +61,14 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
   const [unconfirmed, setUnconfirmed] = useState<AuditBookmark | null>(null);
   const [feedback, setFeedback] = useState<{ code: string; good: boolean } | null>(null);
   const [showReturnToEntry, setShowReturnToEntry] = useState(false);
+  const [showComparison, setShowComparison] = useState(false);
+  const comparisonId = useId();
   const entryStatusId = useId();
   const entryField = useRef<HTMLTextAreaElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
   const attempt = useRef(0);
-  const code = current && selected && resolveAuditBookmark(selected, directory, tasks) ? encodeTaskLocator(selected) : null;
+  const verifiedSelected = current && selected && resolveAuditBookmark(selected, directory, tasks) ? selected : null;
+  const code = verifiedSelected ? encodeTaskLocator(verifiedSelected) : null;
   const result = feedback?.code === code ? feedback : null;
   const sourceMissing = current && unconfirmed && !resolveAuditBookmark(unconfirmed, directory, tasks);
   const sourceMachineId = unconfirmed?.[1];
@@ -96,5 +147,14 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
       }}>复制任务定位码</button>
       {result && <p role="status">{result.good ? "已复制任务定位码。" : "复制失败，请从定位码字段手动复制。"}</p>}
     </div> : <p>可从下方已核对的任务生成定位码。</p>}
+    <button type="button" className="btn small" aria-expanded={showComparison} aria-controls={comparisonId}
+      onClick={() => setShowComparison(open => !open)}>本机对比任务定位码</button>
+    <div id={comparisonId}>
+      {showComparison && <TaskLocatorComparison
+        key={JSON.stringify([directory, current, selected, Boolean(verifiedSelected),
+          [...new Set(tasks.map(task => task.machineId))].sort()])}
+        directory={directory} current={current} tasks={tasks} source={verifiedSelected}
+      />}
+    </div>
   </section>;
 }

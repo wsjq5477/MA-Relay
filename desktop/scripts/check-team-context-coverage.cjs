@@ -27,7 +27,9 @@ async function checkTeamContextCoverage(browser,url) {
     receiptReads.push([params.runId,params.after]);
     if(params.runId!==run.runId){unexpected.push("wrong run");return route.abort();}
     const items=params.after
-     ? [receipt(appendResponse==="duplicate"?"x1":"x3","receiver-a",true)]
+     ? [{...receipt(appendResponse==="duplicate"?"x1":"x3","receiver-a",true),
+        ...(appendResponse==="wrong-run"?{runId:other.runId}:{})},
+        ...(appendResponse==="mixed"?[{...receipt("x4","receiver-c",true),packetId:"b".repeat(64)}]:[])]
      : [receipt("x1","receiver-a",true),receipt("x2","receiver-b",allAcknowledged)];
     const next=params.after&&appendResponse==="mismatched" ? params.after : items.at(-1).transferId;
     result={schema:1,readOnly:true,runId:run.runId,items,next,hasMore:!params.after};
@@ -144,22 +146,53 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(retry).toBeFocused();
   assert.deepEqual(receiptReads.slice(initialReads+2),[[run.runId,"x2"]]);
 
-  appendResponse="valid";
+  appendResponse="mixed";
+  const removed=filtered.getByRole("checkbox",{name:"仅看记录中已无访问权的传递",exact:true});
+  await kind.selectOption("transferId");
+  await reference.fill("x2");
+  await mode.selectOption("pending_receipt");
+  await removed.check();
+  await articles.getByText("原传递引用",{exact:true}).press("Enter");
+  const openTrace=articles.getByRole("button",{name:"追踪原包接收方",exact:true});
+  const trace=panel.getByRole("region",{name:"原包接收方追踪",exact:true});
+  const traceReceivers=trace.locator(":scope > ul > li");
+  await openTrace.press("Enter");
+  await expect(trace.getByRole("heading")).toBeFocused();
+  await expect(filtered).toHaveCount(0);
+  await expect(trace.getByText("a".repeat(64),{exact:true})).toBeVisible();
+  await expect(traceReceivers.locator(":scope > strong")).toHaveText(["同名成员（同名项 1）","同名成员（同名项 2）"]);
+  await expect(traceReceivers.nth(0).getByRole("listitem")).toHaveText(["x1 · 已接收确认"]);
+  await expect(traceReceivers.nth(1).getByRole("listitem")).toHaveText(["x2 · 待接收确认 · 授权已移除"]);
+  await expect(trace.getByText("此次读取未完成，以下仅为先前保留的记录。",{exact:true})).toBeVisible();
+  assert.equal(receiptReads.length,initialReads+3);
   appendGate=new Promise(resolve=>{releaseAppend=resolve;});
+  await retry.focus();
   await retry.evaluate(button=>{button.click();button.click();});
   await expect(retry).toHaveAttribute("aria-disabled","true");
   await expect(retry).toBeFocused();
-  await expect(filtered).toContainText("显示 1 / 2 条已核对记录");
+  await expect(trace.getByText("x3",{exact:true})).toHaveCount(0);
   await expect.poll(()=>receiptReads.slice(initialReads+3)).toEqual([[run.runId,"x2"]]);
   releaseAppend();
   appendGate=undefined;
-  await expect(grouped.getByText("已核对至列表末页。",{exact:true})).toBeVisible();
-  await expect(grouped.getByRole("heading")).toBeFocused();
+  await expect(trace.getByText("已核对至列表末页。",{exact:true})).toBeVisible();
+  await expect(trace.getByRole("heading")).toBeFocused();
   await expect(retry).toHaveCount(0);
-  await expect(filtered).toContainText("显示 2 / 3 条已核对记录");
-  await expect(kind).toHaveValue("packetId");
-  await expect(reference).toHaveValue("a".repeat(64));
-  await expect(mode).toHaveValue("acknowledged");
+  await expect(traceReceivers).toHaveCount(2);
+  await expect(traceReceivers.nth(0).getByRole("listitem")).toHaveText(["x1 · 已接收确认","x3 · 已接收确认"]);
+  await expect(trace.getByText("x4",{exact:true})).toHaveCount(0);
+  await trace.getByRole("button",{name:"返回传递明细",exact:true}).press("Enter");
+  await expect(trace).toHaveCount(0);
+  await expect(openTrace).toBeFocused();
+  await expect(filtered).toContainText("显示 1 / 4 条已核对记录");
+  await expect(kind).toHaveValue("transferId");
+  await expect(reference).toHaveValue("x2");
+  await expect(mode).toHaveValue("pending_receipt");
+  await expect(removed).toBeChecked();
+  assert.equal(receiptReads.length,initialReads+4);
+  await removed.uncheck();
+  await kind.selectOption("packetId");
+  await reference.fill("a".repeat(64));
+  await mode.selectOption("acknowledged");
   await expect(selectedMessage).toBeChecked();
   await expect(target).toHaveValue(member.agentId);
   await expect(totals).toHaveText(expected(1,0,0));
@@ -174,20 +207,27 @@ async function checkTeamContextCoverage(browser,url) {
   messages=[];
   await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 当前核对范围内没有同一标识的记录。"],{timeout:10000});
 
-  appendResponse="mismatched";
+  appendResponse="wrong-run";
   await panel.getByRole("button",{name:"刷新传递审计",exact:true}).press("Enter");
   await expect(remaining).toBeVisible();
+  await pending.press("Space");
+  await articles.getByText("原传递引用",{exact:true}).press("Enter");
+  await openTrace.press("Enter");
+  await expect(trace.getByText("还有后续传递记录未核对。",{exact:true})).toBeVisible();
   await loadMore.press("Enter");
   await expect(retry).toBeVisible();
+  await expect(panel.getByText("传递审计响应无法匹配原工作与收据，未显示未核对内容。",{exact:true})).toBeVisible();
+  await expect(trace.getByText("此次读取未完成，以下仅为先前保留的记录。",{exact:true})).toBeVisible();
+  await expect(trace.getByText("x3",{exact:true})).toHaveCount(0);
   appendResponse="valid";
   appendGate=new Promise(resolve=>{releaseAppend=resolve;});
   await retry.press("Enter");
   await expect(retry).toHaveAttribute("aria-disabled","true");
   await expect.poll(()=>receiptReads.length).toBe(initialReads+7);
-  await pending.press("Space");
   await selected.selectOption(other.runId);
   await expect(review).toHaveCount(0);
   await expect(grouped).toHaveCount(0);
+  await expect(trace).toHaveCount(0);
   await expect(reference).toHaveCount(0);
   allAcknowledged=true;
   await selected.selectOption(run.runId);
@@ -195,6 +235,9 @@ async function checkTeamContextCoverage(browser,url) {
   await panel.locator("summary").first().press("Enter");
   await panel.getByRole("button",{name:"读取传递审计",exact:true}).press("Enter");
   await expect(remaining).toBeVisible();
+  await expect(trace).toHaveCount(0);
+  await articles.first().getByText("原传递引用",{exact:true}).press("Enter");
+  await articles.first().getByRole("button",{name:"追踪原包接收方",exact:true}).press("Enter");
   const lateAppend=page.waitForResponse(response=>{
    const request=response.request();
    if(new URL(request.url()).pathname!=="/rpc")return false;
@@ -205,6 +248,11 @@ async function checkTeamContextCoverage(browser,url) {
   appendGate=undefined;
   await (await lateAppend).finished();
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await expect(trace.getByText("还有后续传递记录未核对。",{exact:true})).toBeVisible();
+  await expect(traceReceivers.nth(0).getByRole("listitem")).toHaveText(["x1 · 已接收确认"]);
+  await expect(traceReceivers.nth(1).getByRole("listitem")).toHaveText(["x2 · 已接收确认 · 授权已移除"]);
+  await expect(trace.getByText("x3",{exact:true})).toHaveCount(0);
+  await trace.getByRole("button",{name:"返回传递明细",exact:true}).press("Enter");
   await expect(filtered).toContainText("显示 2 / 2 条已核对记录");
   await expect(retry).toHaveCount(0);
   await expect(reference).toHaveValue("");

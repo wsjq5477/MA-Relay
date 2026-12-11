@@ -12,7 +12,9 @@ async function checkExactTaskLocator(browser,url) {
  const replacement={...task,executionId:"loc-exec-different",message:"不能打开替代任务"};
  const otherMachine={...machine,machineId:"locator-other-machine",name:"另一台定位机器"};
  const otherTask={...task,machineId:otherMachine.machineId};
- let mode="valid",badReply=false;
+ const handoff={...otherTask,requestId:"REQ-741",executionId:"loc-exec-handoff"};
+ const handoffCode=JSON.stringify(["ma-relay-task/v1",handoff.machineId,handoff.nodeId,handoff.taskId,handoff.requestId,handoff.executionId,handoff.conversationId]);
+ let mode="valid",badReply=false,rpcCount=0;
  try{
   await page.addInitScript(()=>{
    // Keep unrelated polling out of this explicit locator/read fixture.
@@ -28,11 +30,14 @@ async function checkExactTaskLocator(browser,url) {
    const req=route.request(),u=new URL(req.url());if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
    if(u.pathname!=="/rpc")return route.continue();
    const {method,params={}}=req.postDataJSON();let result;
+   // Snapshot and pending recovery reads run periodically, independently of the locator.
+   if (!["snapshot","graphPending"].includes(method) || params===null || typeof params!=="object" || Array.isArray(params) || Object.keys(params).length!==0) rpcCount++;
    if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot"){
     if(mode==="stale")return route.fulfill({json:{ok:false,error:{code:"BACKEND_UNAVAILABLE",message:"locator fixture outage"}}});
     const snapshot={directory,configured:true,machines:[machine],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:mode==="duplicate"?[task,replacement]:[task],conversations:[]};
-    result=mode==="other-machine"?{...snapshot,machines:[otherMachine],tasks:[otherTask]}:snapshot;
+    result=mode==="compare"?{...snapshot,machines:[machine,otherMachine],tasks:[task,handoff]}
+     :mode==="other-machine"?{...snapshot,machines:[otherMachine],tasks:[otherTask]}:snapshot;
    }
    if(method==="graphPending")result=[];
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -130,6 +135,60 @@ async function checkExactTaskLocator(browser,url) {
   await expect(entry).toBeFocused();
   await expect(reuse).toHaveCount(0);
   await expect(drawer).toBeHidden();
+  assert.deepEqual(calls,callsBeforeScopeChange);
+  mode="compare";await refresh.press("Enter");
+  await audit.getByRole("button",{name:"生成定位码："+machine.machineId+" / "+task.taskId,exact:true}).press("Enter");
+  await expect(source).toHaveValue(expected);
+  await page.waitForLoadState("networkidle");
+  const beforeComparison=rpcCount;
+  const toggle=panel.getByRole("button",{name:"本机对比任务定位码",exact:true});
+  const compareEntry=panel.getByRole("textbox",{name:"粘贴要对比的定位码",exact:true});
+  const compare=panel.getByRole("button",{name:"对比",exact:true});
+  const rows=panel.getByRole("list",{name:"定位码逐字段对比",exact:true}).getByRole("listitem");
+  await expect(compareEntry).toHaveCount(0);
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded","true");
+  await page.keyboard.press("Tab");
+  await expect(compareEntry).toBeFocused();
+  await compareEntry.fill("  "+expected+"  ");
+  await page.keyboard.press("Tab");
+  await expect(compare).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(compareEntry).toBeFocused();
+  await expect(compareEntry).toHaveValue("");
+  await expect(compareEntry).toHaveAccessibleDescription("两条定位码均可在当前快照中唯一核对。");
+  await expect(rows).toHaveText(["机器：匹配","节点：匹配","任务：匹配","请求：匹配","执行：匹配","会话：匹配"]);
+  await compareEntry.fill(handoffCode);
+  await compare.press("Enter");
+  await expect(rows).toHaveText(["机器：不匹配","节点：匹配","任务：匹配","请求：不匹配","执行：不匹配","会话：匹配"]);
+  await compareEntry.fill(expected.replace(task.executionId,"loc-exec-stale"));
+  await compare.press("Enter");
+  await expect(compareEntry).toHaveAccessibleDescription("粘贴定位码的原任务当前无法唯一核对。");
+  await expect(rows).toHaveText(["机器：未确认","节点：未确认","任务：未确认","请求：未确认","执行：未确认","会话：未确认"]);
+  await compareEntry.fill(JSON.stringify(JSON.parse(expected).slice(0,-1)));
+  await compare.press("Enter");
+  await expect(compareEntry).toHaveAttribute("aria-invalid","true");
+  await expect(compareEntry).toHaveAccessibleDescription("粘贴的任务定位码格式无效。");
+  await expect(rows).toHaveCount(0);
+  await toggle.press("Enter");
+  await expect(compareEntry).toHaveCount(0);
+  await toggle.press("Enter");
+  await expect(compareEntry).toHaveValue("");
+  await expect(entry).toHaveValue(expected);
+  await expect(drawer).toBeHidden();
+  assert.equal(rpcCount,beforeComparison);
+  assert.deepEqual(await page.evaluate(()=>window.locatorCopies),[expected]);
+  await compareEntry.fill(handoffCode);
+  mode="valid";await refresh.press("Enter");
+  await expect(compareEntry).toHaveValue("");
+  await expect(compareEntry).toBeEnabled();
+  await compareEntry.fill(expected);
+  mode="duplicate";await refresh.press("Enter");
+  await expect(compareEntry).toBeDisabled();
+  await expect(compareEntry).toHaveValue("");
+  await expect(compareEntry).toHaveAccessibleDescription("选择的原任务当前无法唯一核对。请从任务列表选择已核对的原任务。");
+  mode="stale";await refresh.press("Enter");
+  await expect(compareEntry).toHaveAccessibleDescription("当前快照未验证，无法对比。");
   assert.deepEqual(calls,callsBeforeScopeChange);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

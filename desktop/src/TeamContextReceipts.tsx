@@ -23,8 +23,10 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const [referenceType, setReferenceType] = useState<'transferId' | 'packetId'>('transferId');
   const [reference, setReference] = useState('');
+  const [traceTransferId, setTraceTransferId] = useState<string | null>(null);
   const generation = useRef(0), mounted = useRef(false), lock = useRef(false);
   const appendButton = useRef<HTMLButtonElement>(null), coverageHeading = useRef<HTMLHeadingElement>(null);
+  const traceOpener = useRef<HTMLButtonElement | null>(null);
   const canAppend = !!next && (coverage === 'more' || coverage === 'appendFailed');
   useEffect(() => {
     mounted.current = true; generation.current++; lock.current = false;
@@ -34,10 +36,23 @@ function RunContextReceipts({ runId }: { runId: string }) {
   useLayoutEffect(() => {
     if (!readState.busy) lock.current = false;
   }, [readState]);
+  useLayoutEffect(() => {
+    if (traceTransferId !== null) {
+      coverageHeading.current?.focus();
+    } else if (traceOpener.current) {
+      traceOpener.current.focus();
+      traceOpener.current = null;
+    }
+  }, [traceTransferId]);
   async function read(append = false) {
     if (!mounted.current || lock.current || (append && !canAppend)) return;
     lock.current = true; const original = ++generation.current, after = append ? next || undefined : undefined;
-    setReadState({ busy: true, notice: '' }); if (!append) { setItems(null); setCoverage(null); setNext(null); }
+    setReadState({ busy: true, notice: '' });
+    if (!append) {
+      traceOpener.current = null;
+      setTraceTransferId(null);
+      setItems(null); setCoverage(null); setNext(null);
+    }
     let failure = '';
     try {
       const result = verifyContextReceipts(await call('team.contextTransfers', { runId, ...(after ? { after } : {}) }), runId, after);
@@ -55,18 +70,23 @@ function RunContextReceipts({ runId }: { runId: string }) {
       if (mounted.current && generation.current === original) setReadState({ busy: false, notice: failure });
     }
   }
-  const byReceiver = new Map<string, { name: string; total: number; acknowledged: number }>();
+  const loaded = items ?? [];
+  const trace = loaded.find(receipt => receipt.transferId === traceTransferId);
+  const scopedItems = trace
+    ? loaded.filter(receipt => receipt.runId === trace.runId && receipt.packetId === trace.packetId)
+    : loaded;
+  const byReceiver = new Map<string, { name: string; receipts: ContextReceipt[]; acknowledged: number }>();
   let acknowledged = 0;
-  for (const receipt of items ?? []) {
-    const current = byReceiver.get(receipt.targetAgentId) ?? { name: receipt.targetName, total: 0, acknowledged: 0 };
-    current.total++;
+  for (const receipt of scopedItems) {
+    const current = byReceiver.get(receipt.targetAgentId) ?? { name: receipt.targetName, receipts: [], acknowledged: 0 };
+    current.receipts.push(receipt);
     if (receipt.stage === 'acknowledged') { current.acknowledged++; acknowledged++; }
     byReceiver.set(receipt.targetAgentId, current);
   }
   const receivers = [...byReceiver.entries()];
   const repeatedNames = new Map<string, number>();
   for (const [, row] of receivers) repeatedNames.set(row.name, (repeatedNames.get(row.name) ?? 0) + 1);
-  const visible = (items ?? []).filter(receipt =>
+  const visible = loaded.filter(receipt =>
     (stage === 'all' || receipt.stage === stage) &&
     (!accessRemovedOnly || receipt.recipientAuthorized === false) &&
     (!reference || receipt[referenceType] === reference),
@@ -76,26 +96,34 @@ function RunContextReceipts({ runId }: { runId: string }) {
     <button className="btn small" disabled={busy} onClick={() => void read()}>{items === null ? '读取传递审计' : '刷新传递审计'}</button>
     {busy && <p role="status">正在读取传递记录…</p>}{notice && <p role="status">{notice}</p>}
     {items?.length === 0 && <p>当前工作没有已保存的选材传递记录。</p>}
-    {!!items?.length && <section aria-label="接收方确认覆盖">
-      <h3 ref={coverageHeading} tabIndex={-1}>接收方确认覆盖</h3>
-      <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>
+    {!!items?.length && <section aria-label={trace ? '原包接收方追踪' : '接收方确认覆盖'}>
+      <h3 ref={coverageHeading} tabIndex={-1}>{trace ? '原包接收方追踪' : '接收方确认覆盖'}</h3>
+      {trace ? <>
+        <button className="btn small" onClick={() => setTraceTransferId(null)}>返回传递明细</button>
+        <p>原包摘要：<code style={{ overflowWrap: 'anywhere' }}>{trace.packetId}</code></p>
+        <p>当前工作已核对页中有 {scopedItems.length} 条传递匹配此原包。其他接收方的发送与接收、跨机器传递及业务完成情况无法由此判断。</p>
+      </> : <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>}
       {coverage === 'more' && <p>还有后续传递记录未核对。</p>}
       {coverage === 'complete' && <p>已核对至列表末页。</p>}
       {coverage === 'appendFailed' && <p>此次读取未完成，以下仅为先前保留的记录。</p>}
-      <label>
+      {!trace && <label>
         <input type="checkbox" checked={pendingReceiversOnly}
           onChange={event => setPendingReceiversOnly(event.currentTarget.checked)} />
         仅看有待接收确认的接收方
-      </label>
-      {pendingReceiversOnly && acknowledged === items.length
+      </label>}
+      {!trace && pendingReceiversOnly && acknowledged === items.length
         ? <p>已核对的记录中没有待接收确认的传递。</p>
         : <ul>{receivers.map(([id,row], i) =>
-          (!pendingReceiversOnly || row.acknowledged < row.total) && <li key={id}>
+          (trace || !pendingReceiversOnly || row.acknowledged < row.receipts.length) && <li key={id}>
             <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
-            {"："}{row.acknowledged} / {row.total}
+            {trace ? <ul>{row.receipts.map(receipt => <li key={receipt.transferId}>
+              <code style={{ overflowWrap: 'anywhere' }}>{receipt.transferId}</code>
+              {' · '}{receipt.stage === 'acknowledged' ? '已接收确认' : '待接收确认'}
+              {!receipt.recipientAuthorized && ' · 授权已移除'}
+            </li>)}</ul> : <>{"："}{row.acknowledged} / {row.receipts.length}</>}
           </li>)}</ul>}
     </section>}
-    {!!items?.length && <section aria-label="筛选后的传递明细">
+    {!!items?.length && <section aria-label="筛选后的传递明细" hidden={!!trace}>
       <h3>筛选后的传递明细</h3>
       <label>接收状态
         <select value={stage} onChange={event => {
@@ -135,7 +163,12 @@ function RunContextReceipts({ runId }: { runId: string }) {
         {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}
         {!x.recipientAuthorized && <p>记录显示目标成员已无这项工作的访问权。历史记录保留。</p>}
         <p className="team-meta">文档 {x.materials.documents} · 任务 {x.materials.tasks} · 消息 {x.materials.messages} · 产物引用 {x.materials.artifacts}</p>
-        <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p></details>
+        <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p>
+          <button className="btn small" onClick={event => {
+            traceOpener.current = event.currentTarget;
+            setTraceTransferId(x.transferId);
+          }}>追踪原包接收方</button>
+        </details>
       </article>)}
     </section>}
     {canAppend && <button ref={appendButton} className="btn small" aria-disabled={busy} onClick={() => void read(true)}>
