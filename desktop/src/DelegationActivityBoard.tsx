@@ -6,8 +6,9 @@ import type { AgentNode, Machine, Snapshot, Task } from "./types";
 
 type Evidence = ReturnType<typeof indexDelegationEvidence>;
 type Filter = "all" | "active" | "terminal";
+type MachineBoundary = "same" | "distinct";
 type RouteFocus = { directory: Snapshot["directory"]; route: string };
-type Run = { key: AuditBookmark; task: Task; accepted: boolean; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine };
+type Run = { key: AuditBookmark; task: Task; accepted: boolean; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine; boundary: MachineBoundary };
 function unique<T>(rows: readonly T[], key: (row: T) => string) {
   const result = new Map<string, T | null>();
   for (const row of rows) {
@@ -46,11 +47,13 @@ function groupCalls(data: Snapshot, evidence: Evidence) {
       task.nodeId !== to.nodeId || task.machineId !== to.machineId ||
       resolveAuditBookmark(key, data.directory, data.tasks) !== task) continue;
     const id = JSON.stringify(key);
-    matched.set(id, matched.has(id) ? null : { key, task, accepted: receipt.state === "accepted", from, to, fromMachine, toMachine });
+    const boundary = fromMachine.machineId === toMachine.machineId ? "same" : "distinct";
+    matched.set(id, matched.has(id) ? null : { key, task, accepted: receipt.state === "accepted", from, to, fromMachine, toMachine, boundary });
   }
   const calls = [...matched.values()].flatMap(row => row ? [row] : [])
     .sort((a,b) => (b.task.updatedAt || "").localeCompare(a.task.updatedAt || "") || a.task.taskId.localeCompare(b.task.taskId));
-  return {calls, excluded: eligibleReceipts - calls.length};
+  const sameMachineCount = calls.filter(run => run.boundary === "same").length;
+  return {calls, excluded: eligibleReceipts - calls.length, sameMachineCount};
 }
 
 export default function DelegationActivityBoard({ data, evidence, current, onOpen }: {
@@ -58,8 +61,10 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
 }) {
   const id = useId();
   const routeId = `${id}-route`;
+  const boundaryId = `${id}-machine-boundary`;
   const requestIdInput = `${id}-request-id`;
   const [filter, setFilter] = useState<Filter>("all");
+  const [boundaryFilter, setBoundaryFilter] = useState<"all" | MachineBoundary>("all");
   const [requestIdQuery, setRequestIdQuery] = useState("");
   const [opened, setOpened] = useState(false);
   const [focus, setFocus] = useState<RouteFocus | null>(null);
@@ -99,6 +104,7 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
     if (focusedRoute !== null && route !== focusedRoute) return [];
     const rows = lane.rows.filter(run =>
       (filter === "all" || isTerminal(run.task) === (filter === "terminal")) &&
+      (!current || boundaryFilter === "all" || run.boundary === boundaryFilter) &&
       (requestIdQuery === "" || run.task.requestId === requestIdQuery));
     return rows.length ? [{ route, lane, rows }] : [];
   });
@@ -117,6 +123,18 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
       <select id={id} value={filter} onChange={e=>setFilter(e.currentTarget.value as Filter)}>
         <option value="all">全部可核对</option><option value="active">未终态</option><option value="terminal">已终态</option>
       </select>
+      {current && grouped && (
+        <>
+          <label htmlFor={boundaryId}>机器边界</label>
+          <select id={boundaryId} value={boundaryFilter} aria-describedby={`${boundaryId}-scope`}
+            onChange={event => setBoundaryFilter(event.currentTarget.value as "all" | MachineBoundary)}>
+            <option value="all">全部机器边界</option>
+            <option value="same">同一登记机器 ID</option>
+            <option value="distinct">不同登记机器 ID</option>
+          </select>
+          <p id={`${boundaryId}-scope`}>同一登记机器 ID {grouped.sameMachineCount} 条，不同登记机器 ID {grouped.calls.length - grouped.sameMachineCount} 条（不受筛选影响）。仅凭不同的登记机器 ID 无法确认端点位于独立物理主机。</p>
+        </>
+      )}
       {current && (options.length > 1 || focusedRoute !== null) && (
         <>
           <label htmlFor={routeId}>委派方向</label>
@@ -152,7 +170,7 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
         aria-describedby={`${requestIdInput}-scope`}
         onChange={event => setRequestIdQuery(event.currentTarget.value)}
       />
-      <p id={`${requestIdInput}-scope`}>仅在看板记录中精确匹配，沿用当前委派方向和执行阶段。</p>
+      <p id={`${requestIdInput}-scope`}>仅在看板记录中精确匹配，沿用当前看板筛选。</p>
       {visibleLanes.map(({ route, lane, rows }) => {
         const { label, live } = lane;
         return <article className="delegation-activity-lane" key={route}>

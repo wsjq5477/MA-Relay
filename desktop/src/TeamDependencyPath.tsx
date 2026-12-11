@@ -143,3 +143,77 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
     </section>
   </details>;
 }
+
+function downstreamImpact(root: TeamWorkItem, items: ReadonlyMap<string, TeamWorkItem[]>) {
+  const rootId = root.workItemId;
+  let remainingItems = 64;
+  let remainingRefs = 4096;
+  if (items.get(rootId)?.[0] !== root || items.size > remainingItems) return null;
+
+  const reverse = new Map<string, Set<string>>();
+  for (const [id, matches] of items) {
+    remainingItems -= matches.length;
+    if (remainingItems < 0 || typeof id !== "string" || !id.trim()) return null;
+    for (const item of matches) {
+      if (item.workItemId !== id || !Array.isArray(item.dependsOn)) return null;
+      remainingRefs -= item.dependsOn.length;
+      if (remainingRefs < 0) return null;
+      for (const ref of item.dependsOn) {
+        if (typeof ref !== "string" || !ref.trim()) return null;
+        let dependents = reverse.get(ref);
+        if (!dependents) {
+          dependents = new Set<string>();
+          reverse.set(ref, dependents);
+        }
+        dependents.add(id);
+      }
+    }
+  }
+
+  const visiting = new Set<string>();
+  const checked = new Map<string, TeamWorkItem>();
+  function visit(id: string): boolean {
+    if (visiting.has(id)) return false;
+    if (checked.has(id)) return true;
+    const matches = items.get(id);
+    const candidate = matches?.[0];
+    if (matches?.length !== 1 || !candidate || candidate.dependsOn.some(ref => items.get(ref)?.length !== 1)) return false;
+
+    visiting.add(id);
+    for (const dependent of reverse.get(id) ?? []) {
+      if (!visit(dependent)) return false;
+    }
+    visiting.delete(id);
+    checked.set(id, candidate);
+    return true;
+  }
+
+  if (!visit(rootId)) return null;
+  checked.delete(rootId);
+  const direct = reverse.get(rootId);
+  return [...checked.values()].map(target => ({
+    target, direct: direct?.has(target.workItemId) ?? false,
+  })).sort((left, right) => Number(right.direct) - Number(left.direct));
+}
+
+export function TeamDownstreamImpact({ root, items, stale, onLocate }: Parameters<typeof TeamDependencyPath>[0]) {
+  const [open, setOpen] = useState(false);
+  const impact = useMemo(() => open && !stale ? downstreamImpact(root, items) : null, [open, stale, root, items]);
+  return <details className="team-dependency-path" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>查看下游影响</summary>
+    {open && <section aria-label="下游影响">
+      {stale ? <p role="status">当前工作未重新核对，暂不显示下游影响。</p>
+        : impact === null ? <p role="status">依赖记录无法完整核对或超出查看上限，暂无法核对下游任务。</p>
+        : <>
+          <p>仅核对当前工作记录中的依赖关系。</p>
+          {impact.length === 0 ? <p>当前工作没有记录依赖此项的任务。</p>
+            : <ul>{impact.map(({ target, direct }) => <li key={target.workItemId}>
+              <strong>{direct ? "直接依赖" : "间接依赖"}</strong> · {target.title} · {target.workItemId}
+              <button type="button" className="text-btn"
+                aria-label={`定位下游任务：${target.title} · ${target.workItemId}`}
+                onClick={() => onLocate(target)}>定位任务</button>
+            </li>)}</ul>}
+        </>}
+    </section>}
+  </details>;
+}

@@ -12,10 +12,12 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   createdAt:"2031-04-10T08:00:00Z",updatedAt:"2031-04-10T08:00:00Z"});
  const second={...to,nodeId:"board-to-node-second"};
  const additional={...make(15,"succeeded"),nodeId:second.nodeId};
+ const local={...to,nodeId:"board-local-node",machineId:a.machineId};
+ const sameMachine={...make(16,"succeeded",a),nodeId:local.nodeId};
  const task1=make(11,"running"),task2=make(12,"running"),task3=make(13,"succeeded"),wrong=make(14,"running",a);
  const receipt=t=>({delegationId:"delegation-"+t.taskId,requestId:t.requestId,taskId:t.taskId,leaderId:from.nodeId,memberId:t.nodeId,
   parentRequestId:"fixture-origin",message:"fixture private prompt",state:"accepted",conversationId:t.conversationId,createdAt:t.createdAt});
- const tasks=[task1,task2,task3,wrong,...(routeFocus?[additional]:[])],delegations=tasks.map(receipt);
+ const tasks=[task1,task2,task3,wrong,...(routeFocus?[additional,sameMachine]:[])],delegations=tasks.map(receipt);
  let mode="normal";
  try{
   page.on("pageerror",e=>errors.push(e.message));
@@ -27,12 +29,12 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     if(mode==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture"}}});
     const target=mode==="disconnected"||mode==="wait-disconnected"?{...to,connected:false}:to;
     const observed=mode==="waiting"||mode==="wait-disconnected" ? tasks.map(task => task===task1||task===task2 ? {...task,waiting:{kind:task===task1?"permission":"input",summary:"do not display pending details",requestIds:["private-fixture-id"]}} : task) : tasks;
-    result={directory:dir,configured:true,machines:[a,b],nodes:[from,target,...(routeFocus?[second]:[])],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:observed,conversations:[],delegations,
-     collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId,...(routeFocus&&mode!=="route-removed"?[second.nodeId]:[])]}};
+    result={directory:dir,configured:true,machines:[a,b],nodes:[from,target,...(routeFocus?[second,local]:[])],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:observed,conversations:[],delegations,
+     collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId,...(routeFocus&&mode!=="route-removed"?[second.nodeId,local.nodeId]:[])]}};
    }
    if(method==="preview.preferences")result={directory:dir,platform:"win32",theme:"dark",distribution:""};
    if(method==="graphPending")result=[];
-   if(method==="graphLayout")result={version:1,layoutRevision:7,groups:{[a.machineId]:{x:60,y:65},[b.machineId]:{x:300,y:80}},nodes:{[from.nodeId]:{x:30,y:60},[to.nodeId]:{x:35,y:130},[second.nodeId]:{x:35,y:280}},viewport:{x:45,y:45,zoom:0.85}};
+   if(method==="graphLayout")result={version:1,layoutRevision:7,groups:{[a.machineId]:{x:60,y:65},[b.machineId]:{x:300,y:80}},nodes:{[from.nodeId]:{x:30,y:60},[to.nodeId]:{x:35,y:130},...(routeFocus?{[second.nodeId]:{x:35,y:280},[local.nodeId]:{x:35,y:240}}:{})},viewport:{x:45,y:45,zoom:0.85}};
    if(method==="ipc"&&params.op==="task"){
     reads.push([params.machineId,params.taskId]);result=tasks.find(t=>t.machineId===params.machineId&&t.taskId===params.taskId);
    }
@@ -46,22 +48,43 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   if(routeFocus){
     const direction=board.getByRole("combobox",{name:"委派方向",exact:true});
     const stage=board.getByRole("combobox",{name:"执行阶段",exact:true});
-    const label="发送端 / 调用者 → 执行端 / 执行者";
-    await expect(direction.getByRole("option")).toHaveText(["全部方向","1. "+label,"2. "+label]);
-    await direction.selectOption({label:"2. "+label});
-    await expect(board.getByRole("listitem")).toHaveCount(1);
-    await expect(board).toContainText("board-task-15");
-    await expect(board).not.toContainText("board-task-13");
+    const boundary=board.getByRole("combobox",{name:"机器边界",exact:true});
     const lookup=board.getByRole("searchbox",{name:"原请求 ID",exact:true});
     const rows=board.getByRole("listitem");
+    const label="发送端 / 调用者 → 执行端 / 执行者";
+    await expect(direction.getByRole("option")).toHaveText(["全部方向","1. 发送端 / 调用者 → 发送端 / 执行者","2. "+label,"3. "+label]);
+    await expect(board).toContainText("同一登记机器 ID 1 条，不同登记机器 ID 4 条");
+    await expect(board).toContainText("仅凭不同的登记机器 ID 无法确认端点位于独立物理主机");
+    await stage.focus();
+    await page.keyboard.press("Tab");
+    await expect(boundary).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(boundary).toHaveValue("same");
+    await expect(rows).toHaveText([/board-task-16/]);
+    await page.keyboard.press("ArrowDown");
+    await expect(boundary).toHaveValue("distinct");
+    await expect(rows).toHaveCount(4);
+    await page.keyboard.press("Tab");
+    await expect(direction).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(lookup).toBeFocused();
+    await direction.selectOption({label:"3. "+label});
+    await expect(rows).toHaveCount(1);
     await lookup.fill(task3.requestId);
     await expect(rows).toHaveCount(0);
     await lookup.fill(additional.requestId);
     await expect(rows).toHaveText([/board-task-15/]);
+    await boundary.selectOption("same");
+    await expect(rows).toHaveCount(0);
+    await expect(direction).toHaveValue("3");
+    await expect(lookup).toHaveValue(additional.requestId);
+    await boundary.selectOption("distinct");
+    await expect(rows).toHaveText([/board-task-15/]);
     await stage.selectOption("active");
     await expect(board.getByRole("listitem")).toHaveCount(0);
-    await expect(direction).toHaveValue("2");
+    await expect(direction).toHaveValue("3");
     await stage.selectOption("all");
+    await boundary.selectOption("all");
     const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
     mode="route-removed";await refresh();
     await expect(direction).toHaveCount(0);
@@ -78,13 +101,18 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     await expect(board.getByRole("listitem")).toHaveCount(3);
     mode="normal";await refresh();
     await expect(direction).toHaveValue("");
-    await expect(board.getByRole("listitem")).toHaveCount(4);
-    await direction.selectOption("2");
+    await expect(rows).toHaveCount(5);
+    await boundary.selectOption("distinct");
+    await direction.selectOption("3");
     mode="stale";await refresh();
     await expect(direction).toHaveCount(0);
-    await expect(board.getByRole("listitem")).toHaveCount(4);
+    await expect(boundary).toHaveCount(0);
+    await expect(board).not.toContainText("同一登记机器 ID 1 条");
+    await expect(rows).toHaveCount(5);
     mode="normal";await refresh();
     await expect(direction).toHaveValue("");
+    await expect(boundary).toHaveValue("distinct");
+    await expect(rows).toHaveCount(4);
     assert.deepEqual(reads,[]);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
 
     const sidebar=page.locator(".sidebar");
@@ -94,15 +122,19 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     const drawer=page.getByRole("dialog",{name:"任务详情",exact:true});
     const activate=(control,input)=>
       input==="keyboard" ? control.press("Enter") : control.click();
-    for(const [input,value,task] of [
-      ["keyboard","2",additional],
-      ["pointer","1",task2],
-      ["pointer","2",additional],
-      ["keyboard","1",task2],
+    for(const [input,value,task,machineBoundary,routeRows] of [
+      ["keyboard","3",additional,"distinct",1],
+      ["pointer","2",task2,"distinct",3],
+      ["pointer","3",additional,"distinct",1],
+      ["keyboard","2",task2,"distinct",3],
+      ["keyboard","1",sameMachine,"same",1],
     ]){
       await expect(drawer).toHaveCount(0);
+      await boundary.selectOption(machineBoundary);
       await direction.selectOption(value);
-      await expect(board.getByRole("listitem")).toHaveCount(value==="2" ? 1 : 3);
+      await expect(rows).toHaveCount(routeRows);
+      await lookup.fill(task.requestId);
+      await expect(rows).toHaveCount(1);
       const beforeOpen=reads.length;
       const openOriginal=board.getByRole("button",{name:"打开委派原执行："+task.taskId,exact:true});
       await activate(openOriginal,input);
@@ -122,8 +154,8 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
       await expect(summary).toHaveCount(1);
       await activate(summary,input);
       await expect(board).toHaveCount(1);
-      await expect(board.locator("ul:visible")).toHaveCount(2);
-      await expect(board.getByRole("listitem")).toHaveCount(4);
+      await expect(board.locator("ul:visible")).toHaveCount(3);
+      await expect(rows).toHaveCount(5);
       await expect(drawer).toHaveCount(0);
       assert.deepEqual(reads.slice(beforeSwitch),[]);
     }
@@ -155,6 +187,7 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   mode="duplicate";await refresh();
   await expect(board.getByRole("listitem")).toHaveCount(1);
   await expect(board).not.toContainText("board-task-11");
+  await expect(board).toContainText("同一登记机器 ID 0 条，不同登记机器 ID 2 条");
   mode="normal";await refresh();await expect(board.getByRole("listitem")).toHaveCount(2);
   mode="waiting";await refresh();
   await expect(board).toContainText("board-task-11 · 原执行等待许可");

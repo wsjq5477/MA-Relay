@@ -1,5 +1,5 @@
 import TeamDependencyOverview from "./TeamDependencyOverview";
-import TeamDependencyPath from "./TeamDependencyPath";
+import TeamDependencyPath, { TeamDownstreamImpact } from "./TeamDependencyPath";
 import TeamAcceptanceReceipt, { teamAcceptanceReceiptData } from "./TeamAcceptanceReceipt";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -430,6 +430,9 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
         <pre>{item.description}</pre><DependencyEvidence references={item.dependsOn} items={dependencyItems}/>
         <TeamDependencyPath root={item} items={dependencyItems} stale={stale}
           onLocate={locateDependency} />
+        {Object.hasOwn(states, item.state) && item.state !== "completed" && <TeamDownstreamImpact
+          key={JSON.stringify([context.run.teamId, runId])} root={item}
+          items={dependencyItems} stale={stale} onLocate={locateDependency} />}
         {current?.artifact && <p tabIndex={-1} ref={paragraph => {
           if (paragraph) artifactParagraphs.current.set(item, paragraph);
           else artifactParagraphs.current.delete(item);
