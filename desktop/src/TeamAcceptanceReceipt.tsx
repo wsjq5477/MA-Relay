@@ -6,24 +6,33 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
   if (!Array.isArray(context.workItems)) return null;
   const items = context.workItems;
   const ids = new Set<string>();
-  let accepted = 0, review = 0, blocked = 0, underway = 0;
+  const counts = {
+    completed: { delivery: 0, verification: 0, unknown: 0 },
+    review: { delivery: 0, verification: 0, unknown: 0 },
+    blocked: { delivery: 0, verification: 0, unknown: 0 },
+  };
+  let underway = 0;
   for (const item of items) {
     if (!item || typeof item.workItemId !== "string" || !item.workItemId.trim() || ids.has(item.workItemId) || !states.has(item.state)) return null;
     ids.add(item.workItemId);
-    if (item.state === "completed") accepted++;
-    if (item.state === "review") review++;
-    if (item.state === "blocked") blocked++;
-    if (item.state === "waiting" || item.state === "ready" || item.state === "running") underway++;
+    if (item.state === "completed" || item.state === "review" || item.state === "blocked") {
+      const kind = item.kind === "delivery" || item.kind === "verification" ? item.kind : "unknown";
+      counts[item.state][kind]++;
+    } else if (item.state === "waiting" || item.state === "ready" || item.state === "running") {
+      underway++;
+    }
   }
   const overall = context.acceptance;
   if (overall != null && (typeof overall.acceptedBy !== "string" || !overall.acceptedBy.trim()
     || typeof overall.acceptedAt !== "string" || !Number.isFinite(Date.parse(overall.acceptedAt)))) return null;
+  const formatCount = ({ delivery, verification, unknown }: typeof counts.completed) =>
+    `${delivery + verification + unknown}（交付任务 ${delivery}，独立复验任务 ${verification}，类型未确认 ${unknown}）`;
   return [
     "小队工作验收摘要",
     "总任务：" + items.length,
-    "已验收：" + accepted,
-    "待验收：" + review,
-    "受阻：" + blocked,
+    "已验收：" + formatCount(counts.completed),
+    "待验收：" + formatCount(counts.review),
+    "受阻：" + formatCount(counts.blocked),
     "等待、就绪或进行中：" + underway,
     "总工作验收记录：" + (overall ? "已记录" : "未记录"),
   ].join("\n");

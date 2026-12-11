@@ -29,8 +29,15 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     n(b, "browser", "来源未经确认的超长名称" + "BrowserAgent".repeat(11), "chatgpt-web", {
       connectionCapabilities: { execution: true, bridgeMcp: true, delegation: true, resume: true },
     }),
+    n(a, "conflict", "两份不同的记录", "codex", {
+      connectionCapabilities: { execution: true, bridgeMcp: true, delegation: true },
+    }),
+    n(a, "conflict", "两份不同的记录", "codex", {
+      connectionCapabilities: { execution: true, bridgeMcp: false, delegation: true, resume: true },
+    }),
   ];
   const unexpected = [], errors = [];
+  let stale = false;
   try {
     page.on("pageerror", error => errors.push(error.message));
     await page.addInitScript(() => {
@@ -52,14 +59,18 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
       const { method } = req.postDataJSON();
       let result;
       if (method === "preview.preferences") result = { directory: "", platform: "win32", theme: "dark", distribution: "" };
-      if (method === "snapshot") result = { directory: "", configured: true, machines: [a, b, c], nodes,
-        agents: { revision: 1, connected: true, items: [] }, tasks: [], conversations: [] };
+      if (method === "snapshot") {
+        if (stale) return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture"}}});
+        result = { directory: "", configured: true, machines: [a, b, c], nodes, agents: { revision: 1, connected: true, items: [] }, tasks: [], conversations: [] };
+      }
+      if (method === "graphPending") result = [];
+      if (method === "graphLayout") result = { version: 1, layoutRevision: 1, groups: {}, nodes: {}, viewport: { x: 0, y: 0, zoom: 1 } };
       if (result) return route.fulfill({ json: { ok: true, result } });
       unexpected.push(method); return route.abort();
     });
     await page.goto(url);
     const comparison = page.locator(".agent-capability-comparison");
-    const toggle = comparison.locator("summary");
+    const toggle = comparison.locator(":scope > summary");
     await expect(toggle).toBeVisible();
     await expect(comparison.locator("li")).toHaveCount(0);
     await toggle.focus();
@@ -78,7 +89,7 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await expect(comparison.getByText(/替代的旧 Agent|移除的 Agent|已移除机器 C/)).toHaveCount(0);
     await page.getByRole("searchbox", { name: "搜索机器与 Agent" }).fill("没有任何结果");
     await expect(page.locator(".inventory-node")).toHaveCount(0);
-    await expect(comparison.getByRole("listitem")).toHaveCount(5);
+    await expect(comparison.getByRole("listitem")).toHaveCount(6);
     const pair = comparison.getByRole("group", { name: "对比两个 Agent" });
     const first = pair.getByRole("combobox", { name: "Agent 1" });
     const second = pair.getByRole("combobox", { name: "Agent 2" });
@@ -86,6 +97,9 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     const copy = pair.getByRole("button", { name: "复制能力摘要" });
     const status = pair.getByRole("status");
     const fallback = pair.getByRole("textbox", { name: "手动复制能力摘要" });
+    const evidenceToggle = pair.getByText("查看能力证据", { exact: true });
+    const evidence = pair.locator("details > p");
+    await expect(evidenceToggle).toHaveCount(0);
     const firstOption = `${a.name} · 调用不支持`;
     const secondOption = `${b.name} · 使用旧字段调用`;
     const emptyFirst = await first.inputValue();
@@ -101,6 +115,20 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
       "证据不足 · Agent 1：未确认 · Agent 2：已记录支持",
     ];
     await expect(result.locator("dd")).toHaveText(recordedComparison);
+    await expect(evidenceToggle).toBeVisible();
+    await expect(evidence.first()).toBeHidden();
+    await second.focus();
+    await page.keyboard.press("Tab");
+    await expect(evidenceToggle).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(evidence).toHaveText([
+      "Agent 1 · 声明未给出明确结论：支持会话恢复",
+      "Agent 1 · 已记录不支持：调用 Bridge MCP",
+      "Agent 2 · 已记录不支持：接收 Bridge 委派",
+    ]);
+    await expect(evidence.first()).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(evidence.first()).toBeHidden();
     const summary = [
       "调用 Bridge MCP · Agent 1：已记录不支持 · Agent 2：已记录支持",
       "接收 Bridge 委派 · Agent 1：已记录支持 · Agent 2：已记录不支持",
@@ -116,9 +144,15 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await expect(copy).toBeDisabled();
     await second.selectOption({ label: `${b.name} · 旧版只有执行字段` });
     await expect(result.locator("dd")).toHaveText([
-      "证据不足 · Agent 1：已记录不支持 · Agent 2：未确认（缺少能力声明）",
-      "证据不足 · Agent 1：已记录支持 · Agent 2：未确认（缺少能力声明）",
-      "证据不足 · Agent 1：未确认 · Agent 2：未确认（缺少能力声明）",
+      "证据不足 · Agent 1：已记录不支持 · Agent 2：未确认",
+      "证据不足 · Agent 1：已记录支持 · Agent 2：未确认",
+      "证据不足 · Agent 1：未确认 · Agent 2：未确认",
+    ]);
+    await evidenceToggle.press("Enter");
+    await expect(evidence).toHaveText([
+      "Agent 1 · 声明未给出明确结论：支持会话恢复",
+      "Agent 1 · 已记录不支持：调用 Bridge MCP",
+      "Agent 2 · 缺少能力声明：调用 Bridge MCP、接收 Bridge 委派、支持会话恢复",
     ]);
     await expect(copy).toBeEnabled();
     await page.evaluate(async () => {
@@ -143,6 +177,30 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     assert.ok(await comparison.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     if (screenshot) await comparison.screenshot({ path: screenshot });
     await page.getByRole("searchbox", { name: "搜索机器与 Agent" }).fill("");
+    await first.selectOption({ label: `${a.name} · 两份不同的记录` });
+    await second.selectOption({ label: `${a.name} · 来源不吻合` });
+    await evidenceToggle.press("Enter");
+    await expect(result.locator("dd")).toHaveText([
+      "证据不足 · Agent 1：未确认 · Agent 2：未确认",
+      "证据不足 · Agent 1：已记录支持 · Agent 2：未确认",
+      "证据不足 · Agent 1：未确认 · Agent 2：未确认",
+    ]);
+    const conflictEvidence = [
+      "Agent 1 · 记录相互矛盾：调用 Bridge MCP",
+      "Agent 1 · 缺少能力声明：支持会话恢复",
+    ];
+    await expect(evidence).toHaveText([
+      ...conflictEvidence,
+      "Agent 2 · 适配器来源不匹配：调用 Bridge MCP、接收 Bridge 委派、支持会话恢复",
+    ]);
+    await second.selectOption({ label: `${b.name} · 来源未经确认的超长名称${"BrowserAgent".repeat(11)}` });
+    await expect(evidence.first()).toBeHidden();
+    await evidenceToggle.press("Enter");
+    await expect(evidence).toHaveText([
+      ...conflictEvidence,
+      "Agent 2 · 适配器来源未确认：调用 Bridge MCP、接收 Bridge 委派、支持会话恢复",
+    ]);
+    await first.selectOption({ label: firstOption });
     await second.selectOption({ label: secondOption });
     const firstValue = await first.inputValue();
     const secondValue = await second.inputValue();
@@ -164,6 +222,7 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await expect(result).toHaveCount(0);
     await first.selectOption({ label: firstOption });
     await expect(result.locator("dd")).toHaveText(recordedComparison);
+    await evidenceToggle.press("Enter");
 
     await page.locator(".machine-tabs").getByRole("button", { name: b.name, exact: true }).click();
     if (!(await toggle.evaluate(el => el.closest("details").open))) await toggle.press("Enter");
@@ -175,6 +234,17 @@ async function checkAgentCapabilityComparison(browser, url, screenshot) {
     await expect(result).toHaveCount(0);
     await expect(copy).toHaveCount(0);
     await expect(fallback).toHaveCount(0);
+    await expect(evidenceToggle).toHaveCount(0);
+
+    await first.selectOption({ label: secondOption });
+    await second.selectOption({ label: `${b.name} · 旧版只有执行字段` });
+    await evidenceToggle.press("Enter");
+    await expect(evidence.first()).toBeVisible();
+    stale = true;
+    await page.getByRole("button", { name: "刷新数据", exact: true }).press("Enter");
+    await expect(comparison.getByText("依据上次读取的清单，能力记录可能已变化。")).toBeVisible();
+    await expect(pair).toHaveCount(0);
+    await expect(evidenceToggle).toHaveCount(0);
     await toggle.press("Space");
     await expect(comparison.getByRole("listitem")).toHaveCount(0);
     assert.deepEqual(unexpected, []);

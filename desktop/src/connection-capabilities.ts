@@ -7,13 +7,19 @@ const nativeAdapters = new Set(['acp', 'claude', 'opencode', 'codex', 'hermes', 
 // establish an adapter. Keep the reviewed registry boundary for unknown ones.
 const executionGatedKeys: (keyof ConnectionCapabilities)[] = ['execution', 'delegation', 'bridgeMcp', 'mcpClient', 'nativeMcpConfig', 'hostManagedTask'];
 
+export function hasReviewedCapabilityAdapter(node: AgentNode) {
+  if (node.adapter !== 'chatgpt-web') return nativeAdapters.has(node.adapter);
+  const source = node.capabilitySource;
+  return !!node.browserInstanceId && source?.kind === 'static-adapter' &&
+    source.adapterId === node.adapter && source.driver === 'browser-extension';
+}
+
 // MCP client support, native config management and managed-task injection are
 // independent dimensions. `bridgeMcp` and `teamCollaboration` remain aliases
 // for old consumers, but MCP calling is never narrowed by managed-task support
 // or by a hard-coded product whitelist.
 export function connectionCapability(node: AgentNode | undefined, key: keyof ConnectionCapabilities): boolean | null {
-  if (!node || !nativeAdapters.has(node.adapter)&&node.adapter!=='chatgpt-web') return null;
-  if(node.adapter==='chatgpt-web'&&(!node.browserInstanceId||node.capabilitySource?.kind!=='static-adapter'||node.capabilitySource.adapterId!==node.adapter||node.capabilitySource.driver!=='browser-extension'))return null;
+  if (!node || !hasReviewedCapabilityAdapter(node)) return null;
   if (node.executionSupported === false && executionGatedKeys.includes(key)) return false;
   if (key === 'delegation') {
     const execution = connectionCapability(node, 'execution');

@@ -70,7 +70,13 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(copy).toBeVisible();
     await board.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("暂未拿到产物");
     await copy.press("Enter");
-    const expected=["小队工作验收摘要","总任务：6","已验收：1","待验收：1","受阻：1","等待、就绪或进行中：3","总工作验收记录：已记录"].join("\n");
+    const expected=[
+      "小队工作验收摘要","总任务：6",
+      "已验收：1（交付任务 1，独立复验任务 0，类型未确认 0）",
+      "待验收：1（交付任务 1，独立复验任务 0，类型未确认 0）",
+      "受阻：1（交付任务 1，独立复验任务 0，类型未确认 0）",
+      "等待、就绪或进行中：3","总工作验收记录：已记录",
+    ].join("\n");
     await expect(status).toContainText("fixture private summary only");
 
     const receipt=status.locator(".team-acceptance-receipt");
@@ -87,7 +93,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
     items[1].state="completed";
     await refresh.press("Enter");
-    await expect(receiptText).toHaveValue(expected.replace("已验收：1\n待验收：1","已验收：2\n待验收：0"));
+    await expect(receiptText).toHaveValue(expected
+      .replace("已验收：1（交付任务 1","已验收：2（交付任务 2")
+      .replace("待验收：1（交付任务 1","待验收：0（交付任务 0"));
     await page.evaluate(async ()=>{
       window.releaseTeamClipboard(true);
       window.holdTeamClipboard=false;
@@ -247,7 +255,13 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(copy).toBeVisible();
     await preview.press("Enter");
     await expect(receiptText).toBeVisible();
-    await expect(receiptText).toHaveValue("小队工作验收摘要\n总任务：0\n已验收：0\n待验收：0\n受阻：0\n等待、就绪或进行中：0\n总工作验收记录：未记录");
+    await expect(receiptText).toHaveValue([
+      "小队工作验收摘要","总任务：0",
+      "已验收：0（交付任务 0，独立复验任务 0，类型未确认 0）",
+      "待验收：0（交付任务 0，独立复验任务 0，类型未确认 0）",
+      "受阻：0（交付任务 0，独立复验任务 0，类型未确认 0）",
+      "等待、就绪或进行中：0","总工作验收记录：未记录",
+    ].join("\n"));
     wrongIndexRun=true;
     await openMaterials.press("Enter");
     await expect(materials.getByRole("alert")).toContainText("后台未返回本工作的材料索引");
@@ -271,6 +285,36 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await openMaterials.press("Enter");
     await expect(reviewEvidence).toBeVisible();
     await expect(currentSummary).toBeHidden();
+
+    const verification=(id,state,outcome)=>({
+      ...item(id,id,state),kind:"verification",currentReportId:id+"-report",
+      reports:[{reportId:id+"-report",round:1,outcome,summary:"合成复验报告",reporterId:member.agentId}],
+    });
+    const legacy=verification("legacy-kind","completed","passed");
+    delete legacy.kind;
+    items.splice(-1,0,
+      verification("verification-completed","completed","passed"),
+      verification("verification-review","review","passed"),
+      verification("verification-blocked","blocked","failed"),
+      {...verification("unknown-kind","review","passed"),kind:"legacy-verification"},
+      legacy,
+    );
+    const expectedMixed=[
+      "小队工作验收摘要","总任务：11",
+      "已验收：3（交付任务 1，独立复验任务 1，类型未确认 1）",
+      "待验收：3（交付任务 1，独立复验任务 1，类型未确认 1）",
+      "受阻：2（交付任务 1，独立复验任务 1，类型未确认 0）",
+      "等待、就绪或进行中：3","总工作验收记录：已记录",
+    ].join("\n");
+    await refresh.press("Enter");
+    await expect(receiptText).toHaveValue(expectedMixed);
+    await preview.press("Enter");
+    await expect(receiptText).toBeVisible();
+    await copy.press("Enter");
+    await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[
+      expected,expectedReview,expectedResetReview,expected,expectedMixed,
+    ]);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

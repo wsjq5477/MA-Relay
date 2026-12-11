@@ -1,41 +1,59 @@
 import { useId, useMemo, useState } from "react";
 import { toolLabel } from "./agent-tools";
-import { connectionCapability } from "./connection-capabilities";
+import { connectionCapability, hasReviewedCapabilityAdapter } from "./connection-capabilities";
 import type { AgentNode, Machine } from "./types";
 
 const fields = ["调用 Bridge MCP", "接收 Bridge 委派", "支持会话恢复"] as const;
 type Fact = boolean | null;
 type Facts = [Fact, Fact, Fact];
-type CapabilityProjection = { facts: Facts; missingDeclarations: boolean[] };
-type ComparisonRow = CapabilityProjection & { nodeId: string; adapter: string; name: string };
+const evidenceLabels = {
+  sourceUnknown: "适配器来源未确认",
+  sourceMismatch: "适配器来源不匹配",
+  conflict: "记录相互矛盾",
+  missing: "缺少能力声明",
+  unconfirmed: "声明未给出明确结论",
+  unsupported: "已记录不支持",
+};
+type EvidenceReason = keyof typeof evidenceLabels;
+type UnknownReason = Exclude<EvidenceReason, "conflict" | "unsupported">;
+type CapabilityProjection = { facts: Facts; reasons: (UnknownReason | null)[] };
+type ComparisonRow = {
+  nodeId: string; adapter: string; name: string;
+  facts: Facts; missingDeclarations: boolean[]; evidence: EvidenceReason[][];
+};
 type ComparisonGroup = { machine: Machine; rows: ComparisonRow[] };
 const label = (value: Fact) => value === true ? "已记录支持" : value === false ? "已记录不支持" : "未确认";
 const pageSize = 30;
 
 function projectCapabilities(node: AgentNode): CapabilityProjection {
   const source = node.capabilitySource;
-  if (source?.kind === "unknown" ||
-      (source?.adapterId && source.adapterId !== node.adapter)) {
-    return { facts: [null, null, null], missingDeclarations: [false, false, false] };
+  const sourceIssue = source?.adapterId && source.adapterId !== node.adapter
+    ? "sourceMismatch"
+    : source?.kind === "unknown" || !hasReviewedCapabilityAdapter(node) ? "sourceUnknown" : null;
+  if (sourceIssue) {
+    return { facts: [null, null, null], reasons: [sourceIssue, sourceIssue, sourceIssue] };
   }
   const declarations = node.connectionCapabilities;
   if (!declarations) {
-    return { facts: [null, null, null], missingDeclarations: [true, true, true] };
+    return { facts: [null, null, null], reasons: ["missing", "missing", "missing"] };
   }
   const execution = connectionCapability(node, "execution");
   const mcp = connectionCapability(node, "bridgeMcp");
   const executionMissing = declarations.execution === undefined;
+  const facts: Facts = [
+    execution === false || mcp === false ? false : execution === true && mcp === true ? true : null,
+    connectionCapability(node, "delegation"),
+    connectionCapability(node, "resume"),
+  ];
+  const missingDeclarations = [
+    executionMissing || (declarations.bridgeMcp === undefined && declarations.mcpClient === undefined),
+    executionMissing || declarations.delegation === undefined,
+    declarations.resume === undefined,
+  ];
   return {
-    facts: [
-      execution === false || mcp === false ? false : execution === true && mcp === true ? true : null,
-      connectionCapability(node, "delegation"),
-      connectionCapability(node, "resume"),
-    ],
-    missingDeclarations: [
-      executionMissing || (declarations.bridgeMcp === undefined && declarations.mcpClient === undefined),
-      executionMissing || declarations.delegation === undefined,
-      declarations.resume === undefined,
-    ],
+    facts,
+    reasons: facts.map((value, i) => value === null
+      ? (missingDeclarations[i] ? "missing" : "unconfirmed") : null),
   };
 }
 
@@ -72,14 +90,37 @@ function compare(machines: Machine[], nodes: AgentNode[], filter: string) {
         projections.every(row => row.facts[i] === value) ? value : null
       ) as Facts;
       conflicts ||= values.some((value, i) => projections.some(row => row.facts[i] !== value));
-      const missingDeclarations = facts.map((value, i) =>
-        value === null && projections.every(row => row.facts[i] === null && row.missingDeclarations[i])
+      const missingDeclarations = fields.map((_, i) =>
+        projections.every(row => row.reasons[i] === "missing")
       );
-      rows.push({ nodeId: first.nodeId, adapter: first.adapter, name: first.name, facts, missingDeclarations });
+      const evidence = facts.map((value, i): EvidenceReason[] => {
+        if (value === true) return [];
+        if (value === false) return ["unsupported"];
+        if (projections.some(row => row.facts[i] === true) &&
+            projections.some(row => row.facts[i] === false)) return ["conflict"];
+        const reasons = projections.map(row => row.reasons[i]);
+        return [...new Set(reasons.filter((reason): reason is UnknownReason => reason != null))];
+      });
+      rows.push({ nodeId: first.nodeId, adapter: first.adapter, name: first.name, facts, missingDeclarations, evidence });
     }
     if (rows.length) result.push({ machine: group.machine, rows });
   }
   return { result, conflicts };
+}
+
+function SelectedCapabilityEvidence({ rows }: { rows: [ComparisonRow, ComparisonRow] }) {
+  const lines = rows.flatMap((row, index) =>
+    (Object.keys(evidenceLabels) as EvidenceReason[]).flatMap(reason => {
+      const matchingFields = fields.filter((_, i) => row.evidence[i]?.includes(reason));
+      return matchingFields.length ? [
+        <p key={`${index}-${reason}`}>Agent {index + 1} · {evidenceLabels[reason]}：{matchingFields.join("、")}</p>,
+      ] : [];
+    })
+  );
+  return <details>
+    <summary>查看能力证据</summary>
+    {lines.length ? lines : <p>双方三项能力均有支持记录。</p>}
+  </details>;
 }
 
 function CompareSelectedAgents({ groups }: { groups: ComparisonGroup[] }) {
@@ -113,17 +154,18 @@ function CompareSelectedAgents({ groups }: { groups: ComparisonGroup[] }) {
             disabled={option.key === selected[1 - i]?.key}>{option.name}</option>)}
         </select>
       </label>)}
-      {first && second && <dl>{fields.map((field, i) => {
+      {first && second && summary !== null && <dl>{fields.map((field, i) => {
         const left = first.row.facts[i]!;
         const right = second.row.facts[i]!;
         const result = left === null || right === null ? "证据不足" : left === right ? "一致" : "不同";
-        const firstLabel = first.row.missingDeclarations[i] ? "未确认（缺少能力声明）" : label(left);
-        const secondLabel = second.row.missingDeclarations[i] ? "未确认（缺少能力声明）" : label(right);
         return <div key={field}>
           <dt>{field}</dt>
-          <dd>{result} · Agent 1：{firstLabel} · Agent 2：{secondLabel}</dd>
+          <dd>{result} · Agent 1：{label(left)} · Agent 2：{label(right)}</dd>
         </div>;
       })}</dl>}
+      {first && second && summary !== null && <SelectedCapabilityEvidence
+        key={JSON.stringify([first.key, second.key, first.row.adapter, second.row.adapter])}
+        rows={[first.row, second.row]} />}
       {first && second && summary !== null && <CopyCapabilitySummary
         key={JSON.stringify([first.key, second.key, first.row.adapter, second.row.adapter, summary])}
         summary={summary} />}

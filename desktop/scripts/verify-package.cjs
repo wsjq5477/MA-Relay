@@ -20,20 +20,26 @@ async function windowsChecksum([outputDirectory, releaseVersion, target, ...extr
  }
  return hashWindowsTarget(outputDirectory, releaseVersion, target);
 }
-async function hashWindowsTarget(outputDirectory, releaseVersion, target, regularFileOnly = false) {
+function windowsTargetFile(releaseVersion, target) {
  const suffix = target === 'installer' ? '-Setup' : '';
- const file = `AgentBridge-${releaseVersion}-Windows-x64${suffix}.exe`;
+ return `AgentBridge-${releaseVersion}-Windows-x64${suffix}.exe`;
+}
+async function hashWindowsTarget(outputDirectory, releaseVersion, target, regularFileOnly = false) {
+ const file = windowsTargetFile(releaseVersion, target);
  const filePath = path.resolve(outputDirectory, file);
  if (regularFileOnly && !(await fs.promises.lstat(filePath)).isFile()) {
   throw Error('Windows 发布文件必须是普通文件：'+file);
  }
+ return {version: releaseVersion, target, file, ...await hashWindowsStream(fs.createReadStream(filePath))};
+}
+async function hashWindowsStream(stream) {
  const digest = createHash('sha256');
  let bytes = 0;
- for await (const chunk of fs.createReadStream(filePath)) {
+ for await (const chunk of stream) {
   digest.update(chunk);
   bytes += chunk.length;
  }
- return {version: releaseVersion, target, file, bytes, sha256: digest.digest('hex')};
+ return {bytes, sha256: digest.digest('hex')};
 }
 async function windowsChecksumManifest([outputDirectory, releaseVersion, selection, ...extra]) {
  const targets = selection === 'both' ? ['portable', 'installer'] : [selection];
@@ -47,6 +53,87 @@ async function windowsChecksumManifest([outputDirectory, releaseVersion, selecti
  }
  return lines.join('');
 }
+const windowsChecksumManifestLimit = 64 * 1024;
+
+async function withRegularWindowsFile(file, read) {
+ const before = await fs.promises.lstat(file, {bigint: true});
+ if (!before.isFile()) throw Error('Expected a regular file');
+ const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+ const handle = await fs.promises.open(file, flags);
+ try {
+  const opened = await handle.stat({bigint: true});
+  const current = await fs.promises.lstat(file, {bigint: true});
+  if ([opened, current].some(stat => !stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino)) {
+   throw Error('Expected an unchanged regular file');
+  }
+  return await read(handle);
+ } finally {
+  await handle.close();
+ }
+}
+
+async function readWindowsChecksums(handle) {
+ const buffer = Buffer.alloc(windowsChecksumManifestLimit + 1);
+ let length = 0;
+ while (length < buffer.length) {
+  const {bytesRead} = await handle.read(buffer, length, buffer.length - length, length);
+  if (!bytesRead) break;
+  length += bytesRead;
+ }
+ if (length > windowsChecksumManifestLimit) throw Error('SHA256SUMS exceeds 64 KiB');
+ const lines = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(buffer.subarray(0, length)).split(/\r?\n/);
+ if (lines.at(-1) === '') lines.pop();
+ if (!lines.length) throw Error('Empty SHA256SUMS');
+ const entries = new Map();
+ for (const line of lines) {
+  const match = /^([0-9a-f]{64})  ([^\x00-\x1f\x7f\u0085\u2028\u2029<>:"\/\\|?*]+)$/i.exec(line);
+  if (!match) throw Error('Malformed SHA256SUMS');
+  const [, digest, file] = match;
+  const key = file.toLowerCase();
+  if (file.startsWith(' ') || /[. ]$/.test(file) || entries.has(key)) throw Error('Malformed SHA256SUMS');
+  entries.set(key, {file, digest: digest.toLowerCase()});
+ }
+ return entries;
+}
+
+async function verifyWindowsChecksums([outputDirectory, releaseVersion, selection, manifestPath, ...extra]) {
+ const targets = selection === 'both' ? ['portable', 'installer'] : [selection];
+ if (!outputDirectory || !validWindowsVersion(releaseVersion) || !manifestPath || extra.length ||
+     targets.some(target => target !== 'portable' && target !== 'installer')) {
+  console.error('error  用法：--windows-checksum-verify <输出目录> <版本> <portable|installer|both> <SHA256SUMS>');
+  return 2;
+ }
+ let entries;
+ try {
+  entries = await withRegularWindowsFile(path.resolve(manifestPath), readWindowsChecksums);
+ } catch {
+  console.error('error  invalid or unreadable SHA256SUMS (limit 64 KiB)');
+  return 2;
+ }
+ let exitCode = 0;
+ for (const target of targets) {
+  const file = windowsTargetFile(releaseVersion, target);
+  const entry = entries.get(file.toLowerCase());
+  if (entry?.file !== file) {
+   console.log(`error  ${file}  missing checksum entry`);
+   exitCode = 2;
+   continue;
+  }
+  try {
+   const {sha256} = await withRegularWindowsFile(path.resolve(outputDirectory, file), handle =>
+    hashWindowsStream(fs.createReadStream(null, {fd: handle.fd, autoClose: false})));
+   if (sha256 === entry.digest) console.log(`match  ${file}`);
+   else {
+    console.log(`mismatch  ${file}`);
+    exitCode = Math.max(exitCode, 1);
+   }
+  } catch {
+   console.log(`error  ${file}  unavailable regular file`);
+   exitCode = 2;
+  }
+ }
+ return exitCode;
+}
 async function verify(){
  const [mode, ...args] = process.argv.slice(2);
  if (mode === '--windows-checksum') {
@@ -55,6 +142,10 @@ async function verify(){
  }
  if (mode === '--windows-checksum-manifest') {
   process.stdout.write(await windowsChecksumManifest(args));
+  return;
+ }
+ if (mode === '--windows-checksum-verify') {
+  process.exitCode = await verifyWindowsChecksums(args);
   return;
  }
  const {localManifest}=require('../electron/ssh-install.cjs');
