@@ -10,25 +10,51 @@ function verifyDesktopWebSocket({asar,app,dependencyDirectory=path.join(desktop,
  for(const name of files){let bytes;try{bytes=asar.extractFile(app,path.join('node_modules','ws',...name.split('/')));}catch{throw Error('桌面 WebSocket 运行依赖文件缺失。');}if(createHash('sha256').update(bytes).digest('hex')!==hash(path.join(dependencyDirectory,name)))throw Error('桌面 WebSocket 运行依赖与安装清单不一致。');}
  return {name:'ws',version:actual.version,files:files.length+1,sourceMatches:true,packageMetadataMatches:true};
 }
+function validWindowsVersion(releaseVersion) {
+ return !!releaseVersion && !/[^0-9A-Za-z.+-]/.test(releaseVersion);
+}
 async function windowsChecksum([outputDirectory, releaseVersion, target, ...extra]) {
  const validTarget = target === 'portable' || target === 'installer';
- if (!outputDirectory || !releaseVersion || /[^0-9A-Za-z.+-]/.test(releaseVersion) || !validTarget || extra.length) {
+ if (!outputDirectory || !validWindowsVersion(releaseVersion) || !validTarget || extra.length) {
   throw Error('用法：--windows-checksum <输出目录> <版本> <portable|installer>');
  }
+ return hashWindowsTarget(outputDirectory, releaseVersion, target);
+}
+async function hashWindowsTarget(outputDirectory, releaseVersion, target, regularFileOnly = false) {
  const suffix = target === 'installer' ? '-Setup' : '';
  const file = `AgentBridge-${releaseVersion}-Windows-x64${suffix}.exe`;
+ const filePath = path.resolve(outputDirectory, file);
+ if (regularFileOnly && !(await fs.promises.lstat(filePath)).isFile()) {
+  throw Error('Windows 发布文件必须是普通文件：'+file);
+ }
  const digest = createHash('sha256');
  let bytes = 0;
- for await (const chunk of fs.createReadStream(path.resolve(outputDirectory, file))) {
+ for await (const chunk of fs.createReadStream(filePath)) {
   digest.update(chunk);
   bytes += chunk.length;
  }
  return {version: releaseVersion, target, file, bytes, sha256: digest.digest('hex')};
 }
+async function windowsChecksumManifest([outputDirectory, releaseVersion, selection, ...extra]) {
+ const targets = selection === 'both' ? ['portable', 'installer'] : [selection];
+ if (!outputDirectory || !validWindowsVersion(releaseVersion) || targets.some(target => target !== 'portable' && target !== 'installer') || extra.length) {
+  throw Error('用法：--windows-checksum-manifest <输出目录> <版本> <portable|installer|both>');
+ }
+ const lines = [];
+ for (const target of targets) {
+  const {file, sha256} = await hashWindowsTarget(outputDirectory, releaseVersion, target, true);
+  lines.push(`${sha256}  ${file}\n`);
+ }
+ return lines.join('');
+}
 async function verify(){
  const [mode, ...args] = process.argv.slice(2);
  if (mode === '--windows-checksum') {
   console.log(JSON.stringify(await windowsChecksum(args), null, 2));
+  return;
+ }
+ if (mode === '--windows-checksum-manifest') {
+  process.stdout.write(await windowsChecksumManifest(args));
   return;
  }
  const {localManifest}=require('../electron/ssh-install.cjs');

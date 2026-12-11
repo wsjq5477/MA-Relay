@@ -762,7 +762,7 @@ async function checkWorkflowRecipePreview(browser,url){
     inputs: [conditionInputs[0]],
     roles: [...draft.roles, { id: "fixture-verifier", name: "SECRET-VERIFIER", binding: "team" }],
     steps: [
-      { ...draft.steps[0], when: conditionStep.when },
+      { ...draft.steps[0], when: conditionStep.when, artifactRoot: "C:/SECRET-REHEARSAL-PATH" },
       { ...draft.steps[1], reviewBefore: true },
       { ...draft.steps[2], role: "fixture-verifier" },
       { ...fictionalStep("fixture-merge", "artifact"), role: "fixture-verifier",
@@ -780,7 +780,7 @@ async function checkWorkflowRecipePreview(browser,url){
   const matches = "来源符合预演条件";
   const blockedSteps = blocked.getByRole("listitem");
   const blockedSource = "来源暂缓（前序交接受阻）";
-  const expectContinuity = (source, check) => expect(continuity).toHaveText([
+  const continuityLines = (source, check) => [
     `第 1 步 → 第 3 步 · 产物引用 · ${source}`,
     "第 2 步 → 第 4 步 · 产物引用 · 来源暂缓（需事前审查）",
     `第 3 步 → 第 4 步 · 核对结果引用 · ${check}`,
@@ -789,7 +789,8 @@ async function checkWorkflowRecipePreview(browser,url){
     `第 4 步 → 第 6 步 · 产物引用 · ${blockedSource}`,
     `第 5 步 → 第 6 步 · 核对结果引用 · ${blockedSource}`,
     `第 5 步 → 第 7 步 · 核对结果引用 · ${blockedSource}`,
-  ]);
+  ];
+  const expectContinuity = (source, check) => expect(continuity).toHaveText(continuityLines(source, check));
   const trace = (position, sources, origins) =>
     `第 ${position} 步 · 前序交接受阻 · 直接受阻来源 ${sources} · 已知起因 ${origins}`;
   const failed = "第 1 步（条件未满足）";
@@ -800,7 +801,24 @@ async function checkWorkflowRecipePreview(browser,url){
     trace(5, "第 4 步", review),
     trace(6, "第 4 步、第 5 步", review),
   ];
-  const pending = reviewOnly.map(line => `${line} · 另有来源待定`);
+  const pending = reviewOnly.map(line => `${line} · 另有来源待定（第 1 步）`);
+  const receipt = newer.getByLabel("预演回执（只读）", { exact: true });
+  const showReceipt = newer.getByRole("button", { name: "显示预演回执", exact: true });
+  const receiptValue = (option, decision, traces, source, check) => [
+    "新版预演回执",
+    "仅按定义预演，未执行工作流。",
+    `输入 1 · ${option}`,
+    `第 1 步 · ${decision}`,
+    `第 7 步 · ${decision}`,
+    ...traces,
+    ...continuityLines(source, check),
+  ].join("\n");
+  await page.evaluate(() => {
+    for (const method of ["write", "writeText"]) {
+      navigator.clipboard[method] = async () => { window.workflowCompatibilityCopies.push(method); };
+    }
+  });
+  await expect(receipt).toHaveCount(0);
   await expectContinuity("来源待定", "来源待定");
   await expect(blockedSteps).toHaveText(pending);
   await decisionsOnly.press("Space");
@@ -809,33 +827,58 @@ async function checkWorkflowRecipePreview(browser,url){
   await newPicker.selectOption("2");
   await expectContinuity("来源因条件跳过", blockedSource);
   await expect(branchSteps).toHaveText(["第 1 步 · 条件未满足", "第 7 步 · 条件未满足"]);
-  await expect(blockedSteps).toHaveText([
+  const skipped = [
     trace(3, "第 1 步", failed),
     trace(4, "第 2 步、第 3 步", both),
     trace(5, "第 3 步、第 4 步", both),
     trace(6, "第 4 步、第 5 步", both),
-  ]);
+  ];
+  await expect(blockedSteps).toHaveText(skipped);
+  await expect(receipt).toHaveCount(0);
+  await showReceipt.press("Enter");
+  const skippedReceipt = receiptValue("选项 2", "条件未满足", skipped, "来源因条件跳过", blockedSource);
+  await expect(receipt).toHaveValue(skippedReceipt);
+  await expect(receipt).toHaveJSProperty("readOnly", true);
+  await page.keyboard.press("Tab");
+  await expect(receipt).toBeFocused();
+  await receipt.press("Control+a");
+  assert.equal(await receipt.evaluate(textarea =>
+    textarea.value.slice(textarea.selectionStart, textarea.selectionEnd),
+  ), skippedReceipt);
+  await expect(old.getByLabel("预演回执（只读）", { exact: true })).toHaveCount(0);
   assert.equal(page.viewportSize().width, 390);
   assert.ok(await box.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   await newPicker.selectOption("1");
   await expectContinuity(matches, matches);
-  await expect(blockedSteps).toHaveText([...reviewOnly, trace(7, "第 5 步", review)]);
+  const matched = [...reviewOnly, trace(7, "第 5 步", review)];
+  await expect(blockedSteps).toHaveText(matched);
+  await expect(receipt).toHaveValue(receiptValue("选项 1", "条件符合", matched, matches, matches));
   await expect(coverageRows).toHaveText(["输入 1 · 已引用选项 1（2 步） · 未引用选项 2"]);
   await resetChoices.press("Space");
   await expect(newPicker).toHaveValue("");
   await expectContinuity("来源待定", "来源待定");
   await expect(blockedSteps).toHaveText(pending);
+  await expect(receipt).toHaveValue(receiptValue(
+    "未选择", "待定", pending, "来源待定", "来源待定",
+  ));
   await expect(newer).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|alpha|beta|first-check|second-check|虚构步骤|整理虚构材料/);
 
   await paste(draftJson, next);
   await expect(coverageToggle).toHaveCount(0);
   await newer.getByText("预演产物交接", { exact: true }).press("Enter");
-  await expect(continuity).toHaveText([
+  await expect(receipt).toHaveCount(0);
+  const draftHandoffs = [
     `第 1 步 → 第 3 步 · 产物引用 · ${matches}`,
     `第 2 步 → 第 4 步 · 产物引用 · ${matches}`,
     `第 3 步 → 第 5 步 · 核对结果引用 · ${matches}`,
-  ]);
+  ];
+  await expect(continuity).toHaveText(draftHandoffs);
   await expect(blocked).toHaveCount(0);
+  await showReceipt.press("Enter");
+  await expect(receipt).toHaveValue([
+    "新版预演回执", "仅按定义预演，未执行工作流。", ...draftHandoffs,
+  ].join("\n"));
+  assert.deepEqual(await page.evaluate(() => window.workflowCompatibilityCopies), [comparedSummary]);
 
   const choices = Array.from({ length: 32 }, (_, index) => `private-option-${index + 1}`);
   await paste(JSON.stringify({

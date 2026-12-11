@@ -25,7 +25,9 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
    const {method,params={}}=req.postDataJSON();let result;
    if(method==="snapshot"){
     if(mode==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture"}}});
-    result={directory:dir,configured:true,machines:[a,b],nodes:[from,to,...(routeFocus?[second]:[])],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:tasks,conversations:[],delegations,
+    const target=mode==="disconnected"||mode==="wait-disconnected"?{...to,connected:false}:to;
+    const observed=mode==="waiting"||mode==="wait-disconnected" ? tasks.map(task => task===task1||task===task2 ? {...task,waiting:{kind:task===task1?"permission":"input",summary:"do not display pending details",requestIds:["private-fixture-id"]}} : task) : tasks;
+    result={directory:dir,configured:true,machines:[a,b],nodes:[from,target,...(routeFocus?[second]:[])],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:observed,conversations:[],delegations,
      collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId,...(routeFocus&&mode!=="route-removed"?[second.nodeId]:[])]}};
    }
    if(method==="preview.preferences")result={directory:dir,platform:"win32",theme:"dark",distribution:""};
@@ -69,7 +71,7 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
       await expect(rows).toHaveCount(0);
     }
     await lookup.fill(task1.requestId);
-    await expect(rows).toHaveText([/board-task-11/]);
+    await expect(rows).toHaveText([/board-task-11 · 实时执行/]);
     await expect(page.getByRole("dialog",{name:"任务详情",exact:true})).toHaveCount(0);
     assert.deepEqual(reads,[]);
     await lookup.fill("");
@@ -131,6 +133,9 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   }
   await expect(board.getByRole("heading")).toHaveText("发送端 / 调用者 → 执行端 / 执行者");
   await expect(board.getByRole("listitem")).toHaveCount(3);
+  const running=board.getByRole("listitem").filter({hasText:"实时执行"});
+  const inconclusive=board.getByRole("listitem").filter({hasText:"终态未确认"});
+  await expect(running).toHaveText([/board-task-11/,/board-task-12/]);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(2);
   await expect(board).not.toContainText("board-task-14");
   await expect(board).not.toContainText("fixture private prompt");
@@ -141,6 +146,7 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   const filter=board.getByRole("combobox",{name:"执行阶段"});
   await filter.selectOption("terminal");
   await expect(board.getByRole("listitem")).toHaveCount(1);
+  await expect(running).toHaveCount(0);
   await expect(board).toContainText("board-task-13");
   await expect(coverage).toContainText("已核对 1 个方向、3 条原执行");
   await filter.selectOption("active");
@@ -150,9 +156,21 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await expect(board.getByRole("listitem")).toHaveCount(1);
   await expect(board).not.toContainText("board-task-11");
   mode="normal";await refresh();await expect(board.getByRole("listitem")).toHaveCount(2);
+  mode="waiting";await refresh();
+  await expect(board).toContainText("board-task-11 · 原执行等待许可");
+  await expect(board).toContainText("board-task-12 · 原执行等待输入");
+  await expect(board).not.toContainText(/do not display pending details|private-fixture-id/);
+  await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
+  mode="wait-disconnected";await refresh();
+  await expect(board).not.toContainText(/原执行等待许可|原执行等待输入/);
+  await expect(inconclusive).toHaveText([/board-task-11/,/board-task-12/]);
+  await expect(running).toHaveCount(0);
+  await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
   mode="stale";await refresh();
   await expect(board).toContainText("当前快照未验证");
   await expect(coverage).toContainText("证据数量未知");
+  await expect(inconclusive).toHaveCount(0);
+  await expect(running).toHaveCount(0);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
   await expect(board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true})).toBeDisabled();
   assert.deepEqual(reads,[]);

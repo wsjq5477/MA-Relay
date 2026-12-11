@@ -7,7 +7,7 @@ import type { AgentNode, Machine, Snapshot, Task } from "./types";
 type Evidence = ReturnType<typeof indexDelegationEvidence>;
 type Filter = "all" | "active" | "terminal";
 type RouteFocus = { directory: Snapshot["directory"]; route: string };
-type Run = { key: AuditBookmark; task: Task; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine };
+type Run = { key: AuditBookmark; task: Task; accepted: boolean; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine };
 function unique<T>(rows: readonly T[], key: (row: T) => string) {
   const result = new Map<string, T | null>();
   for (const row of rows) {
@@ -46,7 +46,7 @@ function groupCalls(data: Snapshot, evidence: Evidence) {
       task.nodeId !== to.nodeId || task.machineId !== to.machineId ||
       resolveAuditBookmark(key, data.directory, data.tasks) !== task) continue;
     const id = JSON.stringify(key);
-    matched.set(id, matched.has(id) ? null : { key, task, from, to, fromMachine, toMachine });
+    matched.set(id, matched.has(id) ? null : { key, task, accepted: receipt.state === "accepted", from, to, fromMachine, toMachine });
   }
   const calls = [...matched.values()].flatMap(row => row ? [row] : [])
     .sort((a,b) => (b.task.updatedAt || "").localeCompare(a.task.updatedAt || "") || a.task.taskId.localeCompare(b.task.taskId));
@@ -158,9 +158,23 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
         return <article className="delegation-activity-lane" key={route}>
           <h3>{options.length > 1 ? `${values.get(route)}. ${label}` : label}</h3>
           <ul>{rows.map(run=>{
-            const active=current && live && run.task.status==="running";
-            const stage=!current||(!live&&!isTerminal(run.task))?"实时状态未确认"
-              : (Object.hasOwn(labels,run.task.status)?labels[run.task.status]:"状态未确认");
+            const status = run.task.status;
+            const waiting = run.task.waiting;
+            const liveEvidence = current && live && run.accepted && !run.task.historical;
+            const pending = liveEvidence && (status === "running" || status === "accepted") &&
+              Array.isArray(waiting?.requestIds) && waiting.requestIds.some(id => typeof id === "string" && id.trim())
+              ? waiting.kind : undefined;
+            const waitingLabel = pending === "permission" ? "原执行等待许可" : pending === "input" ? "原执行等待输入" : undefined;
+            const active = liveEvidence && status === "running" && pending === undefined;
+            const terminal = isTerminal(run.task);
+            const knownStatus = Object.hasOwn(labels, status);
+            let stage = !current || (!live && !terminal) ? "实时状态未确认"
+              : knownStatus ? labels[status] : "状态未确认";
+            if (current && run.accepted && !run.task.historical) {
+              if (waitingLabel) stage = waitingLabel;
+              else if (active) stage = "实时执行";
+              else if (!terminal && (status === "unknown" || !knownStatus || (!live && status === "running"))) stage = "终态未确认";
+            }
             return <li key={JSON.stringify(run.key)} data-observed-running={active?"true":undefined}>
               <span>{run.task.taskId} · {stage}</span>
               <button type="button" className="btn small" aria-label={"打开委派原执行："+run.task.taskId} disabled={!current}

@@ -263,67 +263,86 @@ const producerLabels = {
   blocked: "来源暂缓（前序交接受阻）",
 };
 
-function ArtifactContinuity({ side, preview, selected }: { side: Side; preview: Preview; selected: Selection }) {
+function sortedPositions(positions: number[]) {
+  return [...new Set(positions)].sort((left, right) => left - right);
+}
+
+function artifactEvidence(preview: Preview, branches: ReturnType<typeof rehearsalStatus>[]) {
   const statuses: (keyof typeof producerLabels)[] = [];
-  const traces = new Map<number, { sources: number[]; origins: number[]; pending: boolean }>();
-  for (const [index, condition] of preview.stepConditions.entries()) {
-    const branch = rehearsalStatus(condition, selected);
+  const traces = new Map<number, { sources: number[]; origins: number[]; pending: number[] }>();
+  const pendingByStep = new Map<number, number[]>();
+  for (const [index, branch] of branches.entries()) {
+    const position = index + 1;
     if (branch !== "matches") {
       statuses.push(branch);
+      if (branch === "unknown") pendingByStep.set(position, [position]);
       continue;
     }
     const shape = preview.stepShapes[index];
     if (!shape) {
       statuses.push("unknown");
+      pendingByStep.set(position, [position]);
       continue;
     }
     if (shape.review) {
       statuses.push("review");
       continue;
     }
-    const position = index + 1;
     const sources = [...new Set(preview.dataflowEdges.filter(({ to }) => to === position).map(({ from }) => from))];
     const blockers = sources.filter(from => {
       const status = statuses[from - 1];
       return status === "skipped" || status === "review" || status === "blocked";
     });
-    const pending = sources.some(from => (statuses[from - 1] ?? "unknown") === "unknown");
-    statuses.push(blockers.length ? "blocked" : pending ? "unknown" : "matches");
+    const pending = sortedPositions(sources.flatMap(from => pendingByStep.get(from) ?? []));
+    pendingByStep.set(position, pending);
+    statuses.push(blockers.length ? "blocked" : pending.length ? "unknown" : "matches");
     if (blockers.length) {
       traces.set(position, {
         sources: blockers,
-        origins: [...new Set(blockers.flatMap(from => traces.get(from)?.origins ?? [from]))]
-          .sort((left, right) => left - right),
-        pending: pending || blockers.some(from => traces.get(from)?.pending),
+        origins: sortedPositions(blockers.flatMap(from => traces.get(from)?.origins ?? [from])),
+        pending,
       });
     }
   }
 
-  return <>
-    <p>产物交接按定义预演。实际产物和核对结果需在运行时核验。</p>
-    <div aria-live="polite">
-      {traces.size > 0 && <ul aria-label={`${side}交接受阻步骤`}>
-        {[...traces].map(([position, { sources, origins, pending }]) => <li key={position}>
-          {`第 ${position} 步 · 前序交接受阻`}
-          {` · 直接受阻来源 ${sources.map(displaySource).join("、")}`}
-          {` · 已知起因 ${origins.map(from =>
-            `${displaySource(from)}（${statuses[from - 1] === "review" ? "待事前审查" : branchLabels.skipped}）`,
-          ).join("、")}`}
-          {pending && " · 另有来源待定"}
-        </li>)}
-      </ul>}
-    </div>
-    <ul aria-label={`${side}产物交接预演`} aria-live="polite">
-      {preview.dataflowEdges.map(({ from, to, role }) => <li key={`${from}-${to}-${role}`}>
-        {`第 ${from} 步 → 第 ${to} 步 · ${edgeNames[role]} · ${producerLabels[(statuses[from - 1] ?? "unknown")]}`}
-      </li>)}
-    </ul>
-  </>;
+  return {
+    blockers: [...traces].map(([position, { sources, origins, pending }]) => ({
+      position,
+      text: [
+        `${displaySource(position)} · 前序交接受阻`,
+        `直接受阻来源 ${sources.map(displaySource).join("、")}`,
+        `已知起因 ${origins.map(from =>
+          `${displaySource(from)}（${statuses[from - 1] === "review" ? "待事前审查" : branchLabels.skipped}）`,
+        ).join("、")}`,
+        ...(pending.length ? [`另有来源待定（${pending.map(displaySource).join("、")}）`] : []),
+      ].join(" · "),
+    })),
+    handoffs: preview.dataflowEdges.map(({ from, to, role }) => ({
+      key: `${from}-${to}-${role}`,
+      text: `第 ${from} 步 → 第 ${to} 步 · ${edgeNames[role]} · ${producerLabels[statuses[from - 1] ?? "unknown"]}`,
+    })),
+  };
 }
 
-function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview }) {
+function displayOption(option: number | undefined) {
+  return option === undefined ? "未选择" : `选项 ${option}`;
+}
+
+function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
   const [selected, setSelected] = useState<Selection>({});
   const [decisionsOnly, setDecisionsOnly] = useState(false);
+  const [showReceipt, setShowReceipt] = useState(false);
+  const hasConditions = preview.stepConditions.some(Boolean);
+  const choiceInputs = hasConditions ? preview.inputChoiceCounts.flatMap((count, index) =>
+    count ? [{ input: index + 1, count }] : [],
+  ) : [];
+  const branches = preview.stepConditions.map(condition => rehearsalStatus(condition, selected));
+  const branchRows = hasConditions ? branches.flatMap((branch, index) => {
+    if (decisionsOnly && preview.stepConditions[index] === null) return [];
+    const position = index + 1;
+    return [{ position, text: `${displaySource(position)} · ${branchLabels[branch]}` }];
+  }) : [];
+  const { blockers, handoffs } = artifactEvidence(preview, branches);
   const missingInputs = new Map<number, number[]>();
   preview.stepConditions.forEach((condition, index) => {
     if (!condition || selected[condition.input] !== undefined) return;
@@ -332,7 +351,7 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
     missingInputs.set(condition.input, steps);
   });
 
-  return <details><summary>预演条件分支</summary><section aria-label={`${side}条件预演`}>
+  const conditionControls = hasConditions && <section aria-label={`${side}条件预演`}>
 
     <p>分支决策按所选选项判断。</p>
     <div aria-live="polite">{missingInputs.size > 0 &&
@@ -340,10 +359,8 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
         .sort(([left], [right]) => left - right)
         .map(([input, steps]) => `输入 ${input}（第 ${steps.join("、")} 步）`).join("、")}的选项。`
     }</div>
-    {preview.inputChoiceCounts.map((count, index) => {
-      if (count === 0) return null;
-      const input = index + 1;
-      return <div key={input}>
+    {choiceInputs.map(({ input, count }) =>
+      <div key={input}>
         <label>
           {`输入 ${input}`}
           <select value={selected[input] ?? ""} onChange={event => {
@@ -351,15 +368,15 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
             const option = index > 0 && index <= count ? index : undefined;
             setSelected(current => ({ ...current, [input]: option }));
           }}>
-            <option value="">未选择</option>
+            <option value="">{displayOption(undefined)}</option>
             {Array.from({ length: count }, (_, index) => {
               const option = index + 1;
-              return <option key={option} value={option}>{`选项 ${option}`}</option>;
+              return <option key={option} value={option}>{displayOption(option)}</option>;
             })}
           </select>
         </label>
-      </div>;
-    })}
+      </div>,
+    )}
     <button className="btn small" type="button" onClick={() => setSelected({})}>
       {`清空${side}预演选择`}
     </button>
@@ -369,14 +386,40 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
       仅显示分支决策
     </label>
     <ul aria-live="polite">
-      {preview.stepConditions.map((condition, index) => {
-        if (decisionsOnly && condition === null) return null;
-        return <li key={index}>{`第 ${index + 1} 步 · ${branchLabels[rehearsalStatus(condition, selected)]}`}</li>;
-      })}
+      {branchRows.map(({ position, text }) => <li key={position}>{text}</li>)}
     </ul>
-  </section>{preview.dataflowEdges.length > 0 &&
-    <ArtifactContinuity side={side} preview={preview} selected={selected} />
-  }</details>;
+  </section>;
+
+  return <details>
+    <summary>{hasConditions ? "预演条件分支" : "预演产物交接"}</summary>
+    {conditionControls}
+    {handoffs.length > 0 && <>
+      <p>产物交接按定义预演。实际产物和核对结果需在运行时核验。</p>
+      <div aria-live="polite">
+        {blockers.length > 0 && <ul aria-label={`${side}交接受阻步骤`}>
+          {blockers.map(({ position, text }) => <li key={position}>{text}</li>)}
+        </ul>}
+      </div>
+      <ul aria-label={`${side}产物交接预演`} aria-live="polite">
+        {handoffs.map(({ key, text }) => <li key={key}>{text}</li>)}
+      </ul>
+    </>}
+    <button className="btn small" type="button" aria-expanded={showReceipt}
+      onClick={() => setShowReceipt(current => !current)}>
+      {showReceipt ? "隐藏预演回执" : "显示预演回执"}
+    </button>
+    {showReceipt && <label>预演回执（只读）<textarea aria-label="预演回执（只读）" rows={6} readOnly spellCheck={false}
+      style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }}
+      value={[
+        `${side}预演回执`,
+        "仅按定义预演，未执行工作流。",
+        ...choiceInputs.map(({ input }) => `输入 ${input} · ${displayOption(selected[input])}`),
+        ...branchRows.map(({ text }) => text),
+        ...blockers.map(({ text }) => text),
+        ...handoffs.map(({ text }) => text),
+      ].join("\n")} />
+    </label>}
+  </details>;
 }
 
 function invalidPane(error: unknown): InvalidPane {
@@ -562,12 +605,9 @@ export default function WorkflowRecipePreview() {
           {result && <ReproducibilityRequirements side={side} preview={result} />}
           {result && <RoleBindingChecklist side={side} preview={result} />}
           {result && <OptionCoverage side={side} preview={result} />}
-          {result && (result.stepConditions.some(Boolean)
-            ? <ConditionRehearsal key={revision} side={side} preview={result} />
-            : result.dataflowEdges.length > 0 && <details key={revision}>
-              <summary>预演产物交接</summary>
-              <ArtifactContinuity side={side} preview={result} selected={{}} />
-            </details>)}
+          {result && (result.stepConditions.some(Boolean) || result.dataflowEdges.length > 0) &&
+            <Rehearsal key={revision} side={side} preview={result} />
+          }
         </fieldset>;
       })}
       {diff !== null && <p role="status" aria-label="结构差异">{diff.length
