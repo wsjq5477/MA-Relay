@@ -59,6 +59,12 @@ async function checkTeamRecentWork(browser, url) {
   const mark = reminder.getByRole("button", {name:"标记当前工作为待回访",exact:true});
   const marked = reminder.getByRole("status");
   const openMarked = reminder.getByRole("button", {name:"打开待回访工作",exact:true});
+  const keep = reminder.getByRole("button", {name:"在此设备保留待回访工作",exact:true});
+  const openKept = reminder.getByRole("button", {name:"打开本机保留的待回访工作",exact:true});
+  const clearKept = reminder.getByRole("button", {name:"移除本机保留",exact:true});
+  const unconfirmedKept = reminder.getByText("本机保留的工作暂无法确认", {exact:true});
+  const readKept = scope => page.evaluate(directory =>
+   localStorage.getItem("agentbridge.team.follow-up.v1:" + JSON.stringify(directory)), scope);
   await expect(mark).toBeVisible();
   await expect(marked).toHaveText("尚未标记");
   await mark.press("Enter");
@@ -98,6 +104,8 @@ async function checkTeamRecentWork(browser, url) {
   await open();
   await expect(current).toHaveValue("");
   await expect(recentItem(3)).toBeVisible();
+  assert.equal(await readKept(d1), null);
+  assert.equal(await readKept(d2), null);
 
   const status = recent.getByRole("status");
   const refreshesBeforeRecovery = calls.length;
@@ -140,6 +148,86 @@ async function checkTeamRecentWork(browser, url) {
   const recoveryCalls = calls.slice(refreshesBeforeRecovery);
   assert.ok(recoveryCalls.length > 0);
   assert.ok(recoveryCalls.every(id => id === make(1).runId));
+
+  unmatched = false;
+  await open();
+  await current.selectOption(make(6).runId);
+  await expect(mark).toBeVisible();
+  await expect(keep).toHaveCount(0);
+  await mark.press("Enter");
+  await expect(keep).toBeVisible();
+  assert.equal(await readKept(d1), null);
+  await keep.press("Enter");
+  await expect(clearKept).toBeVisible();
+  assert.equal(await readKept(d1), make(6).runId);
+  assert.equal(await readKept(d2), null);
+
+  const callsBeforeKeptReload = calls.length;
+  await open();
+  await expect(openKept).toBeVisible();
+  await expect(current).toHaveValue("");
+  assert.equal(calls.length, callsBeforeKeptReload);
+  outage = true;
+  await expect(reminder).toHaveCount(0);
+  assert.equal(await readKept(d1), make(6).runId);
+  outage = false;
+  await expect(openKept).toBeVisible();
+  duplicate = true;
+  await expect(unconfirmedKept).toBeVisible();
+  await expect(openKept).toHaveCount(0);
+  await expect(keep).toHaveCount(0);
+  assert.equal(await readKept(d1), make(6).runId);
+  duplicate = false;
+  await expect(openKept).toBeVisible();
+  unmatched = true;
+  await expect(unconfirmedKept).toBeVisible();
+  await expect(openKept).toHaveCount(0);
+  await expect(keep).toHaveCount(0);
+  assert.equal(await readKept(d1), make(6).runId);
+  assert.equal(calls.length, callsBeforeKeptReload);
+  unmatched = false;
+  await openKept.press("Enter");
+  await expect(current).toHaveValue(make(6).runId);
+  await expect(mark).toHaveAttribute("aria-pressed","false");
+
+  directory = d2;
+  await open();
+  await expect(current).toHaveValue("");
+  await expect(reminder).toHaveCount(0);
+  await current.selectOption(make(1).runId);
+  await mark.press("Enter");
+  await keep.press("Enter");
+  await expect(clearKept).toBeVisible();
+  assert.equal(await readKept(d2), make(1).runId);
+  assert.equal(await readKept(d1), make(6).runId);
+  await open();
+  await expect(openKept).toBeVisible();
+  const callsBeforeConcurrentChange = calls.length;
+  await page.evaluate(scope => {
+   localStorage.setItem("agentbridge.team.follow-up.v1:" + JSON.stringify(scope), "");
+  }, d2);
+  await openKept.press("Enter");
+  await expect(unconfirmedKept).toBeVisible();
+  await expect(reminder).toContainText("本机记录已更改，未执行本次操作");
+  await expect(current).toHaveValue("");
+  assert.equal(calls.length, callsBeforeConcurrentChange);
+  assert.equal(await readKept(d2), "");
+  await clearKept.press("Enter");
+  await expect(reminder).toHaveCount(0);
+  assert.equal(await readKept(d2), null);
+  assert.equal(await readKept(d1), make(6).runId);
+
+  directory = d1;
+  await open();
+  await expect(openKept).toBeVisible();
+  const recentBeforeClear = await readSaved(d1);
+  await clearKept.press("Enter");
+  await expect(reminder).toHaveCount(0);
+  assert.equal(await readKept(d1), null);
+  await open();
+  await expect(current).toHaveValue("");
+  await expect(reminder).toHaveCount(0);
+  assert.equal(await readSaved(d1), recentBeforeClear);
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

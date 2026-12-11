@@ -49,25 +49,58 @@ type RunValidity = {
   confirmed: string | null;
 };
 
-function TeamFollowUp({ current, exact, confirmed, onOpen }: RunValidity & {
+function readFollowUp(key: string): string | null | undefined {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return undefined;
+  }
+}
+
+function TeamFollowUp({ directory, current, exact, confirmed, onOpen }: RunValidity & {
+  directory: string;
   current: boolean;
   onOpen: Props["onOpen"];
 }) {
+  const key = 'agentbridge.team.follow-up.v1:' + JSON.stringify(directory);
+  const [saved, setSaved] = useState(() => directory ? readFollowUp(key) : null);
+  const [storageError, setStorageError] = useState<"unavailable" | "changed" | null>(null);
   const [markedId, setMarkedId] = useState<string | null>(null);
   const markedRun = markedId === null ? undefined : exact.get(markedId);
+  const savedRun = idOk(saved) ? exact.get(saved) : undefined;
 
   // A current list can invalidate a reminder. An unavailable list cannot.
   if (current && markedId !== null && !markedRun) {
     setMarkedId(null);
   }
 
-  if (!current || (!markedRun && confirmed === null)) return null;
+  function savedIsUnchanged() {
+    const latest = readFollowUp(key);
+    if (latest !== undefined && latest === saved) return true;
+    setSaved(latest);
+    setStorageError(latest === undefined ? "unavailable" : "changed");
+    return false;
+  }
+
+  function updateSaved(next: string | null) {
+    if (!savedIsUnchanged()) return;
+    try {
+      if (next === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, next);
+      setSaved(next);
+      setStorageError(null);
+    } catch {
+      setStorageError("unavailable");
+    }
+  }
+
+  if (!current || (!markedRun && confirmed === null && typeof saved !== 'string')) return null;
 
   return (
     <section className="team-card" aria-label="待回访的工作">
       <header>
         <h3>待回访的工作</h3>
-        <small>仅在本次打开期间保留</small>
+        <small>临时标记仅在本次打开期间保留</small>
       </header>
       <p className="team-meta" role="status">
         {markedRun ? `${markedRun.name} · ${markedRun.runId}` : '尚未标记'}
@@ -89,6 +122,30 @@ function TeamFollowUp({ current, exact, confirmed, onOpen }: RunValidity & {
           标记当前工作为待回访
         </button>
       )}
+      {confirmed !== null && markedId === confirmed && saved === null && (
+        <button type="button" className="btn small" onClick={() => updateSaved(confirmed)}>
+          在此设备保留待回访工作
+        </button>
+      )}
+      {typeof saved === 'string' && (
+        <>
+          <p className="team-meta">
+            {savedRun ? `本机保留 · ${savedRun.name} · ${savedRun.runId}` : '本机保留的工作暂无法确认'}
+          </p>
+          {savedRun && savedRun.runId !== confirmed && savedRun.runId !== markedRun?.runId && (
+            <button type="button" className="btn small" onClick={() => {
+              if (savedIsUnchanged()) onOpen(savedRun.runId);
+            }}>
+              打开本机保留的待回访工作
+            </button>
+          )}
+          <button type="button" className="btn small" onClick={() => updateSaved(null)}>
+            移除本机保留
+          </button>
+        </>
+      )}
+      {storageError && <p className="team-meta" role="status">{storageError === "changed"
+        ? "本机记录已更改，未执行本次操作。请重新核对。" : "无法更新本机保留，请重试。"}</p>}
     </section>
   );
 }
@@ -105,6 +162,7 @@ export default function TeamRecentWork(props: Props) {
       <RecentWork {...props} exact={exact} confirmed={confirmed} />
       <TeamFollowUp
         key={directory}
+        directory={directory}
         current={current && directory !== ''}
         exact={exact}
         confirmed={confirmed}

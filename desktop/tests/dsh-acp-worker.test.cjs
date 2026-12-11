@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { run, pendingPermissionFile } = require('../electron/acp-worker.cjs');
 
-function fixture(t, mode, sessionId) {
+function fixture(t, mode, sessionId, original) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-dsh-acp-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const capture = path.join(dir, 'wire.jsonl');
@@ -13,7 +13,8 @@ function fixture(t, mode, sessionId) {
   fs.writeFileSync(worker, `
 const fs=require('node:fs');
 const readline=require('node:readline');
-const [capture,mode]=process.argv.slice(2);
+const [capture,mode,originalJson]=process.argv.slice(2);
+const original=originalJson ? JSON.parse(originalJson) : null;
 const frame=x=>JSON.stringify({jsonrpc:'2.0',...x})+'\\n';
 const send=x=>process.stdout.write(frame(x));
 let prompt, resume;
@@ -24,11 +25,11 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   if(m.method==='session/load') send({id:m.id,result:null});
   if(m.method==='session/new') {
     if(mode==='auth')send({id:m.id,error:{code:-32000,message:'Authentication required'}});
-    else send({id:m.id,result:{sessionId:'owned-acp'}});
+    else send({id:m.id,result:{sessionId:original?.sessionId ?? 'owned-acp'}});
   }
   if(m.method==='session/resume') {
     resume=m.id;
-    send({id:m.id,result:mode==='wrong-session'?{sessionId:'foreign'}:{}});
+    send({id:m.id,result:mode==='wrong-session'?{sessionId:'foreign'}:original?{sessionId:original.sessionId}:{}});
   }
   if(m.method==='session/prompt'){
     if(mode==='lost') process.exit(0);
@@ -39,10 +40,21 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     function update(sessionId,text) {
       send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}});
     }
-    update('foreign','foreign content');
-    update('owned-acp','first ');
-    update('owned-acp','second');
-    if(mode==='permission-cancel'||mode==='only-persistent'){
+    if (original) {
+      for (const chunk of original.chunks) update(original.sessionId, chunk);
+    } else {
+      update('foreign','foreign content');
+      update('owned-acp','first ');
+      update('owned-acp','second');
+    }
+    if (mode === 'held-loss') {
+      const disconnectPoll = setInterval(() => {
+        if (!fs.existsSync('disconnect.json')) return;
+        clearInterval(disconnectPoll);
+        process.exit(0);
+      }, 20);
+      disconnectPoll.unref();
+    } else if(mode==='permission-cancel'||mode==='only-persistent'){
       prompt=m.id;
       const options=[{kind:'allow_always',optionId:'persistent'},{kind:'reject_always',optionId:'persistent-reject'}];
       if(mode==='permission-cancel')options.unshift({kind:'allow_once',optionId:'one'});
@@ -84,7 +96,11 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
 `);
   const workspace = fs.realpathSync(dir);
   const generic=['load','no-resume','auth','other-agent-error'].includes(mode)||mode.startsWith('hermes-');
-  const job = { adapter:generic?'acp':'dsh-acp', profile:generic?'acp-stdio-v1':'desktop-acp-stdio-v1',requestId:'original-request', workspace, dshHome:workspace, executable:'native-dsh', message:'original prompt', sessionId };
+  const job = {
+    adapter:generic?'acp':'dsh-acp', profile:generic?'acp-stdio-v1':'desktop-acp-stdio-v1',
+    requestId:original?.requestId ?? 'original-request', workspace, dshHome:workspace,
+    executable:'native-dsh', message:original?.message ?? 'original prompt', sessionId,
+  };
   const wire = () => fs.readFileSync(capture,'utf8').trim().split('\n').map(JSON.parse);
   const eventFile = path.join(dir,'events.jsonl');
   const events = () => fs.existsSync(eventFile) ? fs.readFileSync(eventFile,'utf8').trim().split('\n').map(JSON.parse) : [];
@@ -94,7 +110,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     launchNative(executable, args, home, adapter) {
       assert.equal(executable, 'native-dsh'); assert.equal(home, workspace);
       assert.deepEqual(args, adapter==='acp'?[]:['--profile', 'acp']);
-      return { executable:process.execPath, args:[worker,capture,mode], env:{...process.env,ELECTRON_RUN_AS_NODE:'1'} };
+      const workerArgs = [worker,capture,mode];
+      if (original) workerArgs.push(JSON.stringify({sessionId,chunks:original.chunks}));
+      return { executable:process.execPath, args:workerArgs, env:{...process.env,ELECTRON_RUN_AS_NODE:'1'} };
     },
   });
   return { execute, wire, events, workspace,
@@ -132,6 +150,64 @@ test('DSH ACP holds a disconnected prompt as unknown with one original send', as
   assert.equal(f.events().at(-1).kind, 'unknown');
   assert.match(f.events().at(-1).text,/原生 ACP 通道已断开/);
   assert.equal(f.events().some(row => row.kind === 'terminal'), false);
+});
+
+test('DSH ACP isolates concurrent original turns when one transport disconnects', {timeout:15000}, async t => {
+  const heldTurn = {
+    sessionId: 'held-acp',
+    requestId: 'held-original',
+    message: 'held original prompt',
+    chunks: ['held first ', 'held second'],
+  };
+  const completedTurn = {
+    sessionId: 'completed-acp',
+    requestId: 'completed-original',
+    message: 'completed original prompt',
+    chunks: ['completed first ', 'completed second'],
+  };
+  const held = fixture(t, 'held-loss', heldTurn.sessionId, heldTurn);
+  const completed = fixture(t, 'ok', completedTurn.sessionId, completedTurn);
+  assert.notEqual(held.workspace, completed.workspace);
+  const streamedEvents = turn => [
+    {kind:'native',sessionId:turn.sessionId},
+    {kind:'started'},
+    ...turn.chunks.map(text => ({kind:'output',text,delta:true})),
+  ];
+  const completedEvents = [
+    ...streamedEvents(completedTurn),
+    {kind:'terminal',status:'succeeded',text:completedTurn.chunks.join('')},
+  ];
+
+  const running = held.execute();
+  try {
+    const deadline = Date.now() + 6000;
+    while (held.events().filter(event => event.kind === 'output').length < heldTurn.chunks.length) {
+      assert.ok(Date.now() < deadline, 'Expected both chunks from the held original');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await completed.execute();
+    assert.deepEqual(completed.events(), completedEvents);
+    assert.deepEqual(held.events(), streamedEvents(heldTurn));
+  } finally {
+    fs.writeFileSync(path.join(held.workspace, 'disconnect.json'), '{}');
+    await running;
+  }
+
+  assert.deepEqual(held.events(), [
+    ...streamedEvents(heldTurn),
+    {kind:'unknown',text:'原生 ACP 通道已断开，尚无可确认的终态；保留原请求，不重新派发。'},
+  ]);
+  assert.deepEqual(completed.events(), completedEvents);
+
+  for (const [f, turn, closes] of [[held, heldTurn, false], [completed, completedTurn, true]]) {
+    const frames = f.wire();
+    assert.deepEqual(frames.map(frame => frame.method), [
+      'initialize', 'session/resume', 'session/prompt', ...(closes ? ['session/close'] : []),
+    ], turn.requestId);
+    assert.deepEqual(frames[1].params, {cwd:f.workspace,mcpServers:[],sessionId:turn.sessionId}, turn.requestId);
+    assert.deepEqual(frames[2].params, {sessionId:turn.sessionId,prompt:[{type:'text',text:turn.message}]}, turn.requestId);
+    assert.deepEqual(f.attempted(), {requestId:turn.requestId,sessionId:turn.sessionId}, turn.requestId);
+  }
 });
 
 test('only an explicit Hermes ACP failed turn settles as failed', async t => {
