@@ -15,6 +15,9 @@ async function checkExactTaskLocator(browser,url) {
  let mode="valid",badReply=false;
  try{
   await page.addInitScript(()=>{
+   // Keep unrelated polling out of this explicit locator/read fixture.
+   const fixtureInterval=window.setInterval.bind(window);
+   window.setInterval=(callback,delay,...args)=>fixtureInterval(callback,delay===1500?3600000:delay,...args);
    window.locatorCopies=[];window.locatorClipboardBad=false;
    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{
     if(window.locatorClipboardBad)throw Error("fixture");window.locatorCopies.push(value);
@@ -89,7 +92,7 @@ async function checkExactTaskLocator(browser,url) {
   mode="duplicate";await refresh.press("Enter");
   await expect(source).toHaveCount(0);
   await open.press("Enter");
-  await expect(panel).toContainText("不能唯一核对");
+  await expect(panel).toContainText("找到可唯一核对的原任务");
   assert.deepEqual(calls,[]);
   const returnToEntry=panel.getByRole("button",{name:"返回定位码输入",exact:true});
   await expect(returnToEntry).toHaveCount(0);
@@ -122,7 +125,8 @@ async function checkExactTaskLocator(browser,url) {
   await entry.fill(expected);
   await expect(open).toBeEnabled();
   await open.press("Enter");
-  await expect(panel.getByRole("status")).toHaveText("当前筛选范围内不能唯一核对这条任务。可切换到全部机器后再试。");
+  await expect(panel.getByRole("status")).toContainText("当前列表未确认原机器");
+  await expect(panel.getByRole("button",{name:"检查机器范围",exact:true})).toBeVisible();
   await expect(entry).toBeFocused();
   await expect(reuse).toHaveCount(0);
   await expect(drawer).toBeHidden();

@@ -136,6 +136,7 @@ export default function MemoryManifestPreview() {
   const example = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const [state, setState] = useState<State>(null);
+  const [gapsOnly, setGapsOnly] = useState(false);
 
   const [exampleProtocol, setExampleProtocol] = useState<Protocol>(protocols[0]);
   const exampleJson = JSON.stringify({
@@ -152,7 +153,9 @@ export default function MemoryManifestPreview() {
   const exampleRequirements = preview && preview.protocol !== exampleProtocol
     ? preparation[exampleProtocol]
     : null;
-  const mappingStatus = preview?.review.every(({ status }) => status === "可立即审阅")
+  const gapRows = preview?.review.filter(({ status }) => status !== "可立即审阅") ?? [];
+  const visibleRows = gapsOnly ? gapRows : (preview?.review ?? []);
+  const mappingStatus = gapRows.length === 0
     ? "工具映射可立即审阅。"
     : "工具映射审阅受阻。";
   const status = state === "reading" ? "正在读取本地清单。"
@@ -224,6 +227,7 @@ export default function MemoryManifestPreview() {
             if (!file) return;
 
             const ticket = ++generation.current;
+            setGapsOnly(false);
             if (file.size > maxBytes) {
               setState("oversize");
               return;
@@ -252,6 +256,19 @@ export default function MemoryManifestPreview() {
             <p>所声明的协议要求本地 MCP stdio。</p>
             <p>清单需准备：{requirements.fields}。</p>
             {exampleRequirements && <p>示例需准备：{exampleRequirements.fields}。</p>}
+            {gapRows.length > 0 && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={gapsOnly}
+                  onChange={event => setGapsOnly(event.currentTarget.checked)}
+                />
+                仅显示映射问题
+              </label>
+            )}
+            <p aria-live="polite">
+              共 {preview.review.length} 行，显示 {visibleRows.length} 行。
+            </p>
             <table
               aria-label={exampleRequirements
                 ? `协议要求的最少工具，清单：${protocolRoles[preview.protocol]}，示例：${protocolRoles[exampleProtocol]}`
@@ -261,7 +278,7 @@ export default function MemoryManifestPreview() {
                 <tr><th scope="col">用途</th><th scope="col">协议要求的最少工具</th><th scope="col">清单工具映射</th></tr>
               </thead>
               <tbody>
-                {preview.review.map(({ scope: [label, roles], status }) => (
+                {visibleRows.map(({ scope: [label, roles], status }) => (
                   <tr key={label}>
                     <th scope="row">{label}</th>
                     <td>

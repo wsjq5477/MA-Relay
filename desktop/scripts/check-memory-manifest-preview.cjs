@@ -137,6 +137,25 @@ async function checkMemoryManifestPreview(browser,url){
   await disclosure.press("Enter");
   await expect(mapping).toHaveText(["可立即审阅", "缺少映射", "映射与声明协议不符"]);
   await expect(box).not.toContainText("PRIVATE-TOOL");
+  const gapsOnly = box.getByRole("checkbox",{name:"仅显示映射问题",exact:true});
+  const rowCount = readiness.locator('[aria-live="polite"]');
+  await expect(gapsOnly).not.toBeChecked();
+  await expect(rowCount).toHaveText("共 3 行，显示 3 行。");
+  await page.keyboard.press("Tab");
+  await expect(gapsOnly).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(gapsOnly).toBeChecked();
+  await expect(gapsOnly).toBeFocused();
+  await expect(mapping).toHaveText(["缺少映射", "映射与声明协议不符"]);
+  await expect(rowCount).toHaveText("共 3 行，显示 2 行。");
+  await expect(status).toContainText("本次仅审阅本地清单声明。实际安装状态未知，工具可用性未检测，操作权限未验证。");
+  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await page.keyboard.press("Space");
+  await expect(gapsOnly).not.toBeChecked();
+  await expect(mapping).toHaveText(["可立即审阅", "缺少映射", "映射与声明协议不符"]);
+  await expect(rowCount).toHaveText("共 3 行，显示 3 行。");
+  await page.keyboard.press("Space");
+  await expect(gapsOnly).toBeChecked();
 
   const shared = {...partial,id:"shared-memory",toolMapping:{
    ...partial.toolMapping,write:"note_delete",delete:"note_delete",
@@ -147,12 +166,24 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(readiness).toHaveCount(0);
   await disclosure.press("Enter");
   await expect(mapping).toHaveText(["可立即审阅", "同一工具映射到多个操作", "同一工具映射到多个操作"]);
+  await expect(gapsOnly).not.toBeChecked();
+  await expect(rowCount).toHaveText("共 3 行，显示 3 行。");
+  await gapsOnly.press("Space");
+  await expect(mapping).toHaveText(["同一工具映射到多个操作", "同一工具映射到多个操作"]);
 
   await load(sharedRaw.replace('"write":', '"write":"note_write","\\u0077rite":'));
   await expect(status).toHaveText("无法预览：清单不符合支持的格式。");
   await expect(disclosure).toHaveCount(0);
   await expect(comparison).toHaveCount(0);
   await expect(picked).toHaveCount(0);
+  await expect(gapsOnly).toHaveCount(0);
+
+  await load(JSON.stringify(partial));
+  await expect(picked).toContainText("partial-memory");
+  await disclosure.press("Enter");
+  await expect(gapsOnly).not.toBeChecked();
+  await expect(mapping).toHaveText(["可立即审阅", "缺少映射", "映射与声明协议不符"]);
+  await expect(rowCount).toHaveText("共 3 行，显示 3 行。");
 
   await load(exampleBeforeLoad);
   await expect(box).toContainText("example-memory");
@@ -161,6 +192,8 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(json).toHaveValue(exampleBeforeLoad);
   await disclosure.press("Enter");
   await expect(mapping).toHaveText(["可立即审阅", "可立即审阅", "可立即审阅"]);
+  await expect(gapsOnly).toHaveCount(0);
+  await expect(rowCount).toHaveText("共 3 行，显示 3 行。");
 
   await load(raw.replace('"protocol"','"protocol":"basic-memory-v1","\\u0070rotocol"'));
   await expect(status).toContainText("无法预览");

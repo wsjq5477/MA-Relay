@@ -918,6 +918,52 @@ async function checkWorkflowDraftPanePreview(browser, url) {
    await expectDraftIn(side, handoff);
    await expectDraftIn(other, !handoff);
   }
+
+  for (const side of ["旧版", "新版"]) {
+   await button(side, `清空${side}`).press("Enter");
+  }
+  const condition = draft.getByRole("combobox", {name:"第二步条件", exact:true});
+  const json = textbox("草稿 JSON（只读）");
+  const show = draft.getByRole("button", {name:"查看草稿 JSON", exact:true});
+  const choices = ["材料齐全", "材料待补充"];
+  for (const [side, withHandoff, option] of [["旧版", false, 0], ["新版", true, 1]]) {
+   await expect(condition).toHaveValue("");
+   await build("材料判定用例", withHandoff);
+   const baseline = await json.inputValue();
+   const recipe = JSON.parse(baseline);
+   const [first, second] = recipe.steps;
+   assert.deepEqual(recipe.inputs, []);
+   assert.equal(Object.hasOwn(second, "when"), false);
+   await condition.selectOption(choices[option]);
+   await expect(json).toHaveCount(0);
+   await show.press("Enter");
+   await expect(json).toHaveValue(JSON.stringify({
+    ...recipe,
+    inputs: [{id:"follow-up-decision", name:"调用时的材料判定", choices}],
+    steps: [first, {...second, when:{input:"follow-up-decision", equals:choices[option]}}],
+   }, null, 2));
+
+   await routeDraft(side);
+   await expectDraftIn(side, withHandoff);
+   await pane(side).getByText("预演条件分支", {exact:true}).press("Enter");
+   const branch = pane(side).getByRole("region", {name:`${side}条件预演`, exact:true});
+   const picker = branch.getByRole("combobox", {name:"输入 1", exact:true});
+   await expect(branch).toContainText("第 2 步 · 待定");
+   await picker.selectOption(String(2 - option));
+   await expect(branch).toContainText("第 2 步 · 条件未满足");
+   await picker.selectOption(String(option + 1));
+   await expect(branch).toContainText("第 2 步 · 条件符合");
+
+   const edge = preview.getByRole("region", {name:`${side}数据流`, exact:true})
+    .getByText("第 1 步 → 第 2 步 · 产物引用", {exact:true});
+   await expect(edge).toHaveCount(withHandoff ? 1 : 0);
+
+   await condition.selectOption("");
+   await expect(json).toHaveCount(0);
+   await show.press("Enter");
+   await expect(json).toHaveValue(baseline);
+  }
+
   assert.ok(await preview.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
  });
 }

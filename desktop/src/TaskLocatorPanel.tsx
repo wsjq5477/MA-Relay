@@ -3,12 +3,14 @@ import { resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import { decodeTaskLocator, encodeTaskLocator, maxTaskLocatorLength } from "./task-locator";
 import type { Task } from "./types";
 
-export default function TaskLocatorPanel({ directory, current, tasks, selected, onOpen }: {
+export default function TaskLocatorPanel({ directory, current, tasks, selected, machineName, onOpen, onReviewScope }: {
   directory: string; current: boolean; tasks: readonly Task[];
   selected: AuditBookmark | null; onOpen: (value: AuditBookmark) => void;
+  machineName?: (id: string) => string; onReviewScope?: () => void;
 }) {
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState<AuditBookmark | null>(null);
   const [feedback, setFeedback] = useState<{ code: string; good: boolean } | null>(null);
   const [showReturnToEntry, setShowReturnToEntry] = useState(false);
   const entryStatusId = useId();
@@ -17,6 +19,15 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
   const attempt = useRef(0);
   const code = current && selected && resolveAuditBookmark(selected, directory, tasks) ? encodeTaskLocator(selected) : null;
   const result = feedback?.code === code ? feedback : null;
+  const sourceMissing = current && unconfirmed && !resolveAuditBookmark(unconfirmed, directory, tasks);
+  const sourceMachineId = unconfirmed?.[1];
+  const machineInScope = sourceMissing && tasks.some(task => task.machineId === sourceMachineId);
+  const sourceMachine = sourceMachineId && (machineName?.(sourceMachineId) || sourceMachineId);
+  const status = !current ? "当前快照未验证。请刷新数据后重试。"
+    : sourceMissing ? !machineInScope && onReviewScope
+      ? `当前列表未确认原机器 ${sourceMachine}。请检查原机器是否在当前范围内。若已在范围内，请刷新数据后重试。`
+      : `尚未在原机器 ${sourceMachine} 找到可唯一核对的原任务。请刷新数据后重试。`
+    : unconfirmed ? "已核对原任务，可以打开任务审计。" : notice;
   const previousSelected = useRef<AuditBookmark | null>(null);
   useEffect(() => {
     if (selected === previousSelected.current) return;
@@ -35,11 +46,13 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
         return;
       }
       if (!resolveAuditBookmark(identity, directory, tasks)) {
-        setNotice("当前筛选范围内不能唯一核对这条任务。可切换到全部机器后再试。");
+        setNotice("");
+        setUnconfirmed(identity);
         entryField.current?.focus();
         return;
       }
       setNotice("");
+      setUnconfirmed(null);
       setShowReturnToEntry(true);
       onOpen(identity);
     }}>
@@ -49,6 +62,7 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
         const tooLong = value.length > maxTaskLocatorLength;
         setInput(tooLong ? "" : value);
         setNotice(tooLong ? "任务定位码过长。" : "");
+        setUnconfirmed(null);
         setShowReturnToEntry(false);
       }}/></label>
       <button className="btn small" type="submit" disabled={!current || !input.trim()}>打开任务审计</button>
@@ -58,10 +72,13 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
         setShowReturnToEntry(false);
       }}>返回定位码输入</button>}
     </form>
-    <p id={entryStatusId} role="status">{!current ? "当前快照未验证，暂不能打开定位码。" : notice}</p>
-    {code && (notice || result?.good === false) && <button type="button" className="btn small" onClick={() => {
+    <p id={entryStatusId} role="status">{status}</p>
+    {sourceMissing && !machineInScope && onReviewScope &&
+      <button type="button" className="btn small" onClick={onReviewScope}>检查机器范围</button>}
+    {code && (notice || sourceMissing || result?.good === false) && <button type="button" className="btn small" onClick={() => {
       setInput(code);
       setNotice("");
+      setUnconfirmed(null);
       setFeedback(null);
       setShowReturnToEntry(false);
       entryField.current?.focus();

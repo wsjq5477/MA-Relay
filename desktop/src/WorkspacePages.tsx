@@ -320,6 +320,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const [locator, setLocator] = useState<{ directory: string; open: boolean; selected: AuditBookmark | null }>({ directory, open: false, selected: null });
   if (locator.directory !== directory) setLocator({ directory, open: false, selected: null });
   const locatorOn = canUseBookmarks && locator.directory === directory && locator.open;
+  const scopeControl = useRef<HTMLDivElement>(null);
   const compareToggle = useRef<HTMLButtonElement>(null);
   const [downloadNotice, setDownloadNotice] = useState("");
   const exportScope = JSON.stringify([auditControls?.compareScope, search, filter, range]);
@@ -337,7 +338,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
         <SearchField inputRef={searchInput} value={search} onChange={changeSearch} label="搜索任务" placeholder="搜索需求、来源或任务／原请求 ID…" />
       </div>
       <div className="workspace-audit-controls">
-        {scope != null && <div className="workspace-scope">{scope}</div>}
+        {scope != null && <div className="workspace-scope" ref={scopeControl} tabIndex={-1} role="group" aria-label="机器范围">{scope}</div>}
         {auditControls?.presets}
         <button type="button" className="text-btn audit-comparison-toggle" ref={compareToggle}
           aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
@@ -404,7 +405,8 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
         <button type="button" className="btn small" aria-expanded={bookmarks.open} onClick={bookmarks.toggle}>本机收藏</button>
         <button type="button" className="btn small" aria-expanded={locatorOn} onClick={() => setLocator({ directory, open: !locatorOn, selected: null })}>任务定位码</button>
         {locatorOn && <TaskLocatorPanel key={directory} directory={directory} current={currentBookmarks} tasks={tasks}
-          selected={locator.selected} onOpen={value => auditControls?.onOpenBookmark?.(value)} />}
+          selected={locator.selected} machineName={machineName} onOpen={value => auditControls?.onOpenBookmark?.(value)}
+          onReviewScope={scope != null ? () => scopeControl.current?.focus() : undefined} />}
         {bookmarks.open && <AuditBookmarksPanel directory={directory} tasks={tasks} items={bookmarks.items}
           current={currentBookmarks} onOpen={value => auditControls?.onOpenBookmark?.(value)}
           onRemove={value => bookmarks.save(value, false)} />}

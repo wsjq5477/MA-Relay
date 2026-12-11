@@ -13,6 +13,12 @@ const promptFields = [
   { key: "second", label: "第二步提示词" },
 ] as const;
 
+const followUpDecision = {
+  id: "follow-up-decision",
+  name: "调用时的材料判定",
+  choices: ["材料齐全", "材料待补充"],
+} as const;
+
 const maxNameLength = 160;
 const maxPromptLength = 4096;
 const fieldStyle = {
@@ -33,6 +39,7 @@ type Draft = {
   prompts: Record<(typeof promptFields)[number]["key"], string | null>;
   binding: "invoker" | "team";
   handoff: boolean;
+  secondStepCondition: "" | (typeof followUpDecision.choices)[number];
 };
 export type DraftResult =
   | { json: string; preview: ReturnType<typeof previewWorkflowRecipe> }
@@ -48,6 +55,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
     prompts: { first: null, second: null },
     binding: "invoker",
     handoff: false,
+    secondStepCondition: "",
   });
   const missingNames = nameFields.filter(({ key }) => !draft.names[key].trim());
   const invalidPrompts = promptFields.filter(({ key }) => {
@@ -73,7 +81,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
   function showJson() {
     if (!canShowJson) return;
 
-    const { names, prompts, binding, handoff } = draft;
+    const { names, prompts, binding, handoff, secondStepCondition } = draft;
     const owner = "owner";
     const firstStep = "prepare";
     const source = JSON.stringify({
@@ -81,7 +89,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
       id: "workflow-draft",
       name: names.workflow.trim(),
       version: "1.0.0",
-      inputs: [],
+      inputs: secondStepCondition ? [followUpDecision] : [],
       roles: [{ id: owner, name: names.owner.trim(), binding }],
       steps: [
         {
@@ -99,6 +107,9 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           ...(handoff
             ? { output: "artifact-check", artifactSource: firstStep }
             : { output: "text" }),
+          ...(secondStepCondition
+            ? { when: { input: followUpDecision.id, equals: secondStepCondition } }
+            : {}),
         },
       ],
     }, null, 2);
@@ -141,6 +152,21 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           onChange={event => edit({ handoff: event.currentTarget.checked })} />
         第二步核对第一步的产物
       </label>
+      <label>
+        第二步条件
+        <select value={draft.secondStepCondition} style={fieldStyle}
+          aria-describedby={`${draftId}-condition-note`}
+          onChange={event => {
+            const value = event.currentTarget.value;
+            edit({ secondStepCondition: followUpDecision.choices.find(choice => choice === value) ?? "" });
+          }}>
+          <option value="">无条件</option>
+          {followUpDecision.choices.map(choice => (
+            <option key={choice} value={choice}>{choice}</option>
+          ))}
+        </select>
+      </label>
+      <p id={`${draftId}-condition-note`}>由调用方在运行前选择「{followUpDecision.name}」输入选项。这不是第一步的输出。</p>
       {promptFields.map(({ key, label }) => {
         const prompt = draft.prompts[key];
         return <div key={key}>

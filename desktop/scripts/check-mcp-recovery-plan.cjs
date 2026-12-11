@@ -79,8 +79,13 @@ async function checkMcpRecoveryPlan(browser, url) {
     const change = async next => {
       const count = calls.length;
       mode = next;
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect.poll(() => calls.length).toBeGreaterThan(count);
+      // A focus read can be ignored while the previous profile read is still in flight.
+      // Retry the same local read trigger until this fixture has served the new scenario.
+      await expect.poll(async () => {
+        if (calls.length > count) return true;
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        return calls.length > count;
+      }).toBe(true);
     };
     await expect(dialog.getByText("Bridge MCP 接入正常", {exact:true})).toBeVisible();
     await expect(plan).toHaveCount(0);

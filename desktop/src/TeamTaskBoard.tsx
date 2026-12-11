@@ -8,11 +8,19 @@ import type { TeamContext, TeamWorkItem } from './team-types';
 type Act = (method: string, params: Record<string, unknown>, done?: () => void) => Promise<void>;
 type DependencyJump = {
   runId: TeamContext["run"]["runId"];
-  items: readonly TeamWorkItem[];
-  target: TeamWorkItem;
+  teamId: TeamContext["run"]["teamId"];
+  workItemId: TeamWorkItem["workItemId"];
+  targetIdentity: string;
 };
 const states: Record<string, string> = { waiting: '等待依赖', ready: '待接手', running: '进行中', blocked: '受阻', review: '待验收', completed: '已验收' };
 const outcomes: Record<string, string> = { submitted: '已交付', passed: '复验通过', failed: '失败', blocked: '受阻' };
+
+function dependencyJumpIdentity(item: TeamWorkItem): string {
+  // Key the exact work item revision, not the array instance returned by a refresh.
+  // Source data and eligibility are always read again from the current snapshot.
+  return JSON.stringify([item.workItemId, item.revision, item.round, item.kind,
+    item.ownerId, item.title, item.state, item.sourceTaskId, item.currentReportId, item.dependsOn]);
+}
 
 function hasEvidenceText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -157,13 +165,16 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const artifactParagraphs = useRef(new Map<TeamWorkItem, HTMLParagraphElement>());
   const [jumpRequest, setJumpRequest] = useState<DependencyJump | null>(null);
   const jumpControl = useRef<HTMLButtonElement>(null);
-  const currentJump = jumpRequest && !stale &&
-    jumpRequest.runId === context.run.runId && jumpRequest.items === context.workItems
-    ? jumpRequest : null;
+  const [candidate, duplicate] = jumpRequest && !stale &&
+    jumpRequest.runId === context.run.runId && jumpRequest.teamId === context.run.teamId &&
+    Array.isArray(context.workItems)
+    ? context.workItems.filter(item => item.workItemId === jumpRequest.workItemId) : [];
+  const currentJump = jumpRequest && candidate && !duplicate &&
+    dependencyJumpIdentity(candidate) === jumpRequest.targetIdentity ? candidate : null;
   if (jumpRequest && !currentJump) setJumpRequest(null);
   useEffect(() => {
-    if (currentJump) jumpControl.current?.focus();
-  }, [currentJump]);
+    if (jumpRequest) jumpControl.current?.focus();
+  }, [jumpRequest]);
   const reviewHint = useId();
   const [search, setSearch] = useState(() => ({ runId: context.run.runId, query: "" }));
   const activeSearch = search.runId === context.run.runId ? search.query : "";
@@ -261,7 +272,12 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   const locateDependency = (target: TeamWorkItem) => {
     if (!isUniqueTarget(target)) return;
     if (!visibleItems.includes(target)) {
-      setJumpRequest({ runId, items, target });
+      setJumpRequest({
+        runId,
+        teamId: context.run.teamId,
+        workItemId: target.workItemId,
+        targetIdentity: dependencyJumpIdentity(target),
+      });
       return;
     }
     const heading = taskHeadings.current.get(target);
@@ -287,8 +303,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
     return { label: "定位依赖任务", run: () => locateDependency(target) };
   };
 
-  const jumpAction = currentJump && isUniqueTarget(currentJump.target)
-    ? dependencyJumpAction(currentJump.target) : null;
+  const jumpAction = currentJump ? dependencyJumpAction(currentJump) : null;
   const acceptanceReceipt = !stale ? teamAcceptanceReceipt(context) : null;
   const grant = context.handoffGrants.find(g => g.fromTaskId === fromId && g.toTaskId === toId);
   const targets = items.filter(x => { const from = items.find(y => y.workItemId === fromId); return from && (x.sourceTaskId === fromId || from.sourceTaskId === x.workItemId); });
@@ -368,8 +383,8 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
       : (query || followUpOnly || evidenceFilter) && <p role="status">{visibleItems.length ? "显示 " + visibleItems.length + " / " + inOwner.length + " 项任务。" : "没有匹配的小队任务。"}</p>}
     </div>}
     {currentJump && jumpAction && <section aria-label="依赖任务定位">
-      <p>{currentJump.target.title} · {currentJump.target.workItemId}
-        {!visibleItems.includes(currentJump.target) && "（当前筛选下不可见）"}
+      <p>{currentJump.title} · {currentJump.workItemId}
+        {!visibleItems.includes(currentJump) && "（当前筛选下不可见）"}
       </p>
       <button ref={jumpControl} type="button" className="text-btn" onClick={jumpAction.run}>
         {jumpAction.label}

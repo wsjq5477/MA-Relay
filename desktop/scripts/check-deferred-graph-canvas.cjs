@@ -43,6 +43,6 @@ async function checkDeferredGraphCanvas(browser,origin){
   assert.deepEqual(unexpected,[]);
   console.log(JSON.stringify({...initial,firstReveal:12,sameCanvas:true}));
   return initial;
- }finally{await page.close();}
+ }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }
 module.exports={checkDeferredGraphCanvas};

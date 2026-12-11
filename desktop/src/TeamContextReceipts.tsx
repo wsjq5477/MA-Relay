@@ -17,6 +17,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const [items, setItems] = useState<ContextReceipt[] | null>(null), [next, setNext] = useState<string | null>(null);
   const [coverage, setCoverage] = useState<keyof typeof exactLookupMiss | null>(null);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const [pendingReceiversOnly, setPendingReceiversOnly] = useState(false);
   const [stage, setStage] = useState<'all' | ContextReceipt['stage']>('all');
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const [referenceType, setReferenceType] = useState<'transferId' | 'packetId'>('transferId');
@@ -63,11 +64,21 @@ function RunContextReceipts({ runId }: { runId: string }) {
     {!!items?.length && <section aria-label="接收方确认覆盖">
       <h3>接收方确认覆盖</h3>
       <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>
+      {coverage === 'more' && <p>还有后续传递记录未核对。</p>}
+      {coverage === 'complete' && <p>已核对至列表末页。</p>}
       {coverage === 'appendFailed' && <p>此次读取未完成，以下仅为先前保留的记录。</p>}
-      <ul>{receivers.map(([id,row], i) => <li key={id}>
-        <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
-        {"："}{row.acknowledged} / {row.total}
-      </li>)}</ul>
+      <label>
+        <input type="checkbox" checked={pendingReceiversOnly}
+          onChange={event => setPendingReceiversOnly(event.currentTarget.checked)} />
+        仅看有待接收确认的接收方
+      </label>
+      {pendingReceiversOnly && acknowledged === items.length
+        ? <p>已核对的记录中没有待接收确认的传递。</p>
+        : <ul>{receivers.map(([id,row], i) =>
+          (!pendingReceiversOnly || row.acknowledged < row.total) && <li key={id}>
+            <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
+            {"："}{row.acknowledged} / {row.total}
+          </li>)}</ul>}
     </section>}
     {!!items?.length && <section aria-label="筛选后的传递明细">
       <h3>筛选后的传递明细</h3>

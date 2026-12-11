@@ -44,6 +44,16 @@ type PreflightIssue = {
   action: string;
 };
 
+function relationsInDirection(
+  relations: readonly SavedRelation[],
+  source: AgentNode,
+  target: AgentNode,
+) {
+  return relations.filter(relation =>
+    relation.leaderId === source.nodeId && relation.memberIds.includes(target.nodeId),
+  );
+}
+
 function blockers(
   props: Props,
   source: AgentNode | undefined,
@@ -77,9 +87,7 @@ function blockers(
       action: "重新读取已保存的授权，核对主 Agent 与子 Agent 的对应关系。",
     });
   } else {
-    const forward = props.relations.filter(relation =>
-      relation.leaderId === source.nodeId && relation.memberIds.includes(target.nodeId),
-    );
+    const forward = relationsInDirection(props.relations, source, target);
     if (forward.length > 1) {
       issues.push({
         message: "此方向匹配多条授权关系，待核对。",
@@ -162,11 +170,19 @@ export function DelegationPreflight(props: Props) {
     }];
   });
   const labels = uniqueById(choices, choice => choice.label);
-  const selectable = choices.filter(choice => labels.get(choice.label) === choice);
+  const values = uniqueById(choices, choice => choice.value);
+  const selectable = choices.filter(choice =>
+    labels.get(choice.label) === choice && values.get(choice.value) === choice,
+  );
 
-  const source = selectable.find(choice => choice.value === from)?.node;
-  const target = selectable.find(choice => choice.value === to)?.node;
-  const issues = from && to ? blockers(props, source, target) : undefined;
+  const source = selectable.find(choice => choice.value === from);
+  const target = selectable.find(choice => choice.value === to);
+  const issues = from && to ? blockers(props, source?.node, target?.node) : undefined;
+
+  const canSwap = props.readState === "current" && props.relations &&
+    source && target && from !== to &&
+    relationsInDirection(props.relations, source.node, target.node).length <= 1 &&
+    relationsInDirection(props.relations, target.node, source.node).length <= 1;
 
   const fields = [
     ["主 Agent", from, setFrom],
@@ -193,7 +209,14 @@ export function DelegationPreflight(props: Props) {
           </label>
         ))}
       </div>
+      <button className="btn small" type="button" disabled={!canSwap} onClick={() => {
+        setFrom(to);
+        setTo(from);
+      }}>
+        交换方向
+      </button>
       <div role="status">
+        {source && target && <p>所选方向：{source.label} → {target.label}</p>}
         {issues ? (
           issues.length ? (
             <ul>{issues.map(({message,action}) => <li key={message}>{message} <span>下一步：{action}</span></li>)}</ul>

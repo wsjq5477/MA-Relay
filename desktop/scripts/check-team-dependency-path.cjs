@@ -12,7 +12,8 @@ async function checkTeamDependencyPath(browser,url){
  const base=[root,item("prepare","准备阶段","waiting",["compile"]),item("compile","编译产物","blocked"),item("done","已经验收","completed",["must-not-be-visited"]),
   item("secondary","另外一个目标","waiting",["compile"]),item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"]),...deepBranch];
  const refreshedTitle="刷新后的编译产物";
- const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,renameTargetOnRefresh=false;
+ const refreshMarker={...member,agentId:"dependency-path-refresh-marker",entryKey:"path-refresh-marker",name:"等价刷新标记",role:"member"};
+ const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,showRefreshMarker=false,renameTargetOnRefresh=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -29,7 +30,7 @@ async function checkTeamDependencyPath(browser,url){
     const workItems=renameTargetOnRefresh
      ? base.map(row=>row.workItemId==="compile"?{...row,title:refreshedTitle,revision:row.revision+1}:row)
      : base;
-    result={run,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems,handoffGrants:[],handoffs:[],acceptance:null};
+    result={run,members:showRefreshMarker?[member,refreshMarker]:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],workItems,handoffGrants:[],handoffs:[],acceptance:null};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unexpected.push(method+":"+params.op);return route.abort();
@@ -64,8 +65,15 @@ async function checkTeamDependencyPath(browser,url){
   const jump=page.getByRole("region",{name:"依赖任务定位",exact:true});
   const clear=jump.getByRole("button",{name:"清除搜索",exact:true});
   await expect(clear).toBeFocused();
+  // The owner option confirms the board rendered the refresh with equivalent work items.
+  showRefreshMarker=true;
+  const refresh=page.getByRole("button",{name:"刷新工作",exact:true});
+  await refresh.evaluate(button=>button.click());
+  await expect(page.getByRole("combobox",{name:"按负责人看待验收或受阻任务",exact:true}).getByRole("option",{name:/等价刷新标记/})).toHaveCount(1);
+  await expect(clear).toBeFocused();
+  await expect(page.getByRole("searchbox",{name:"搜索小队任务",exact:true})).toHaveValue("交付目标");
   renameTargetOnRefresh=true;
-  await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
+  await refresh.evaluate(button=>button.click());
   const refreshedPath=view.getByRole("listitem").filter({hasText:`另外一个目标 → ${refreshedTitle}`});
   const refreshedLocate=refreshedPath.getByRole("button",{name:`定位依赖任务：${refreshedTitle} · compile`,exact:true});
   await expect(refreshedLocate).toBeVisible();
