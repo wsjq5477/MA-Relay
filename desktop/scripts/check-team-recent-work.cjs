@@ -135,7 +135,8 @@ async function checkTeamRecentWork(browser, url) {
 
   await current.selectOption(make(1).runId);
   await expect(recent.getByRole("button", {name:/^同名工作(?: · recent-fixture-1)?$/})).toBeVisible();
-  await expect(status).toHaveCount(0);
+  await expect(recent.getByRole("button")).toHaveCount(1);
+  await expect(status).toHaveText("另有 4 项最近工作在当前列表中无法确认。");
   const recoveryCalls = calls.slice(refreshesBeforeRecovery);
   assert.ok(recoveryCalls.length > 0);
   assert.ok(recoveryCalls.every(id => id === make(1).runId));

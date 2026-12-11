@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { MCP_OBSERVATION_TTL, mcpConnectionView } from "./mcp-connection-view";
 import type { McpStatus } from "./types";
 
@@ -53,6 +54,8 @@ function stepsFor(status: McpStatus, now: number): Step[] {
 export default function McpRecoveryPlan({ status, now, dshProfile }: {
   status: McpStatus | null; now: number; dshProfile?: string;
 }) {
+  const [copyResult, setCopyResult] = useState<{ checklist: string; copied: boolean }>();
+  const copyAttempt = useRef(0);
   if (!status) return null;
   const steps = stepsFor(status, now);
   const showDshReadback = dshProfile !== undefined && status.adapter === "dsh"
@@ -60,6 +63,12 @@ export default function McpRecoveryPlan({ status, now, dshProfile }: {
     && mcpConnectionView(status, now).facts.config === "present"
     && !steps.some(step => step.id === "target" || step.id === "unsupported" || step.id === "config");
   if (!steps.length && !showDshReadback) return null;
+  const checklist = [
+    "MCP 本地排查清单",
+    "仅供人工核对。验收以实际结果为准。",
+    ...steps.map((step, index) => `${index + 1}. ${step.text}`),
+  ].join("\n");
+  const currentCopy = copyResult?.checklist === checklist ? copyResult : undefined;
   return <details className="mcp-recovery-plan">
     <summary>{steps.length ? "查看排查顺序" : "核对 DSH 原会话回读"}</summary>
     {steps.length > 0 && <section aria-label="MCP 排查顺序">
@@ -68,6 +77,16 @@ export default function McpRecoveryPlan({ status, now, dshProfile }: {
         {step.text}
         {step.observedAt && <> 上次观测时间 <time dateTime={step.observedAt}>{step.observedAt}</time>。</>}
       </li>)}</ol>
+      <button className="btn small" type="button" onClick={async event => {
+        const trigger = event.currentTarget, attempt = ++copyAttempt.current;
+        let copied = true;
+        setCopyResult(undefined);
+        try { await navigator.clipboard.writeText(checklist); } catch { copied = false; }
+        if (trigger.isConnected && copyAttempt.current === attempt) setCopyResult({ checklist, copied });
+      }}>复制本地排查清单</button>
+      <span role="status">{currentCopy && (currentCopy.copied ? "已复制到本机剪贴板。" : "请手动复制下方清单。")}</span>
+      {currentCopy?.copied === false && <textarea readOnly aria-label="本地排查清单" value={checklist}
+        onFocus={event => event.currentTarget.select()} />}
     </section>}
     {showDshReadback && <section aria-label="DSH 原会话回读验收">
       <p><strong>原会话回读：未验证</strong>。配置、握手和工具可用不代表结果回到了同一会话。</p>

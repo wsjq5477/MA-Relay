@@ -9,7 +9,7 @@ async function checkAuditBookmarks(browser,url) {
   createdAt:"2031-01-01T00:00:00Z",updatedAt:"2031-01-01T00:00:00Z"});
  const one=task(a,701),two=task(b,702),replacement={...one,requestId:"req-799",executionId:"execution-799",message:"不要打开替代任务"};
  const dir1="E:\\Synthetic-Audit-Bookmark-1", dir2="E:\\Synthetic-Audit-Bookmark-2";
- let directory=dir1,outage=false,replace=false,ambiguous=false,badReply=false,absent=false,historical=false;
+ let directory=dir1,outage=false,replace=false,ambiguous=false,badReply=false,snapshotTasks=null,historical=false;
  const calls=[],external=[],errors=[];
  try{
   page.on("pageerror",error=>errors.push(error.message));
@@ -23,7 +23,7 @@ async function checkAuditBookmarks(browser,url) {
     if(outage)return route.fulfill({json:{ok:false,error:{code:"BACKEND_UNAVAILABLE",message:"bookmark fixture outage"}}});
     const first=replace?replacement:one;
     result={directory,configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
-      tasks:absent?[two]:ambiguous?[one,two,replacement]:[historical?{...first,historical:true}:first,two],conversations:[]};
+      tasks:snapshotTasks??(ambiguous?[one,two,replacement]:[historical?{...first,historical:true}:first,two]),conversations:[]};
    }
    if(method==="graphPending")result=[];
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -80,14 +80,18 @@ async function checkAuditBookmarks(browser,url) {
   replace=true;
   await refresh();
   await expect(library.getByText("同一机器和任务编号下有记录，原引用无法核对",{exact:true})).toBeVisible();
-  replace=false; historical=false; absent=true;
+  replace=false; historical=false; snapshotTasks=[two];
   await refresh();
+  await expect(library.getByText("当前快照未包含原机器的任务",{exact:true})).toBeVisible();
   await expect(saved).toBeDisabled();
-  await expect(library.getByText("当前范围内未见该任务",{exact:true})).toBeVisible();
+  snapshotTasks=[{...one,taskId:"other-task"},two];
+  await refresh();
+  await expect(library.getByText("当前快照有原机器的其他任务，未见该任务",{exact:true})).toBeVisible();
+  await expect(saved).toBeDisabled();
   await removeSaved.focus();
   await page.keyboard.press("Shift+Tab");
   await expect(saved).not.toBeFocused();
-  absent=false; outage=true;
+  snapshotTasks=null; outage=true;
   await refresh();
   await expect(library).toContainText("当前快照未验证");
   await expect(saved).toBeDisabled();

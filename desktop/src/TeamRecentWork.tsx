@@ -159,6 +159,9 @@ function RecentWork({
         <button type="button" className="btn small" aria-current={selected === run.runId ? 'true' : undefined}
           onClick={() => { if (current && exact.has(run.runId)) onOpen(run.runId); }}>{label(run)}</button>
       </li>)}
-    </ul> : <p className="team-meta" role="status">{status}</p>}
+    </ul> : null}
+    {matches.length < ids.length && <p className="team-meta" role="status">
+      {matches.length ? `另有 ${ids.length - matches.length} 项最近工作在当前列表中无法确认。` : status}
+    </p>}
   </section>;
 }

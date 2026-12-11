@@ -16,6 +16,9 @@ async function checkConversationLocator(browser,url){
   const reads=[],unexpected=[],errors=[];
   try{
     await page.addInitScript(()=>{
+      // Manual Refresh owns this fixture. Background polling may read the already opened conversation.
+      const setFixtureInterval=window.setInterval.bind(window);
+      window.setInterval=(callback,delay,...args)=>setFixtureInterval(callback,delay===1500?3600000:delay,...args);
       window.fixtureLocatorClipboard=[];
       window.fixtureLocatorClipboardBlocked=false;
       Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async s=>{

@@ -8,7 +8,16 @@ async function checkMcpRecoveryPlan(browser, url) {
   const priorObservedAt = "2000-01-01T00:00:00.000Z";
   let mode = "healthy", selectedAdapter = null;
   let recentObservedAt;
+  const clipboardWrites = [];
+  let clipboardDenied = false;
   try {
+    await page.exposeFunction("writeFixtureClipboard", text => {
+      if (clipboardDenied) throw new Error("Clipboard unavailable");
+      clipboardWrites.push(text);
+    });
+    await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: text => window.writeFixtureClipboard(text) },
+    }));
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", async route => {
       const req = route.request(), u = new URL(req.url());
@@ -58,6 +67,15 @@ async function checkMcpRecoveryPlan(browser, url) {
     await page.locator(".inventory-configure").first().press("Enter");
     const dialog = page.getByRole("dialog");
     const plan = dialog.getByRole("region", { name: "MCP 排查顺序", exact: true });
+    const copyButton = plan.getByRole("button", { name: "复制本地排查清单", exact: true });
+    const expectCopy = async body => {
+      const count = clipboardWrites.length;
+      await copyButton.click();
+      await expect.poll(() => clipboardWrites.slice(count)).toEqual([
+        `MCP 本地排查清单\n仅供人工核对。验收以实际结果为准。\n${body}`,
+      ]);
+      await expect(plan.getByRole("status")).toHaveText("已复制到本机剪贴板。");
+    };
     const change = async next => {
       const count = calls.length;
       mode = next;
@@ -74,6 +92,7 @@ async function checkMcpRecoveryPlan(browser, url) {
     await expect(plan).not.toContainText("fixture private");
     await expect(plan).not.toContainText("E:/Private");
     assert.ok(await plan.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await expectCopy("1. 在原生客户端重新加载配置，并核对是否列出 Bridge MCP。\n2. 确认加载后，在原生客户端核对 Bridge MCP 的握手状态。");
     await change("revoked");
     await expect(plan.getByRole("listitem")).toHaveCount(1);
     await expect(plan.getByRole("listitem").first()).toContainText("核对该连接的授权");
@@ -89,6 +108,7 @@ async function checkMcpRecoveryPlan(browser, url) {
       await expect(plan.getByRole("listitem")).toHaveText([`${step} 上次观测时间 ${observedAt}。`]);
       await expect(observationTime).toHaveText(observedAt);
       await expect(observationTime).toHaveAttribute("datetime", observedAt);
+      await expectCopy(`1. ${step}`);
     }
     await change("stale-no-time");
     await expect(plan.getByRole("listitem")).toHaveText([staleStep]);
@@ -96,6 +116,12 @@ async function checkMcpRecoveryPlan(browser, url) {
     await change("unobserved");
     await expect(plan.getByRole("listitem")).toHaveText(["没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。"]);
     await expect(observationTime).toHaveCount(0);
+    clipboardDenied = true;
+    await copyButton.click();
+    await expect(plan.getByRole("status")).toHaveText("请手动复制下方清单。");
+    await expect(plan.getByRole("textbox", { name: "本地排查清单", exact: true })).toHaveValue(
+      "MCP 本地排查清单\n仅供人工核对。验收以实际结果为准。\n1. 没有当前原生观测；请在原生客户端核对加载和握手，Bridge 尚未验证结果。",
+    );
     await change("changed");
     await expect(plan.getByRole("listitem").first()).toContainText(/目标/);
     await change("missing");
@@ -112,6 +138,7 @@ async function checkMcpRecoveryPlan(browser, url) {
     await expect(ready).toBeVisible();
     await expect(checklist).toBeHidden();
     await ready.press("Enter");
+    await expect(dsh.getByRole("button", { name: "复制本地排查清单", exact: true, includeHidden: true })).toHaveCount(0);
     await expect(checklist).toContainText("原会话回读：未验证");
     await expect(checklist.locator("a,button,input")).toHaveCount(0);
     await expect(checklist).not.toContainText(/Private-fixture|fixture private/);

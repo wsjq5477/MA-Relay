@@ -28,13 +28,15 @@ export function matchesAuditBookmark(value: AuditBookmark, directory: string, ta
 
 type AuditBookmarkMatch =
   | { status: "exact"; task: Task }
-  | { status: "historical" | "stale" | "absent" | "otherDirectory" };
+  | { status: "historical" | "stale" | "absent" | "noMachineTasks" | "otherDirectory" };
 
 function inspectAuditBookmark(value: AuditBookmark, directory: string, tasks: readonly Task[]): AuditBookmarkMatch {
   if (directory !== value[0]) return { status: "otherDirectory" };
   const matches = tasks.filter(task => task.machineId === value[1] && task.taskId === value[3]);
   const first = matches[0];
-  if (!first) return { status: "absent" };
+  if (!first) {
+    return { status: tasks.some(task => task.machineId === value[1]) ? "absent" : "noMachineTasks" };
+  }
   if (matches.length !== 1 || !matchesAuditBookmarkIdentity(value, directory, first)) return { status: "stale" };
   return first.historical ? { status: "historical" } : { status: "exact", task: first };
 }
@@ -48,7 +50,8 @@ const auditBookmarkStatusLabel = {
   exact: "原记录已核对",
   historical: "已匹配历史记录，原记录当前不可用",
   stale: "同一机器和任务编号下有记录，原引用无法核对",
-  absent: "当前范围内未见该任务",
+  absent: "当前快照有原机器的其他任务，未见该任务",
+  noMachineTasks: "当前快照未包含原机器的任务",
   otherDirectory: "收藏不属于当前目录",
 };
 

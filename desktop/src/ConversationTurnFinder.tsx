@@ -14,6 +14,13 @@ export function turnRecordId(task: Task): string | null {
     ? JSON.stringify(parts) : null;
 }
 
+type TurnSearchScope = "both" | "question" | "answer";
+
+function originalTurnAnswer(task: Task) {
+  const message = task.result?.message;
+  return typeof message === "string" ? message : "";
+}
+
 export default function ConversationTurnFinder({ records, adapter, locate }: {
   records: Task[];
   adapter?: ToolKind;
@@ -21,6 +28,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
 }) {
   const listId = useId();
   const [input, setInput] = useState("");
+  const [scope, setScope] = useState<TurnSearchScope>("both");
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState(false);
   const returnPoint = useRef<{ button: HTMLButtonElement; recordId: string; turn: HTMLElement | null } | null>(null);
@@ -64,7 +72,10 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const loaded = useMemo(() => {
     const unique = new Set<number>();
     let unknown = 0;
-    const ordinals = records.map(({ turn }) => {
+    let missingAnswers = 0;
+    const ordinals = records.map(task => {
+      if (!originalTurnAnswer(task).trim()) missingAnswers++;
+      const { turn } = task;
       if (typeof turn === "number" && Number.isSafeInteger(turn) && turn > 0) {
         unique.add(turn);
         return turn;
@@ -78,7 +89,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       if (previous && turn === previous.last + 1) previous.last = turn;
       else ranges.push({ first: turn, last: turn });
     }
-    return { ordinals, ranges, unknown };
+    return { ordinals, ranges, unknown, missingAnswers };
   }, [records]);
 
   const needle = input.trim().toLocaleLowerCase();
@@ -91,8 +102,9 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     let unavailable = 0;
     let hasSearchableText = false;
     records.forEach((task, index) => {
-      const questionText = task.message ?? "";
-      const answerText = renderedTurnAnswer(task, adapter) ?? "";
+      const questionText = scope === "answer" ? "" : task.message ?? "";
+      const answerText = scope === "question" ? ""
+        : scope === "answer" ? originalTurnAnswer(task) : renderedTurnAnswer(task, adapter) ?? "";
       hasSearchableText ||= questionText.trim() !== "" || answerText.trim() !== "";
       const question = questionText.toLocaleLowerCase().includes(needle);
       const answer = answerText.toLocaleLowerCase().includes(needle);
@@ -104,10 +116,14 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         text: question && answer ? "问题与回答" : question ? "问题" : "回答" });
     });
     return { rows, unavailable, hasSearchableText };
-  }, [records, adapter, needle, loaded]);
+  }, [records, adapter, needle, loaded, scope]);
   const emptySearchStatus = results.hasSearchableText
     ? "已加载内容中没有匹配。"
-    : "当前没有已加载的问题或回答可供搜索。";
+    : {
+        both: "当前没有已加载的问题或回答可供搜索。",
+        question: "当前没有已加载的问题可供搜索。",
+        answer: "当前没有已加载的原始回答可供搜索。",
+      }[scope];
   const pageSize = 25;
   const lastPage = Math.max(0, Math.ceil(results.rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
@@ -118,6 +134,12 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     const located = locate(recordId);
     if (!located) returnPoint.current = null;
     setFailed(!located);
+  };
+  const resetSearch = () => {
+    returnPoint.current = null;
+    nextResultFocus.current = null;
+    setPage(0);
+    setFailed(false);
   };
   const changePage = (nextPage: number, focusId: string | null = null) => {
     if (nextPage < 0 || nextPage > lastPage) return;
@@ -149,19 +171,29 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     <label htmlFor={listId}>搜索当前会话文字</label>
     <input id={listId} type="search" maxLength={120} value={input} aria-describedby={listId + "-scope"}
       onChange={event => {
-        returnPoint.current = null;
         setInput(event.currentTarget.value);
-        setPage(0);
-        setFailed(false);
+        resetSearch();
       }}
       placeholder="问题或回答中的词" />
+    <label htmlFor={listId + "-role"}>搜索范围</label>
+    <select id={listId + "-role"} value={scope} aria-describedby={listId + "-scope"}
+      onChange={event => {
+        setScope(event.currentTarget.value as TurnSearchScope);
+        resetSearch();
+      }}>
+      <option value="both">问题与显示文字</option>
+      <option value="question">仅问题</option>
+      <option value="answer">仅回答</option>
+    </select>
     <p id={listId + "-scope"}>
-      仅搜索已加载内容。
+      仅搜索已加载内容。仅回答不包含摘要或错误说明。
       {loaded.ranges.length > 0
         ? `已加载轮次 ${loaded.ranges.map(({ first, last }) => first === last ? first : `${first}–${last}`).join("、")}。`
         : "暂无可确认的轮次编号。"}
       {loaded.ranges.length > 0 && (loaded.ranges.length > 1 ? "已加载编号之间有间隔。" : "已加载编号之间无间隔。")}
       {loaded.unknown > 0 && `${loaded.unknown} 条已加载记录的轮次编号未知。`}
+      {scope !== "question" && loaded.missingAnswers > 0 &&
+        `${loaded.missingAnswers} 条已加载记录没有可搜索的原始回答。`}
     </p>
     <p role="status">
       {needle && (results.rows.length
