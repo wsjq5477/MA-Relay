@@ -170,7 +170,27 @@ async function checkDshRefresh(browser, previewOrigin) {
       await save.evaluate(element => element.click());
     }
 
-    async function expectOfflineChecklist() {
+    const readbackFields = [
+      "本次读回记录", "原会话标识", "机器", "DSH 类型", "服务地址", "DSH 安装", "DSH 配置档",
+    ];
+    const readbackRecord = section.getByRole("textbox", { name: "本地读回记录", exact: true });
+    const readbackChoice = field => section.getByRole("combobox", { name: field, exact: true });
+    const recordText = (statuses = []) => [
+      "DSH 原会话读回记录",
+      ...readbackFields.map((field, index) => `${field}：${statuses[index] ?? "未选择"}`),
+    ].join("\n");
+
+    async function expectReadbackReset(editable) {
+      for (const field of readbackFields) {
+        const choice = readbackChoice(field);
+        if (editable) await expect(choice).toBeEnabled();
+        else await expect(choice).toBeDisabled();
+        await expect(choice).toHaveValue("");
+      }
+      await expect(readbackRecord).toHaveValue(recordText());
+    }
+
+    async function openReadbackChecklist() {
       await expect(section.getByText("这里显示 DSH 连接配置的读取状态。原会话读回需要实际观察记录。", { exact: true })).toBeVisible();
       const summary = section.getByText("核对原会话读回", { exact: true });
       const items = section.getByRole("listitem");
@@ -181,33 +201,8 @@ async function checkDshRefresh(browser, previewOrigin) {
         "比对原记录与本次读回中的非敏感 DSH 安装和配置档标识。即使机器、类型、地址和会话标识相同，安装或配置档标识不同也记为不匹配；两项均一致才确认此项，缺少可比标识则记为待核实。只记录核对结果和差异字段。",
         "读回缺失、过期或无法确认会话标识时，记为待核实。有明确差异时，记录不匹配的字段。",
       ]);
-      const record = section.getByRole("textbox", { name: "本地验收记录模板", exact: true });
-      const expectedRecord = [
-        "DSH 原会话读回验收记录",
-        "验收时间：[填写]",
-        "Bridge 版本：[填写]",
-        "",
-        "已保存配置",
-        "当前配置读取：[已确认 / 待核实]",
-        "",
-        "原会话实际读回",
-        "本次读回记录：[有效 / 缺失 / 过期 / 待核实]",
-        "原会话标识：[一致 / 不匹配 / 待核实]",
-        "机器：[一致 / 不匹配 / 待核实]",
-        "DSH 类型：[一致 / 不匹配 / 待核实]",
-        "服务地址：[一致 / 不匹配 / 待核实]",
-        "DSH 安装：[一致 / 不匹配 / 待核实]",
-        "DSH 配置档：[一致 / 不匹配 / 待核实]",
-        "读回结论：[匹配 / 不匹配 / 待核实]",
-        "差异字段和待核实项：[仅填字段名]",
-      ].join("\n");
-      await expect(record).toBeVisible();
-      await expect(record).toHaveJSProperty("readOnly", true);
-      await expect(record).toHaveValue(expectedRecord);
-      await record.selectText();
-      await expect(record).toHaveJSProperty("selectionStart", 0);
-      await expect(record).toHaveJSProperty("selectionEnd", expectedRecord.length);
-      await summary.click();
+      await expect(readbackRecord).toBeVisible();
+      await expect(readbackRecord).toHaveJSProperty("readOnly", true);
     }
 
     async function expectHistory() {
@@ -215,7 +210,7 @@ async function checkDshRefresh(browser, previewOrigin) {
       await expect(historicalSelection).toBeVisible();
       await expect(enabledRow).toBeVisible();
       await expectReadOnly();
-      await expectOfflineChecklist();
+      await expectReadbackReset(false);
     }
 
     async function expectConfirmed(row, toggle) {
@@ -229,17 +224,29 @@ async function checkDshRefresh(browser, previewOrigin) {
       await expect(save).toBeEnabled();
       await expect(toggles).toHaveCount(1);
       await expect(toggle).toBeEnabled();
-      await expectOfflineChecklist();
+      await expectReadbackReset(true);
     }
 
     await expect(liveStatus).toHaveText("初次读取连接状态失败，请刷新核对。");
     await expect(history).toHaveCount(0);
     await expect(enabledRow).toHaveCount(0);
     await expectReadOnly();
-    await expectOfflineChecklist();
+    await openReadbackChecklist();
+    await expectReadbackReset(false);
 
     await refreshTo(2);
     await expectConfirmed(enabledRow, disable);
+    for (const field of readbackFields) await readbackChoice(field).selectOption("checked");
+    await expect(readbackRecord).toHaveValue(recordText(readbackFields.map(() => "已核对")));
+    await readbackChoice("DSH 安装").selectOption("mismatch");
+    await readbackChoice("DSH 配置档").selectOption("unknown");
+    const reviewedRecord = recordText([
+      "已核对", "已核对", "已核对", "已核对", "已核对", "不匹配", "待核实",
+    ]);
+    await expect(readbackRecord).toHaveValue(reviewedRecord);
+    await readbackRecord.selectText();
+    await expect(readbackRecord).toHaveJSProperty("selectionStart", 0);
+    await expect(readbackRecord).toHaveJSProperty("selectionEnd", reviewedRecord.length);
 
     await refreshTo(3);
     await expect(liveStatus).toHaveText("正在读取连接状态…");

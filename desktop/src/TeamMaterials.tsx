@@ -28,7 +28,10 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
       r.artifact?.artifactId === artifact.artifactId && r.artifact?.version === artifact.version).length !== 1) return [];
     const match = index.filter(row => row.workItemId === item.workItemId && row.artifactId === artifact.artifactId && row.version === artifact.version);
     const evidence = match.length === 1 && match[0]?.reference === artifact.reference ? '当前材料索引一致' : '当前索引未确认';
-    return [{ key: JSON.stringify([report.reportId, artifact.artifactId, artifact.version, artifact.reference]), reportId: report.reportId, artifactId: artifact.artifactId, version: artifact.version, evidence }];
+    return [{
+      key: JSON.stringify([report.reportId, artifact.artifactId, artifact.version, artifact.reference]),
+      reportId: report.reportId, artifactId: artifact.artifactId, version: artifact.version, round: report.round, evidence,
+    }];
   });
   const a = choices.find(row => row.key === left), b = choices.find(row => row.key === right);
   useEffect(() => {
@@ -37,17 +40,23 @@ function ArtifactVersionComparison({ item, index }: { item: TeamWorkItem; index:
   }, [left, right, a, b]);
   if (choices.length < 2) return null;
   const options = choices.map(row => <option key={row.reportId} value={row.key}>{row.version} · {row.reportId}</option>);
+  const changedFields = a && b ? [
+    a.version !== b.version && '版本',
+    a.round !== b.round && '轮次',
+  ].filter(Boolean) : [];
   return <details className="team-artifact-comparison">
     <summary>对比此任务的产物版本</summary>
-    <p>只对比报告和索引记录，不比较文件内容、不检查可达性。</p>
+    <p>仅核对报告和索引记录。文件和内容是否相同、引用是否可达均未核验。</p>
     <label>版本 A<select aria-label="产物对比版本 A" value={a?.key ?? ""} onChange={event => setLeft(event.currentTarget.value)}>
       <option value="">选择报告版本</option>{options}</select></label>
     <label>版本 B<select aria-label="产物对比版本 B" value={b?.key ?? ""} onChange={event => setRight(event.currentTarget.value)}>
       <option value="">选择报告版本</option>{options}</select></label>
     {a && b && a.reportId === b.reportId ? <p role="status">请选择两个不同的报告。</p>
       : a && b && <div className="team-artifact-comparison-values" aria-label="产物版本对比">
+        <p role="status">{changedFields.length ? `记录差异：${changedFields.join('、')}` : '版本和轮次的记录一致。'}</p>
         {[a,b].map((row,i) => <section key={row.reportId} aria-label={i===0?"版本 A 记录":"版本 B 记录"}>
-          <p>版本：{row.version}</p><p>报告 ID：{row.reportId}</p><p>产物 ID：{row.artifactId}</p><p>{row.evidence}</p>
+          <p>版本：{row.version}</p><p>轮次：{row.round}</p>
+          <p>报告 ID：{row.reportId}</p><p>产物 ID：{row.artifactId}</p><p>{row.evidence}</p>
         </section>)}
       </div>}
   </details>;

@@ -5,27 +5,48 @@ import {selectDshConnection,dshConnectionIdentity,dshSelectionMessage,type DshCo
 import type {AgentNode} from './types';
 
 type ReadSummary={state:DshSelectionState;row:{origin:string;label:string}|null};
-type StatusRead={source:string;revision:number;phase:'reading'|'confirmed'|'failed';last:ReadSummary|null};
+type StatusRead={source:string;revision:number;phase:'reading'|'confirmed'|'failed';last:ReadSummary|null;recordKey:number|null};
 
-const readbackRecordTemplate=[
- 'DSH 原会话读回验收记录',
- '验收时间：[填写]',
- 'Bridge 版本：[填写]',
- '',
- '已保存配置',
- '当前配置读取：[已确认 / 待核实]',
- '',
- '原会话实际读回',
- '本次读回记录：[有效 / 缺失 / 过期 / 待核实]',
- '原会话标识：[一致 / 不匹配 / 待核实]',
- '机器：[一致 / 不匹配 / 待核实]',
- 'DSH 类型：[一致 / 不匹配 / 待核实]',
- '服务地址：[一致 / 不匹配 / 待核实]',
- 'DSH 安装：[一致 / 不匹配 / 待核实]',
- 'DSH 配置档：[一致 / 不匹配 / 待核实]',
- '读回结论：[匹配 / 不匹配 / 待核实]',
- '差异字段和待核实项：[仅填字段名]',
-].join('\n');
+const readbackFields=[
+ '本次读回记录',
+ '原会话标识',
+ '机器',
+ 'DSH 类型',
+ '服务地址',
+ 'DSH 安装',
+ 'DSH 配置档',
+] as const;
+const readbackOptions=[
+ ['checked','已核对'],
+ ['mismatch','不匹配'],
+ ['unknown','待核实'],
+] as const;
+type ReadbackField=typeof readbackFields[number];
+type ReadbackStatus=typeof readbackOptions[number][0];
+
+function ReadbackRecord({editable}:{editable:boolean}){
+ const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
+ const record=['DSH 原会话读回记录',...readbackFields.map(field=>{
+  const selected=readbackOptions.find(([value])=>value===statuses[field]);
+  return `${field}：${selected?.[1]??'未选择'}`;
+ })].join('\n');
+ return <>
+  <p className="settings-footnote">{editable?'选择核对结果后，可复制本地记录。':'连接确认后可选择核对结果。'}</p>
+  {readbackFields.map(field=><label className="settings-row" key={field}>{field}
+   <select disabled={!editable} value={statuses[field]??''} onChange={event=>{
+    const selected=readbackOptions.find(([value])=>value===event.target.value);
+    setStatuses(previous=>({...previous,[field]:selected?.[0]??''}));
+   }}>
+    <option value="">未选择</option>
+    {readbackOptions.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+   </select>
+  </label>)}
+  <label>
+   本地读回记录
+   <textarea readOnly rows={8} value={record} style={{display:'block',width:'100%'}}/>
+  </label>
+ </>;
+}
 
 function summarizeRead({row,state}:ReturnType<typeof selectDshConnection>):ReadSummary{
  if(!row)return {state,row:null};
@@ -38,41 +59,56 @@ function summarizeRead({row,state}:ReturnType<typeof selectDshConnection>):ReadS
 export default function DshSettings({node,disabled=false,onBusyChange}:{node:AgentNode;disabled?:boolean;onBusyChange?:(busy:boolean)=>void}){
  const {machineId,nodeId,adapter,executable}=node;
  const [url,setUrl]=useState(''),[token,setToken]=useState(''),[connection,setConnection]=useState<DshConnection|null>(null),[state,setState]=useState<DshSelectionState>('unconfigured'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
- const source=JSON.stringify([machineId,nodeId,adapter,executable]),current=useRef(source);current.current=source;
- const [read,setRead]=useState<StatusRead>({source,revision:0,phase:'reading',last:null});
- if(read.source!==source)setRead({source,revision:0,phase:'reading',last:null});
+ const source=JSON.stringify([machineId,nodeId,adapter,executable]);
+ const [read,setRead]=useState<StatusRead>({source,revision:0,phase:'reading',last:null,recordKey:null});
+ if(read.source!==source)setRead({source,revision:0,phase:'reading',last:null,recordKey:null});
  const {revision}=read,phase=read.source===source?read.phase:'reading';
  const last=read.source===source&&phase!=='confirmed'?read.last:null;
- const readOwner=useRef<symbol|null>(null);
+ const readOwner=useRef<symbol|null>(null),nextRecordKey=useRef(0);
  useLayoutEffect(()=>{
   readOwner.current=Symbol();
   return()=>{readOwner.current=null;};
  },[source,revision]);
  useEffect(()=>{onBusyChange?.(busy);},[busy,onBusyChange]);
- function apply(status:DshStatus,selected?:string|null){const value=selectDshConnection(status,node,selected??status.selectedConnectionId);setConnection(value.row);setState(value.state);setUrl(value.row?.origin?value.row.origin+'/':value.state==='unconfigured'?'http://127.0.0.1:3080/':'');return value;}
+ function apply(status:DshStatus,selected?:string|null){
+  const value=selectDshConnection(status,node,selected??status.selectedConnectionId);
+  setConnection(value.row);setState(value.state);setUrl(value.row?.origin?value.row.origin+'/':value.state==='unconfigured'?'http://127.0.0.1:3080/':'');
+  const recordKey=value.row?.origin&&!value.row.error&&(value.state==='loaded'||value.state==='reload_required')?++nextRecordKey.current:null;
+  return {value,recordKey};
+ }
  useEffect(()=>{
   const owner=readOwner.current;
   const ownsRead=()=>owner!==null&&readOwner.current===owner;
   setConnection(null);setNotice('');setToken('');setUrl('');setBusy(false);
   void call<DshStatus>('dsh.status',{machineId,nodeId}).then(result=>{
    if(!ownsRead())return;
-   const last=summarizeRead(apply(result));
-   setRead(value=>value.source===source&&value.revision===revision?{...value,phase:'confirmed',last}:value);
+   const {value,recordKey}=apply(result);
+   const last=summarizeRead(value);
+   setRead(snapshot=>snapshot.source===source&&snapshot.revision===revision?{...snapshot,phase:'confirmed',last,recordKey}:snapshot);
   }).catch(()=>{
    if(ownsRead())setRead(value=>value.source===source&&value.revision===revision?{...value,phase:'failed'}:value);
   });
  },[source,revision]);
  const writable=phase==='confirmed'&&['unconfigured','loaded','reload_required'].includes(state);
+ const recordKey=phase==='confirmed'?read.recordKey:null;
  async function save(toggle=false){
   if(busy||disabled||!writable||toggle&&!connection)return;
-  const ticket=source;setBusy(true);setNotice('');const address=toggle?connection!.origin:url;
-  try{const origin=new URL(address).origin,result=await call<DshStatus>('dsh.configure',{machineId,nodeId,adapter,url:address,...(toggle?{enabled:!connection!.enabled}:{token})});
-   if(current.current!==ticket)return;
+  const owner=readOwner.current;
+  if(owner===null)return;
+  setBusy(true);setNotice('');
+  const address=toggle?connection!.origin:url;
+  try{
+   const origin=new URL(address).origin;
+   setRead(value=>({...value,recordKey:null}));
+   const result=await call<DshStatus>('dsh.configure',{machineId,nodeId,adapter,url:address,...(toggle?{enabled:!connection!.enabled}:{token})});
+   if(readOwner.current!==owner)return;
    const matches=result.items.filter(row=>row.adapter===adapter&&row.origin===origin);if(matches.length!==1)throw Error('WRONG_TARGET');
    const selected=result.selectedConnectionId||dshConnectionIdentity(matches[0]!);if(selected!==dshConnectionIdentity(matches[0]!))throw Error('WRONG_TARGET');
-   apply(result,selected);setNotice('连接已保存。'+(matches[0]!.executable===executable?'当前节点使用这条连接。':'请重新扫描本机器后在对应节点接入；旧连接不会被删除。'));
-  }catch{if(current.current===ticket)setNotice('保存结果未能完整核对，请刷新连接状态；不会自动重试或切换其他连接。');}
-  finally{if(current.current===ticket){setToken('');setBusy(false);try{setUrl(new URL(address).origin+'/');}catch{/* Retain invalid user input for correction. */}}}
+   const {recordKey}=apply(result,selected);
+   setRead(value=>value.source===source&&value.revision===revision&&value.phase==='confirmed'?{...value,recordKey}:value);
+   setNotice('连接已保存。'+(matches[0]!.executable===executable?'当前节点使用这条连接。':'请重新扫描本机器后在对应节点接入；旧连接不会被删除。'));
+  }catch{if(readOwner.current===owner)setNotice('保存结果未能完整核对，请刷新连接状态；不会自动重试或切换其他连接。');}
+  finally{if(readOwner.current===owner){setToken('');setBusy(false);try{setUrl(new URL(address).origin+'/');}catch{/* Retain invalid user input for correction. */}}}
  }
  return <section className="settings-card network-relations settings-dsh" aria-labelledby="settings-dsh">
   <div className="settings-card-heading"><AgentIcon adapter={adapter}/><div><h2 id="settings-dsh">在 Bridge 中运行 DSH（可选）</h2><p>连接已运行的 {adapter==='dsh-desktop'?'Desktop':'Web'}，沿用原生登录、模型和权限。</p></div></div>
@@ -98,11 +134,7 @@ export default function DshSettings({node,disabled=false,onBusyChange}:{node:Age
     <li>比对原记录与本次读回中的非敏感 DSH 安装和配置档标识。即使机器、类型、地址和会话标识相同，安装或配置档标识不同也记为不匹配；两项均一致才确认此项，缺少可比标识则记为待核实。只记录核对结果和差异字段。</li>
     <li>读回缺失、过期或无法确认会话标识时，记为待核实。有明确差异时，记录不匹配的字段。</li>
    </ul>
-   <p className="settings-footnote">选中并复制模板到本地验收记录，仅填写时间、版本、核对结果和字段名。</p>
-   <label>
-    本地验收记录模板
-    <textarea readOnly rows={8} value={readbackRecordTemplate} style={{display:'block',width:'100%'}}/>
-   </label>
+   <ReadbackRecord key={recordKey??'unconfirmed'} editable={recordKey!==null}/>
   </details>
   <p className="settings-footnote">停用保留历史和原请求。服务重启后若 token 变化，请更新原地址；更换服务地址会形成新连接。Desktop、Web 和 CLI 会话分别归属。</p>
   {phase==='confirmed'&&notice&&<p role="status">{notice}</p>}

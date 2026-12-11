@@ -961,14 +961,15 @@ async function checkWorkflowDraftBuilder(browser, url) {
   const groups = issues.locator(":scope > li");
   const review = draft.getByRole("list", {name:"草稿交接核对", exact:true});
   const readiness = review.getByRole("listitem");
-  const resolved = "已确定 · 两步共用负责人角色。";
+  const currentDraft = "当前草稿 · 两步共用负责人角色。";
+  const exportedDraft = "草稿 JSON · 两步共用负责人角色。";
   const missingHandoff = "缺少产物交接 · 两步仅输出文本。需要交接时，可启用产物核对。";
   const declaredHandoff = "已声明产物交接 · 第 2 步引用第 1 步的产物进行核对。";
   const binding = draft.getByRole("combobox", {name:"负责人角色绑定", exact:true});
-  const invokerNote = "待绑定 · 运行时确认发起调用的 Agent。";
-  const teamNote = "待绑定 · 运行时指定承担负责人角色的小队成员。";
+  const invokerNote = "沿用调用方 · 由发起调用的 Agent 承担负责人角色。";
+  const teamNote = "待绑定小队成员 · 接手小队须先指定负责人，才能运行工作流。";
   await expect(binding).toHaveAccessibleDescription(invokerNote);
-  await expect(readiness).toHaveText([resolved, invokerNote, missingHandoff]);
+  await expect(readiness).toHaveText([currentDraft, invokerNote, missingHandoff]);
   await expect(show).toBeDisabled();
   await expect(status).toHaveText("");
   await expect(groups).toHaveCount(3);
@@ -1016,28 +1017,34 @@ async function checkWorkflowDraftBuilder(browser, url) {
    ],
   };
   assert.deepEqual(JSON.parse(await output.inputValue()), textDraft);
+  await expect(readiness).toHaveText([exportedDraft, invokerNote, missingHandoff]);
   await expect(draft.locator("b")).toHaveCount(0);
 
   await binding.selectOption("team");
   await expect(binding).toHaveAccessibleDescription(teamNote);
-  await expect(readiness).toHaveText([resolved, teamNote, missingHandoff]);
+  await expect(readiness).toHaveText([currentDraft, teamNote, missingHandoff]);
   await expect(output).toHaveCount(0);
+  await show.press("Enter");
+  const teamRoles = [{...textDraft.roles[0], binding:"team"}];
+  assert.deepEqual(JSON.parse(await output.inputValue()), {...textDraft, roles:teamRoles});
+  await expect(readiness).toHaveText([exportedDraft, teamNote, missingHandoff]);
   const handoff = draft.getByRole("checkbox", {name:"第二步核对第一步的产物", exact:true});
   await handoff.press("Space");
   await expect(handoff).toBeChecked();
-  await expect(readiness).toHaveText([resolved, teamNote, declaredHandoff]);
+  await expect(readiness).toHaveText([currentDraft, teamNote, declaredHandoff]);
   assert.ok(await review.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   await expect(output).toHaveCount(0);
   await show.press("Space");
   assert.deepEqual(JSON.parse(await output.inputValue()), {
    ...textDraft,
-   roles: [{...textDraft.roles[0], binding:"team"}],
+   roles: teamRoles,
    steps: [
     {...textDraft.steps[0], prompt:"整理已有材料，形成供核对的产物。", output:"artifact"},
     {...textDraft.steps[1], prompt:"核对前一步的产物并记录结果。",
      output:"artifact-check", artifactSource:"prepare"},
    ],
   });
+  await expect(readiness).toHaveText([exportedDraft, teamNote, declaredHandoff]);
   assert.ok(await draft.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   assert.ok(await output.evaluate(element => {
    const bounds = element.getBoundingClientRect();
@@ -1050,9 +1057,18 @@ async function checkWorkflowDraftBuilder(browser, url) {
   assert.equal(JSON.parse(await output.inputValue()).steps[1].name, "核对并记录");
   await handoff.press("Space");
   await expect(handoff).not.toBeChecked();
-  await expect(readiness).toHaveText([resolved, teamNote, missingHandoff]);
+  await expect(readiness).toHaveText([currentDraft, teamNote, missingHandoff]);
   await expect(status).toHaveText("");
   await expect(output).toHaveCount(0);
+  await binding.selectOption("invoker");
+  await expect(binding).toHaveAccessibleDescription(invokerNote);
+  await expect(readiness).toHaveText([currentDraft, invokerNote, missingHandoff]);
+  await show.press("Enter");
+  assert.deepEqual(JSON.parse(await output.inputValue()), {
+   ...textDraft,
+   steps: [textDraft.steps[0], {...textDraft.steps[1], name:"核对并记录"}],
+  });
+  await expect(readiness).toHaveText([exportedDraft, invokerNote, missingHandoff]);
   await expect(changes.getByRole("listitem")).toHaveText("第 1 步 事前审查（无 → 有）");
   await expect(changes).toHaveText(beforeComparison);
   await expect(preview.getByRole("group",{name:"旧版",exact:true}).getByRole("status")).toContainText("结构已预览");

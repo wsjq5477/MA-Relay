@@ -178,11 +178,11 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
         })}
       </ul>}
       <ul aria-label="草稿交接核对" aria-live="polite">
-        <li>已确定 · 两步共用负责人角色。</li>
+        <li>{json === undefined ? "当前草稿" : "草稿 JSON"} · 两步共用负责人角色。</li>
         <li id={`${draftId}-binding-note`}>
-          待绑定 · {draft.binding === "invoker"
-            ? "运行时确认发起调用的 Agent。"
-            : "运行时指定承担负责人角色的小队成员。"}
+          {draft.binding === "invoker"
+            ? "沿用调用方 · 由发起调用的 Agent 承担负责人角色。"
+            : "待绑定小队成员 · 接手小队须先指定负责人，才能运行工作流。"}
         </li>
         <li>{draft.handoff
           ? "已声明产物交接 · 第 2 步引用第 1 步的产物进行核对。"
