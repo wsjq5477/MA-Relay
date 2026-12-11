@@ -55,6 +55,17 @@ const auditBookmarkStatusLabel = {
   otherDirectory: "收藏不属于当前目录",
 };
 
+const auditBookmarkFilter = {
+  exact: "verified",
+  historical: "review",
+  stale: "review",
+  absent: "missing",
+  noMachineTasks: "missing",
+  otherDirectory: null,
+} as const;
+
+type AuditBookmarkFilter = "all" | "verified" | "review" | "missing" | "unverified";
+
 function readBookmarks(directory: string): AuditBookmark[] | null {
   if (!directory) return null;
   try {
@@ -100,13 +111,29 @@ export function AuditBookmarksPanel({ directory, tasks, current, items, onOpen, 
   onOpen: (bookmark: AuditBookmark) => void;
   onRemove: (bookmark: AuditBookmark) => void;
 }) {
-  const [search, setSearch] = useState({ directory, query: "" });
+  const initialView: { directory: string; query: string; filter: AuditBookmarkFilter; focused: string | null } =
+    { directory, query: "", filter: "all", focused: null };
+  const [view, setView] = useState(initialView);
   const searchInput = useRef<HTMLInputElement>(null);
-  if (search.directory !== directory) setSearch({ directory, query: "" });
-  const query = search.directory === directory ? search.query : "";
+  const openButtons = useRef(new Map<string, HTMLButtonElement>());
+  if (view.directory !== directory) setView(initialView);
+  const { query, filter, focused } = view.directory === directory ? view : initialView;
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleBookmarks = items?.map(bookmark => ({ bookmark, label: bookmark[1] + " / " + bookmark[3] }))
-    .filter(({ label }) => label.toLowerCase().includes(normalizedQuery)) ?? [];
+  const visibleBookmarks = items?.map(bookmark => ({
+    bookmark,
+    key: identity(bookmark),
+    label: bookmark[1] + " / " + bookmark[3],
+    match: current ? inspectAuditBookmark(bookmark, directory, tasks) : null,
+  })).filter(({ label, match }) => label.toLowerCase().includes(normalizedQuery)
+    && (filter === "all" || filter === (match ? auditBookmarkFilter[match.status] : "unverified"))) ?? [];
+  const exactBookmarks = visibleBookmarks.filter(({ match }) => match?.status === "exact");
+  const focusedIndex = exactBookmarks.findIndex(({ key }) => key === focused);
+  const previous = exactBookmarks[focusedIndex < 0 ? exactBookmarks.length - 1 : focusedIndex - 1]?.key;
+  const next = exactBookmarks[focusedIndex + 1]?.key;
+
+  function focusBookmark(key: string | undefined) {
+    if (key) openButtons.current.get(key)?.focus();
+  }
 
   return <section className="audit-bookmarks" aria-label="已保存的执行记录">
     {!items ? <p role="status">无法读取本机收藏；未改动已有记录。</p>
@@ -115,24 +142,51 @@ export function AuditBookmarksPanel({ directory, tasks, current, items, onOpen, 
         <label>
           查找收藏
           <input ref={searchInput} type="search" maxLength={256} value={query}
-            onChange={event => setSearch({ directory, query: event.target.value })} />
+            onChange={event => setView({ ...view, query: event.target.value, focused: null })} />
         </label>
         <button type="button" className="text-btn" disabled={query.length === 0} onClick={() => {
-          setSearch({ directory, query: "" });
+          setView({ ...view, query: "", focused: null });
           searchInput.current?.focus();
         }}>清除搜索</button>
+        <label>
+          核对状态
+          <select value={filter}
+            onChange={event => setView({ ...view, filter: event.target.value as AuditBookmarkFilter, focused: null })}>
+            <option value="all">全部状态</option>
+            <option value="verified">已核对</option>
+            <option value="review">待复核</option>
+            <option value="missing">不在当前快照</option>
+            <option value="unverified">快照未验证</option>
+          </select>
+        </label>
+        <div role="group" aria-label="定位已核对收藏">
+          <button type="button" className="text-btn" disabled={!previous}
+            onClick={() => focusBookmark(previous)}>定位上一条已核对</button>{" "}
+          <button type="button" className="text-btn" disabled={!next}
+            onClick={() => focusBookmark(next)}>定位下一条已核对</button>
+        </div>
         <p role="status">显示 {visibleBookmarks.length} / {items.length} 条收藏</p>
         {visibleBookmarks.length === 0 ? <p>没有匹配的收藏。</p>
-          : <ul>{visibleBookmarks.map(({ bookmark, label }) => {
-            const match = current ? inspectAuditBookmark(bookmark, directory, tasks) : null;
-            return <li key={identity(bookmark)}>
+          : <ul>{visibleBookmarks.map(({ bookmark, key, label, match }) =>
+            <li key={key}>
               <span>{label}</span>
               <button type="button" className="btn small" disabled={match?.status !== "exact"} aria-label={"打开收藏：" + label}
+                ref={button => {
+                  if (button) openButtons.current.set(key, button);
+                  else openButtons.current.delete(key);
+                }}
+                onFocus={() => setView(view => view.focused === key ? view : { ...view, focused: key })}
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                onKeyDown={event => {
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                  event.preventDefault();
+                  focusBookmark(event.key === "ArrowUp" ? previous : next);
+                }}
                 onClick={() => { if (current && resolveAuditBookmark(bookmark, directory, tasks)) onOpen(bookmark); }}>打开原记录</button>
               <button type="button" className="text-btn" aria-label={"移除收藏：" + label} onClick={() => onRemove(bookmark)}>移除</button>
               <small>{match ? auditBookmarkStatusLabel[match.status] : "当前快照未验证"}</small>
-            </li>;
-          })}</ul>}
+            </li>)}</ul>}
       </>}
   </section>;
 }

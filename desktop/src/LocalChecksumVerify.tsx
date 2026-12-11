@@ -17,24 +17,25 @@ const messages = {
   mismatch: '校验值不一致：请核对文件版本以及校验值来源。',
 };
 
-function matchManifest(text: string, filename?: string): { digest?: string; error?: string } {
+type CoverageResult = 'match' | 'mismatch';
+const coverageLabels = { match: '一致', mismatch: '不一致', untested: '未核对' };
+
+function parseManifest(text: string): { entries?: Map<string, string>; error?: string } {
   if (manifestControl.test(text)) return { error: manifestFormatHint };
   const lines = text.split(/\r?\n/);
   if (lines[lines.length - 1] === '') lines.pop();
   if (lines.length > maxManifestEntries) return { error: `未核对：清单最多 ${maxManifestEntries} 条。` };
 
-  const names = new Set<string>();
-  let digest: string | undefined;
+  const entries = new Map<string, string>();
   for (const line of lines) {
     const entry = manifestLine.exec(line);
     if (!entry) return { error: manifestFormatHint };
     const [, hash, name] = entry;
     if (!hash || !name || name !== name.trim() || name === '.' || name === '..') return { error: manifestFormatHint };
-    if (names.has(name)) return { error: '未核对：清单包含重复的文件名。' };
-    names.add(name);
-    if (name === filename) digest = hash.toLowerCase();
+    if (entries.has(name)) return { error: '未核对：清单包含重复的文件名。' };
+    entries.set(name, hash.toLowerCase());
   }
-  return { digest };
+  return { entries };
 }
 
 export default function LocalChecksumVerify() {
@@ -43,6 +44,7 @@ export default function LocalChecksumVerify() {
   const [manifestMode, setManifestMode] = useState(false);
   const [manifestText, setManifestText] = useState('');
   const [manifestInputError, setManifestInputError] = useState('');
+  const [coverage, setCoverage] = useState<Map<string, CoverageResult> | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState(messages.idle);
   const [busy, setBusy] = useState(false);
@@ -74,12 +76,13 @@ export default function LocalChecksumVerify() {
       ? '预期 SHA-256 只能包含数字 0–9 和字母 A–F（不区分大小写）。'
       : `预期 SHA-256 需要 64 位，当前为 ${normalized.length} 位。`;
   }
-  const manifestMatch = manifestMode && manifestText && !manifestInputError
-    ? matchManifest(manifestText, file?.name) : undefined;
-  const activeDigest = manifestMode ? manifestMatch?.digest : expectedDigest;
+  const parsedManifest = manifestMode && manifestText && !manifestInputError
+    ? parseManifest(manifestText) : undefined;
+  const manifestEntries = parsedManifest?.entries;
+  const activeDigest = manifestMode ? (file ? manifestEntries?.get(file.name) : undefined) : expectedDigest;
   const activeNameMismatch = !manifestMode && nameMismatch;
-  const manifestError = manifestInputError || manifestMatch?.error;
-  const manifestHint = manifestError || (manifestMatch && file && !activeDigest
+  const manifestError = manifestInputError || parsedManifest?.error;
+  const manifestHint = manifestError || (manifestEntries && file && !activeDigest
     ? '未核对：清单中没有与所选文件名完全一致的条目。' : '');
   const oversized = file !== null && file.size > maxBytes;
   function current(ticket: number) {
@@ -90,6 +93,10 @@ export default function LocalChecksumVerify() {
     setMessage(messages.idle);
     setComputed(null);
     setCopyStatus('');
+  }
+  function resetManifestCoverage() {
+    invalidate();
+    setCoverage(null);
   }
   async function operation(kind: 'compute' | 'verify') {
     if (!file || oversized || inFlight.current || !panel.current?.open
@@ -107,7 +114,11 @@ export default function LocalChecksumVerify() {
         setComputed({ generation: ticket, digest: actual });
         setMessage(messages.idle);
       } else if (activeDigest) {
-        if (actual === activeDigest) {
+        const outcome = actual === activeDigest ? 'match' : 'mismatch';
+        if (manifestMode && coverage) {
+          setCoverage(previous => previous && new Map(previous).set(file.name, outcome));
+        }
+        if (outcome === 'match') {
           setMessage(messages.match);
         } else {
           const firstDifference = [...actual].findIndex((digit, index) => digit !== activeDigest[index]);
@@ -126,13 +137,13 @@ export default function LocalChecksumVerify() {
   }
 
   return <details ref={panel} className="team-local-checksum" onToggle={event => {
-    if (!event.currentTarget.open) invalidate();
+    if (!event.currentTarget.open) resetManifestCoverage();
   }}>
-    <summary onClick={()=>{if(panel.current?.open)invalidate();}}>核对本机文件 SHA-256</summary>
+    <summary onClick={() => { if (panel.current?.open) resetManifestCoverage(); }}>核对本机文件 SHA-256</summary>
     <section aria-label="本机文件校验">
       <p>可计算校验值给同事，或粘贴 64 位校验值或一行 SHA256SUMS 进行核对。不上传、打开或运行文件，也不验证产物来源。单个文件不超过 128 MiB。</p>
       <button type="button" className="btn small" style={{maxInlineSize: "100%", whiteSpace: "normal", overflowWrap: "anywhere"}} onClick={() => {
-        invalidate(); setManifestMode(!manifestMode);
+        resetManifestCoverage(); setManifestMode(!manifestMode);
       }}>{manifestMode ? '使用单行校验值' : '使用多行 SHA256SUMS 清单'}</button>
       <form onSubmit={event => { event.preventDefault(); void operation('verify'); }}>
         {manifestMode ? <label>SHA256SUMS 清单<textarea rows={4} style={{display: "block", width: "100%", minWidth: 0, boxSizing: "border-box"}} value={manifestText} spellCheck={false} autoCapitalize="none"
@@ -145,12 +156,12 @@ export default function LocalChecksumVerify() {
               || input.value.length - selectionLength + pasted.replace(/\r\n/g, '\n').length > maxManifestLength;
             if (!tooLong && !manifestControl.test(pasted)) return;
             event.preventDefault();
-            invalidate();
+            resetManifestCoverage();
             setManifestInputError(tooLong ? manifestLimitHint : manifestFormatHint);
           }}
           onChange={event => {
             const text = event.currentTarget.value;
-            invalidate();
+            resetManifestCoverage();
             setManifestInputError(text.length > maxManifestLength ? manifestLimitHint : '');
             if (text.length <= maxManifestLength) setManifestText(text);
           }}/></label> : <label>预期 SHA-256<input type="text" value={expected} spellCheck={false} autoComplete="off" autoCapitalize="none" maxLength={maxExpectedLength}
@@ -172,8 +183,33 @@ export default function LocalChecksumVerify() {
         <div id={formatHintId} aria-live="polite" aria-atomic="true">{manifestMode
           ? manifestHint || `最多 ${maxManifestEntries} 条、${maxManifestLength} 个字符，文件名区分大小写。`
           : formatHint}</div>
+        {manifestEntries && <div role="group" aria-label="清单核对覆盖">
+          <label><input type="checkbox" checked={coverage !== null} onChange={event => {
+            invalidate();
+            setCoverage(event.currentTarget.checked ? new Map() : null);
+          }}/>记录各文件名的核对结果</label>
+          {coverage && <>
+            <button type="button" className="btn small" onClick={() => {
+              invalidate();
+              setCoverage(new Map());
+            }}>清空核对记录</button>
+            <p aria-live="polite" aria-atomic="true">未核对 {manifestEntries.size - coverage.size} / {manifestEntries.size}</p>
+            <ul style={{overflowWrap: 'anywhere'}}>
+              {[...manifestEntries.keys()].map(name => <li key={name}>
+                <bdi>{name}</bdi> · {coverageLabels[coverage.get(name) ?? 'untested']}
+              </li>)}
+            </ul>
+          </>}
+        </div>}
         <label>选择本机文件<input type="file" onChange={event => {
-          invalidate(); setFile(event.currentTarget.files?.[0] ?? null);
+          const selectedFile = event.currentTarget.files?.[0] ?? null;
+          invalidate();
+          setFile(selectedFile);
+          if (selectedFile && coverage?.has(selectedFile.name)) {
+            const nextCoverage = new Map(coverage);
+            nextCoverage.delete(selectedFile.name);
+            setCoverage(nextCoverage);
+          }
         }}/></label>
         {oversized && <p>所选文件超过 128 MiB，没有读取文件内容。</p>}
         <div className="team-actions">
