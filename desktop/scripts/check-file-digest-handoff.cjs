@@ -9,7 +9,9 @@ async function checkFileDigestHandoff(browser,url) {
  const truth=Buffer.from([0,255,34,3,27]),hash=createHash("sha256").update(truth).digest("hex");
  const mismatchHash=hash.slice(0,7)+(hash[7]==="0"?"1":"0")+hash.slice(8);
  const malformed="invalid-sha256-fixture";
- const localValues=[hash,mismatchHash,malformed,"synthetic.bin",truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
+ const otherName="unselected-fixture.bin",otherBytes=Buffer.from([0,1,2]);
+ const otherHash=createHash("sha256").update(otherBytes).digest("hex");
+ const localValues=[hash,mismatchHash,malformed,"synthetic.bin",otherName,otherHash,truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
  const f=(buffer)=>({name:"synthetic.bin",mimeType:"application/octet-stream",buffer});
  try{
   page.on("pageerror",err=>errors.push(err.message));
@@ -107,6 +109,56 @@ async function checkFileDigestHandoff(browser,url) {
   await page.getByText("核对本机文件 SHA-256",{exact:true}).press("Enter");
   await page.getByText("核对本机文件 SHA-256",{exact:true}).press("Enter");
   await expect(output).toHaveCount(0);
+  await expect(copy).toHaveCount(0);
+  const readsBeforeManifest=await page.evaluate(()=>window.digestFileReads);
+  await file.setInputFiles(f(truth));
+  const manifestMode=region.getByRole("button",{name:"使用多行 SHA256SUMS 清单",exact:true});
+  await manifestMode.press("Enter");
+  await expect(digest).toHaveCount(0);
+  await expect(compute).toHaveCount(0);
+  const manifest=region.getByRole("textbox",{name:"SHA256SUMS 清单",exact:true});
+  const otherEntry=`${otherHash}  ${otherName}`;
+  const selectedEntry=`${hash.toUpperCase()} *synthetic.bin`;
+  await manifest.fill(`${otherEntry}\r\n${selectedEntry}\r\n`);
+  await expect(verify).toBeEnabled();
+  await expect(result).toBeEmpty();
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeManifest);
+  await verify.press("Enter");
+  await expect(result).toHaveText("校验值一致：所选文件和你输入的 SHA-256 匹配。");
+
+  const missing="未核对：清单中没有与所选文件名完全一致的条目。";
+  const duplicate="未核对：清单包含重复的文件名。";
+  const invalid="未核对：请使用 SHA256SUMS 格式，文件名须为不含路径的名称。";
+  for (const [entry,hint] of [
+   [otherEntry,missing],
+   [`${otherEntry}\n${hash}  Synthetic.bin`,missing],
+   [`${selectedEntry}\n${hash}  synthetic.bin`,duplicate],
+   [`${selectedEntry}\n${mismatchHash}  synthetic.bin`,duplicate],
+   [`${selectedEntry}\n${otherHash}  nested/${otherName}`,invalid],
+   [`${selectedEntry}\n${otherHash}  ${otherName}\u0085`,invalid],
+   [`${selectedEntry}\n${malformed}  ${otherName}`,invalid],
+   [Array.from({length:33},(_,index)=>`${hash}  fixture-${index}.bin`).join("\n"),"未核对：清单最多 32 条。"],
+   [`${selectedEntry}\n${"x".repeat(8192)}`,"未核对：清单最多 8192 个字符。"],
+  ]) {
+   await manifest.fill(entry);
+   await expect(region.getByText(hint,{exact:true})).toBeVisible();
+   await expect(result).toBeEmpty();
+   await expect(verify).toBeDisabled();
+   await region.locator("form").evaluate(form=>form.requestSubmit());
+  }
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeManifest+1);
+
+  await manifest.fill(`${selectedEntry}\n${otherEntry}`);
+  await page.evaluate(()=>{window.releaseTestDigest=undefined;window.testDigestHold=true;});
+  await verify.press("Enter");
+  await expect.poll(()=>page.evaluate(()=>!!window.releaseTestDigest)).toBe(true);
+  await file.setInputFiles({...f(otherBytes),name:otherName});
+  await page.evaluate(()=>{window.testDigestHold=false;window.releaseTestDigest();});
+  await expect(verify).toBeEnabled();
+  await expect(result).toBeEmpty();
+  await verify.press("Enter");
+  await expect(result).toHaveText("校验值一致：所选文件和你输入的 SHA-256 匹配。");
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeManifest+3);
   await expect(copy).toHaveCount(0);
   assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[hash]);
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));

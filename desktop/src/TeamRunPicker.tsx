@@ -31,12 +31,13 @@ function runLabel(run: RunOption) {
   return `${run.name} · ${label}`;
 }
 
-export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, refreshingDisabled }: {
+export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, refreshingDisabled, exactSourceCurrent }: {
   runs: readonly RunOption[];
   runId: string;
   onSelectRun: (runId: string) => void;
   onRefresh: () => void;
   refreshingDisabled: boolean;
+  exactSourceCurrent: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -56,6 +57,8 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
     (filter === 'all' || runStatus(run.state, run.paused) === filter) &&
     (run.runId === exactId || run.name.toLowerCase().includes(search))
   ), [unique, filter, exactId, search]);
+  const canOpenExact = exactSourceCurrent && !refreshingDisabled && exactId !== runId &&
+    matches.some(run => run.runId === exactId);
   const pinned = runId !== '' && !matches.some(run => run.runId === runId);
   const pinnedRun = pinned ? unique.find(run => run.runId === runId) : undefined;
   const labels = new Map<string, number>();
@@ -92,6 +95,12 @@ export default function TeamRunPicker({ runs, runId, onSelectRun, onRefresh, ref
       {pinned && ' 当前工作已保留。'}
     </p>
     <div className="team-work-chooser-actions">
+      {canOpenExact && <button type="button" className="btn" onClick={() => {
+        onSelectRun(exactId);
+        workSelect.current?.focus();
+      }}>
+        打开精确匹配的工作
+      </button>}
       {exactOutsideFilter && <button type="button" className="btn" onClick={() => {
         setFilter('all');
         workSelect.current?.focus();

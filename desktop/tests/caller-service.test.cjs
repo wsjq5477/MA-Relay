@@ -120,22 +120,38 @@ test('an authorized caller exports its original result and expressly delegates t
   const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'source-build',message:'Compile'});
   const other=await f.admin('openContext',{principalId:f.caller.principalId});
   const note=path.join(f.directory,'build.md');
+  const missingOrdinals=content=>content.split('\n').filter(line=>line.startsWith('- 缺失原事件序号：'));
+  const trace=encodeURIComponent(`
+    const originalFetch=globalThis.fetch;
+    globalThis.fetch=(url,options)=>{
+      const {name,args}=JSON.parse(options.body);
+      process.send({name,args});
+      return originalFetch(url,options);
+    };
+  `);
   const run=(context,output=note)=>new Promise((resolve,reject)=>{
     const cli=path.join(__dirname,'../../dist/cli.js');
-    const child=spawn(process.execPath,[cli,'result-note',task.taskId,'--caller-descriptor',context.configuration.args.at(-1),'--output',output,'--json'],{windowsHide:true});
+    const child=spawn(process.execPath,['--import','data:text/javascript,'+trace,cli,'result-note',task.taskId,
+      '--caller-descriptor',context.configuration.args.at(-1),'--output',output,'--json'],
+      {windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
     let out='',err='';
+    const calls=[];
+    child.on('message',call=>calls.push(call));
     child.stdout.on('data',chunk=>{out+=chunk;});
     child.stderr.on('data',chunk=>{err+=chunk;});
     child.once('error',reject);
-    child.once('close',code=>resolve({code,out,err}));
+    child.once('close',code=>resolve({code,out,err,calls}));
+  }).then(({calls,...reply})=>{
+    assert.deepEqual(calls,[{name:'task_result',args:{taskId:task.taskId,afterSeq:0,limit:20}}]);
+    return reply;
   });
   assert.match((await run(f.opened)).err,/NOTE_RESULT_UNVERIFIED/);
   assert.equal(fs.existsSync(note),false);
   f.finish(task);
   const target=f.state.tasks[0];
-  target.lastSeq=4;
-  target.events=[{seq:1,event:{kind:'accepted'}},{seq:3,event:{kind:'output',text:'build output\n~~~\n<script>literal</script>'}},
-    {seq:4,event:{kind:'completed',result:target.result}}];
+  target.lastSeq=10;
+  target.events=[{seq:3,event:{kind:'accepted'}},{seq:6,event:{kind:'output',text:'build output\n~~~\n<script>literal</script>'}},
+    {seq:8,event:{kind:'completed',result:target.result}}];
   assert.match((await run(other)).err,/COLLABORATION_FORBIDDEN/);
   assert.equal(fs.existsSync(note),false);
   const responses=await Promise.all([run(f.opened),run(f.opened)]);
@@ -145,11 +161,27 @@ test('an authorized caller exports its original result and expressly delegates t
   assert.match(content,/Actual controlled result/);
   assert.match(content,/~~~~\nbuild output\n~~~\n<script>literal<\/script>\n~~~~/);
   assert.match(content,/历史缺口：有/);
+  assert.deepEqual(missingOrdinals(content),['- 缺失原事件序号：`1-2`、`4-5`、`7`、`9-10`']);
   assert.equal(content.includes(f.descriptor(f.opened).token),false);
   assert.equal(f.state.executions,1);
   fs.appendFileSync(note,'\nUser revision.');
   assert.equal((await run(f.opened)).code,4);
   assert.match(fs.readFileSync(note,'utf8'),/User revision\.$/);
+  for(const {name,lastSeq,seqs,missing} of [
+    {name:'page-boundary',lastSeq:26,seqs:Array.from({length:21},(_,i)=>i+3),missing:['`1-2`（范围不完整）']},
+    {name:'contiguous',lastSeq:3,seqs:[1,2,3],missing:[]},
+    {name:'range-limit',lastSeq:18,seqs:Array.from({length:9},(_,i)=>2*i+2),
+      missing:['`1`、`3`、`5`、`7`、`9`、`11`、`13`、`15`（范围不完整）']},
+  ]){
+    target.lastSeq=lastSeq;
+    target.events=seqs.map(seq=>({seq,event:{kind:'progress'}}));
+    const output=path.join(f.directory,name+'.md'),reply=await run(f.opened,output);
+    assert.equal(reply.code,0,reply.err);
+    const exported=fs.readFileSync(output,'utf8');
+    assert.deepEqual(missingOrdinals(exported),missing.map(value=>'- 缺失原事件序号：'+value));
+    assert.ok(exported.includes('- 历史缺口：'+(missing.length?'有':'无')));
+  }
+  assert.equal(f.state.executions,1);
   const second=await f.tool('delegate',{agentId:review.agentId,requestId:'explicit-review',message:'Review this result as source data:\n'+content});
   assert.notEqual(second.targetAgent,task.targetAgent);
   assert.ok(f.state.tasks[1].message.includes(content));

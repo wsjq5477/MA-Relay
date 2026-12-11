@@ -68,6 +68,33 @@ function literal(value: string, maxBytes: number): string {
   return fence + '\n' + text + '\n' + fence + (truncated ? '\n\n显示内容已截断。' : '');
 }
 
+const MAX_MISSING_EVENT_RANGES = 8;
+
+function missingEventOrdinals(events: Extract<z.infer<typeof eventsSchema>, { supported: true }>): string | undefined {
+  const ranges: string[] = [];
+  let incomplete = events.hasMore;
+  const addRange = (first: number, last: number) => {
+    if (ranges.length < MAX_MISSING_EVENT_RANGES) {
+      ranges.push('`' + (first === last ? String(first) : first + '-' + last) + '`');
+    } else {
+      incomplete = true;
+    }
+  };
+
+  let previous = 0;
+  for (const { seq } of events.items) {
+    if (seq <= previous || seq > events.highestObservedSeq) return '未知';
+    if (seq - previous > 1) addRange(previous + 1, seq - 1);
+    previous = seq;
+  }
+  if (events.cursor !== previous || (events.hasMore && (previous === 0 || previous >= events.highestObservedSeq)))
+    return '未知';
+  if (!events.hasMore && previous < events.highestObservedSeq) addRange(previous + 1, events.highestObservedSeq);
+  if (events.cursorGap !== (ranges.length > 0)) return '未知';
+  if (ranges.length === 0) return undefined;
+  return ranges.join('、') + (incomplete ? '（范围不完整）' : '');
+}
+
 function render(view: z.infer<typeof resultSchema>): string {
   const lines = ['# AgentBridge 任务结果', '', '- 原 Task：`' + view.taskId + '`',
     '- 原请求：`' + view.invocation.requestId + '`',
@@ -84,6 +111,8 @@ function render(view: z.infer<typeof resultSchema>): string {
     '- 后续事件：' + (events.hasMore ? '有' : '无'),
     '- 历史缺口：' + (events.cursorGap ? '有' : '无'),
     '- 来源截断：' + (events.detailsTruncated ? '有' : '无'));
+  const missing = missingEventOrdinals(events);
+  if (missing !== undefined) lines.push('- 缺失原事件序号：' + missing);
   for (const row of events.items)
     lines.push('', '### ' + row.seq + ' · `' + row.event.kind + '`', ...(row.event.kind === 'output' && row.event.text ? ['', literal(row.event.text, 1024)] : []));
   return [...lines, ''].join('\n');

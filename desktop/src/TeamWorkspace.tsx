@@ -288,7 +288,8 @@ export default function TeamWorkspace({ nodes, directory, settingsOnly = false, 
         selected={runId} verifiedRun={context?.run.runId === runId && draftOwner && draftOwner === historyOwner.current ? runId : null}
         current={snapshotReady && !snapshotReadFailed && !workReadFailed} onOpen={setRunId} />}
       {(data.runs.length > 0 || runId !== "") && <TeamRunPicker runs={data.runs} runId={runId}
-        onSelectRun={setRunId} onRefresh={() => void refresh()} refreshingDisabled={busy} />}
+        onSelectRun={setRunId} onRefresh={() => void refresh()} refreshingDisabled={busy}
+        exactSourceCurrent={snapshotReady && !snapshotReadFailed && !reading} />}
       {!runId && !data.teams.length && (agents.length === 0 ? registryEmpty : <section className="team-card team-onboarding">
         <div>
           <h2>尚未创建小队</h2>
