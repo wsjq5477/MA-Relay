@@ -93,16 +93,44 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const ledger=openLedger.locator("..");
     const ledgerCopy=ledger.getByRole("button",{name:"复制条目元数据",exact:true});
     const ledgerText=ledger.locator('textarea[aria-label="验收条目元数据文本"]');
+    const locatorForm=ledger.locator("form");
+    const locate=locatorForm.getByRole("textbox",{name:"任务 ID",exact:true});
+    const locateFeedback=locatorForm.getByRole("status");
     const ledgerHeader="任务 ID\t记录类型\t记录状态";
     const expectedLedger=[ledgerHeader,"review\tdelivery\treview","blocked\tdelivery\tblocked","accepted\tdelivery\tcompleted"].join("\n");
     await expect(openLedger).toBeVisible();
     await expect(ledgerCopy).toHaveCount(0);
     await expect(ledgerText).toHaveCount(0);
+    await expect(locatorForm).toHaveCount(0);
     await openLedger.press("Enter");
     await expect(ledgerText).toBeVisible();
     await expect(ledgerText).toHaveValue(expectedLedger);
+    for(const [id,state] of [["review","review"],["blocked","blocked"],["accepted","completed"]]){
+      await locate.fill(id);
+      await expect(locate).toBeFocused();
+      await expect(locateFeedback).toBeEmpty();
+      await locate.press("Enter");
+      await expect(ledgerText).toBeFocused();
+      assert.equal(await ledgerText.evaluate(box=>box.value.slice(box.selectionStart,box.selectionEnd)),`${id}\tdelivery\t${state}`);
+      await expect(locateFeedback).toHaveText("已定位当前清单中的任务。");
+    }
+    await locate.fill("fixture/private.md");
+    await locate.press("Enter");
+    await expect(locateFeedback).toHaveText("任务 ID 须为 1–128 个英文字母、数字、下划线或连字符。");
+    for(const id of ["accept","Accepted","running"]){
+      await locate.fill(id);
+      await locate.press("Enter");
+      await expect(locate).toBeFocused();
+      await expect(locateFeedback).toHaveText("当前验收条目清单中没有此任务 ID。");
+    }
+    await openLedger.press("Enter");
+    await expect(locatorForm).toHaveCount(0);
+    await openLedger.press("Enter");
+    await expect(locate).toHaveValue("");
+    await expect(locateFeedback).toBeEmpty();
+    await expect(ledgerText).toHaveValue(expectedLedger);
     await ledgerCopy.press("Enter");
-    await expect(ledger.getByRole("status")).toHaveText("已复制验收条目元数据。");
+    await expect(ledger.locator(":scope > [role=status]")).toHaveText("已复制验收条目元数据。");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger]);
     await page.evaluate(()=>{window.blockTeamClipboard=true;});
     await ledgerCopy.press("Enter");
@@ -163,11 +191,20 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(checklist.getByRole("status")).toHaveText("已复制复核摘要。");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger,expectedReview]);
 
+    await openLedger.press("Enter");
+    await locate.fill("review-current");
+    await locate.press("Enter");
+    await expect(locateFeedback).toHaveText("已定位当前清单中的任务。");
     run.revision++;
     await refresh.press("Enter");
     await expect(reviewCopy).toBeVisible();
     await expect(criterion).not.toBeChecked();
     await expect(checklist.getByRole("status")).toHaveCount(0);
+    await expect(locatorForm).toHaveCount(0);
+    await openLedger.press("Enter");
+    await expect(locate).toHaveValue("");
+    await expect(locateFeedback).toBeEmpty();
+    await openLedger.press("Enter");
     await page.evaluate(()=>{window.holdTeamClipboard=true;});
     await reviewCopy.press("Enter");
     await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");

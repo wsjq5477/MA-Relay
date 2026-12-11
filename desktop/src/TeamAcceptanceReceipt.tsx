@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { TeamContext } from "./team-types";
 
 const states = new Set(["waiting", "ready", "running", "blocked", "review", "completed"]);
+const isLedgerTaskId = (id: string) => id.length > 0 && id.length <= 128 && !/[^A-Za-z0-9_-]/.test(id);
 type LedgerSnapshot = { key: string; text: string };
 type ReceiptProps = { text: string; ledger?: LedgerSnapshot | null };
 
@@ -30,7 +31,7 @@ export function teamAcceptanceReceiptData(context: TeamContext): ReceiptProps | 
       counts[item.state][kind]++;
       if (canShowLedger) {
         rowCount++;
-        if (rowCount > 50 || item.workItemId.length > 128 || /[^A-Za-z0-9_-]/.test(item.workItemId)) {
+        if (rowCount > 50 || !isLedgerTaskId(item.workItemId)) {
           canShowLedger = false;
         } else {
           rows[item.state].push(`${item.workItemId}\t${kind}\t${item.state}`);
@@ -106,8 +107,39 @@ function LedgerContents({ text }: { text: string }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const [feedback, setFeedback] = useState("");
+  const [taskId, setTaskId] = useState("");
+  const [locationFeedback, setLocationFeedback] = useState("");
   return <>
     <p>清单只含任务 ID、记录类型和记录状态。可选中文本或复制到本机剪贴板。</p>
+    <form autoComplete="off" onSubmit={event => {
+      event.preventDefault();
+      const box = field.current;
+      if (!box) return;
+      const valid = isLedgerTaskId(taskId);
+      const match = valid ? text.indexOf(`\n${taskId}\t`) : -1;
+      if (match === -1) {
+        box.setSelectionRange(0, 0);
+        setLocationFeedback(valid
+          ? "当前验收条目清单中没有此任务 ID。"
+          : "任务 ID 须为 1–128 个英文字母、数字、下划线或连字符。");
+        return;
+      }
+      const start = match + 1;
+      const end = text.indexOf("\n", start);
+      const row = text.slice(0, start).split("\n").length - 1;
+      box.focus();
+      box.setSelectionRange(start, end === -1 ? text.length : end);
+      box.scrollTop = row * Number.parseFloat(getComputedStyle(box).lineHeight);
+      box.scrollLeft = 0;
+      setLocationFeedback("已定位当前清单中的任务。");
+    }}>
+      <label>任务 ID <input value={taskId} maxLength={129} spellCheck={false} autoCapitalize="none" onChange={event => {
+        setTaskId(event.currentTarget.value);
+        setLocationFeedback("");
+      }} /></label>
+      <button type="submit" className="btn small">定位条目</button>
+      <div role="status">{locationFeedback}</div>
+    </form>
     <button type="button" className="btn small" onClick={async event => {
       const trigger = event.currentTarget, ticket = ++generation.current;
       setFeedback("");
@@ -120,7 +152,7 @@ function LedgerContents({ text }: { text: string }) {
         field.current?.select();
       }
     }}>复制条目元数据</button>
-    <textarea aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={text} />
+    <textarea aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={text} style={{ whiteSpace: "pre", lineHeight: 1.5 }} />
     {feedback && <p role="status">{feedback}</p>}
   </>;
 }
