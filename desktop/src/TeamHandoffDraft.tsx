@@ -4,16 +4,18 @@ const storagePrefix = "agentbridge.team.handoff-draft.v1:";
 const limit = 4000;
 export const handoffDraftScope = (directory: string, runId: string) => JSON.stringify([directory, runId]);
 
-function read(key: string): { text: string; readable: boolean } {
+type DraftSnapshot = { raw: string | null; text: string };
+
+function read(key: string): DraftSnapshot | null {
   try {
     const raw = localStorage.getItem(key);
-    if (raw === null) return { text: "", readable: true };
+    if (raw === null) return { raw, text: "" };
     const record: unknown = JSON.parse(raw);
-    if (!record || typeof record !== "object" || Array.isArray(record)) return { text: "", readable: false };
+    if (!record || typeof record !== "object" || Array.isArray(record)) return null;
     const { version, text } = record as {version?: unknown; text?: unknown};
     return version === 1 && typeof text === "string" && text.length <= limit
-      ? { text, readable: true } : { text: "", readable: false };
-  } catch { return { text: "", readable: false }; }
+      ? { raw, text } : null;
+  } catch { return null; }
 }
 
 function reviewUnits(text: string): string[] {
@@ -45,27 +47,46 @@ function compareDrafts(saved: string, edited: string) {
 export default function TeamHandoffDraft({ scope, verified }: { scope: string; verified: boolean }) {
   // Each mounted editor owns one exact scope; the caller keys it by that scope.
   const storageKey = storagePrefix + scope;
-  const [initial] = useState(() => read(storageKey));
-  const [saved, setSaved] = useState(initial.text);
-  const [text, setText] = useState(initial.text);
+  const [stored, setStored] = useState(() => read(storageKey));
+  const saved = stored?.text ?? "";
+  const [text, setText] = useState(saved);
+  const [conflict, setConflict] = useState<DraftSnapshot | null>(null);
+  const recoverable = conflict?.text ?? saved;
   const [notice, setNotice] = useState("");
   const id = useId();
   const statusId = `${id}-status`;
-  const writable = verified && initial.readable;
+  const writable = verified && stored !== null;
   const deferredText = useDeferredValue(text);
   const review = useMemo(
     () => writable && deferredText !== saved ? compareDrafts(saved, deferredText) : null,
     [writable, saved, deferredText],
   );
   function persist(next: string) {
-    if (!writable) return;
+    if (!verified || !stored || conflict) return;
+    const current = read(storageKey);
+    if (!current) {
+      setNotice("无法核对本机草稿。当前编辑仍在，可重试保存或清除。");
+      return;
+    }
+    if (current.raw !== stored.raw) {
+      setConflict(current);
+      return;
+    }
+    const raw = next ? JSON.stringify({version: 1, text: next}) : null;
     try {
-      if (next) localStorage.setItem(storageKey, JSON.stringify({version: 1, text: next}));
-      else localStorage.removeItem(storageKey);
-      setSaved(next);
+      if (raw === null) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, raw);
+      setStored({ raw, text: next });
       setText(next);
       setNotice(next ? "已保存到本机。" : "已清除本机草稿。");
     } catch { setNotice("未能写入本机。当前编辑内容仍在，可重试。"); }
+  }
+  function resolveConflict(load: boolean) {
+    if (!writable || !conflict) return;
+    setStored(conflict);
+    setConflict(null);
+    if (load) setText(conflict.text);
+    setNotice(load ? "已载入检测到的本机草稿。" : "已保留当前编辑。");
   }
 
   return <details className="team-card team-local-handoff">
@@ -79,16 +100,21 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       {review.removed === 0 && review.added === 0 && "分段内容一致。"}
     </p>}
     <div className="team-actions">
-      <button type="button" className="btn small" disabled={!writable || text === saved} onClick={() => persist(text)}>保存到本机</button>
-      <button type="button" className="btn small" disabled={!writable || (!text && !saved)} onClick={() => persist("")}>清除本机草稿</button>
+      <button type="button" className="btn small" disabled={!writable || conflict !== null || text === saved} onClick={() => persist(text)}>保存到本机</button>
+      <button type="button" className="btn small" disabled={!writable || conflict !== null || (!text && !saved)} onClick={() => persist("")}>清除本机草稿</button>
     </div>
-    {writable && saved.length > 0 && <details>
+    {writable && conflict && <div className="team-actions">
+      <button type="button" className="btn small" onClick={() => resolveConflict(false)}>保留当前编辑</button>
+      <button type="button" className="btn small" onClick={() => resolveConflict(true)}>载入并替换当前编辑</button>
+    </div>}
+    {writable && recoverable.length > 0 && <details>
       <summary>查看并手动复制已保存的备注</summary>
       <label htmlFor={`${id}-saved`}>已保存的交接备注</label>
-      <textarea id={`${id}-saved`} value={saved} rows={4} readOnly />
+      <textarea id={`${id}-saved`} value={recoverable} rows={4} readOnly />
     </details>}
-    <p id={statusId} role="status">{!initial.readable ? "无法安全读取草稿，原有数据未改动。"
+    <p id={statusId} role="status">{!stored ? "无法安全读取草稿，原有数据未改动。"
       : !verified ? "当前小队工作无法核验，草稿暂时只读。"
+      : conflict ? "本机草稿已发生变化。请选择保留当前编辑或载入检测到的草稿。"
       : notice || (text !== saved ? "尚未保存。" : saved ? "已保存到本机。" : "本机暂无草稿。")}</p>
   </details>;
 }

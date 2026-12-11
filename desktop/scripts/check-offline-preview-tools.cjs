@@ -86,16 +86,37 @@ async function checkAcpBundlePeek(browser,url){
     await compare.press("Enter");
   }
   const changedFiles = box.getByRole("list", {name:"变更文件核对",exact:true});
+  const differencesOnly = box.getByRole("checkbox", {name:"仅显示差异",exact:true});
+  await expect(differencesOnly).toHaveCount(0);
   await useSecond({...value,files:{...value.files,"README.md":"other change","smoke.cjs":" \t\n"}});
   await expect(difference).toHaveText("声明版本相同。文件内容有差异：README.md、smoke.cjs。");
+  await expect(checklist).toHaveCount(2);
+  await differencesOnly.press("Space");
+  await expect(differencesOnly).toBeChecked();
+  await expect(checklist).toHaveCount(0);
+  await expect(box.getByText("fixture.acp", {exact:true})).toHaveCount(0);
+  await expect(difference).toHaveText("文件内容有差异：README.md、smoke.cjs。");
   await expect(changedFiles.getByRole("listitem")).toHaveText([
     "README.md · 原包 12 字节 → 对比包 12 字节",
     "smoke.cjs · 原包 13 字节 → 对比包 3 字节（缺少内容）",
   ]);
   await expect(box).not.toContainText(/other change|private note|private smoke|SECRET-|[a-z0-9]{64}/);
+
+  await useSecond({...value,manifest:{...value.manifest,version:"1.2.4"}});
+  await expect(difference).toHaveText("声明版本 1.2.3 → 1.2.4。");
+  await expect(changedFiles).toHaveCount(0);
+  await useSecond(value);
+  await expect(difference).toHaveText("所比较的声明版本和四个文件内容一致。");
+  await expect(changedFiles).toHaveCount(0);
+  await expect(checklist).toHaveCount(0);
+  await differencesOnly.press("Space");
+  await expect(checklist).toHaveCount(2);
+  await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
+
   await useSecond({...value,manifest:{...value.manifest,id:"fixture.other"}});
   await expect(difference).toContainText("插件标识不同");
   await expect(changedFiles).toHaveCount(0);
+  await expect(differencesOnly).toHaveCount(0);
   await box.getByRole("button",{name:"清空对比包",exact:true}).press("Enter");
   await expect(difference).toHaveCount(0);
   const second = box.getByRole("group", {

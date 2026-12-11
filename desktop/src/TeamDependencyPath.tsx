@@ -17,16 +17,21 @@ const maxSteps=64,maxDepth=10;
 function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): TraceResult {
   const rows: Evidence[] = [];
   const result: TraceResult = { rows };
-  let budget=maxSteps, limited=false;
+  let budget=maxSteps, exhausted=false;
   const rootRows=items.get(root.workItemId);
   if (rootRows?.length!==1 || rootRows[0]!==root) {
     return { rows: [{path:[],kind:"duplicate",label:"当前任务的标识不能唯一核对。"}] };
   }
 
   function walk(id: unknown, parents: readonly string[], path: readonly string[]): boolean {
-    if (budget--<=0 || path.length>=maxDepth) {
-      if (!limited) rows.push({path,kind:"limit",label:"已达到查看上限，剩余路径未核对。"});
-      limited=true;
+    if (budget===0) {
+      rows.push({path,kind:"limit",label:"已达到查看上限，剩余路径未核对。"});
+      exhausted=true;
+      return false;
+    }
+    budget--;
+    if (path.length>=maxDepth) {
+      rows.push({path,kind:"limit",label:"已达到路径深度上限，此分支未核对。"});
       return false;
     }
     if (typeof id!=="string" || !id.trim()) {
@@ -51,7 +56,7 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
     let allDone=true;
     for (const child of row.dependsOn) {
       if (!walk(child,[...parents,id],next)) allDone=false;
-      if (limited) break;
+      if (exhausted) break;
     }
     if (allDone) {
       rows.push({ path: next, kind: "leaf", label: states[row.state] ?? "状态未确认", target: row });
@@ -73,7 +78,7 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
   }
   for (const ref of root.dependsOn) {
     walk(ref,[root.workItemId],[]);
-    if (limited) break;
+    if (exhausted) break;
   }
   return result;
 }
@@ -102,7 +107,7 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
           {row.target && <button type="button" className="text-btn"
             aria-label={`定位依赖任务：${row.target.title} · ${row.target.workItemId}`}
             onClick={onLocate.bind(null, row.target)}>定位任务</button>}
-        </li>)}</ul> : <p>已记录的前置任务均已验收；当前任务的状态仍以原记录为准。</p>}
+        </li>)}</ul> : result && <p>已记录的前置任务均已验收；当前任务的状态仍以原记录为准。</p>}
       </>}
     </section>
   </details>;

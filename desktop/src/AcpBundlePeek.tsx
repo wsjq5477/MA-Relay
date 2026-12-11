@@ -85,10 +85,11 @@ export function previewAcpBundle(source: Uint8Array): Overview | "incompatible" 
 
 type SlotState = Overview | "invalid" | "oversize" | CompatibilityIssue | null;
 
-function BundlePicker({ label, action, clearLabel, onResult }: {
+function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
   label: string;
   action: string;
   clearLabel: string;
+  hideOverview: boolean;
   onResult: (bundle: DigestBundle | null) => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
@@ -161,7 +162,7 @@ function BundlePicker({ label, action, clearLabel, onResult }: {
       : state === "invalid" ? <p role="status">无法预览：格式或文件清单不符合当前支持范围。</p>
       : state === "oversize" ? <p role="status">文件超过 4 MiB，没有读取内容。</p>
       : typeof state === "string" ? <p role="status">{compatibilityStatus[state]}</p>
-      : state ? <>
+      : state ? !hideOverview && <>
         <p role="status">仅显示包内声明，来源未验证。</p>
         <dl><dt>插件标识</dt><dd>{state.id}</dd><dt>版本</dt><dd>{state.version}</dd><dt>适配器</dt><dd>ACP v1</dd></dl>
         <ul aria-label="源码包核对清单">
@@ -176,13 +177,29 @@ function BundlePicker({ label, action, clearLabel, onResult }: {
 }
 
 type Comparison = "different-id" | "unavailable" | {
-  sameVersion: boolean;
+  versionChange: { before: string; after: string } | null;
   changed: readonly { before: ArtifactOverview; after: ArtifactOverview }[];
 } | null;
+
+function comparisonSummary(comparison: NonNullable<Comparison>, differencesOnly: boolean): string {
+  if (comparison === "different-id") return "插件标识不同，无法比较文件内容。";
+  if (comparison === "unavailable") return "当前环境无法计算内容摘要，仍可查看两份包的声明。";
+
+  const { versionChange, changed } = comparison;
+  const files = changed.length
+    ? `文件内容有差异：${changed.map(({ before }) => before.name).join("、")}。`
+    : "";
+  if (differencesOnly) {
+    const version = versionChange ? `声明版本 ${versionChange.before} → ${versionChange.after}。` : "";
+    return (version + files) || "所比较的声明版本和四个文件内容一致。";
+  }
+  return `${versionChange ? "声明版本不同。" : "声明版本相同。"}${files || "四个声明文件的内容一致。"}`;
+}
 
 export default function AcpBundlePeek() {
   const packages = useRef<[DigestBundle | null, DigestBundle | null]>([null, null]);
   const [comparison, setComparison] = useState<Comparison>(null);
+  const [differencesOnly, setDifferencesOnly] = useState(false);
 
   function updatePackage(slot: 0 | 1, bundle: DigestBundle | null) {
     packages.current[slot] = bundle;
@@ -201,26 +218,30 @@ export default function AcpBundlePeek() {
     const changed = first.overview.files.flatMap((file, index) =>
       before[index] === after[index] ? [] : [{ before: file, after: second.overview.files[index]! }],
     );
-    setComparison({ sameVersion: first.overview.version === second.overview.version, changed });
+    const beforeVersion = first.overview.version, afterVersion = second.overview.version;
+    const versionChange = beforeVersion === afterVersion ? null : { before: beforeVersion, after: afterVersion };
+    setComparison({ versionChange, changed });
   }
+
+  const canFilter = comparison !== null && typeof comparison === "object";
+  const showDifferences = canFilter && differencesOnly;
 
   return <details className="settings-local-inspection">
     <summary>预览 ACP 源码包</summary>
     <section aria-label="ACP 源码包离线预览">
       <p>选择由 AgentBridge 导出的规范格式 JSON。可选第二个包，比较同一插件的四个声明文件。不联网、不安装、不运行代码，也不验证发布者。</p>
       <BundlePicker label="选择 ACP 源码包" action="预览源码包" clearLabel="清空源码包"
-        onResult={bundle => updatePackage(0, bundle)} />
+        hideOverview={showDifferences} onResult={bundle => updatePackage(0, bundle)} />
       <BundlePicker label="选择对比 ACP 源码包" action="预览对比包" clearLabel="清空对比包"
-        onResult={bundle => updatePackage(1, bundle)} />
+        hideOverview={showDifferences} onResult={bundle => updatePackage(1, bundle)} />
+      {canFilter && <label>
+        <input type="checkbox" checked={differencesOnly}
+          onChange={event => setDifferencesOnly(event.currentTarget.checked)} />
+        仅显示差异
+      </label>}
       {comparison && <>
         <p role="status" aria-label="文件内容比较">
-          {comparison === "different-id" ? "插件标识不同，无法比较文件内容。"
-            : comparison === "unavailable" ? "当前环境无法计算内容摘要，仍可查看两份包的声明。"
-            : `${comparison.sameVersion ? "声明版本相同。" : "声明版本不同。"}${
-              comparison.changed.length
-                ? `文件内容有差异：${comparison.changed.map(({ before }) => before.name).join("、")}。`
-                : "四个声明文件的内容一致。"
-            }`}
+          {comparisonSummary(comparison, showDifferences)}
         </p>
         {typeof comparison === "object" && comparison.changed.length > 0 &&
           <ul aria-label="变更文件核对">

@@ -38,6 +38,9 @@ async function checkMemoryManifestPreview(browser,url){
    const expected=JSON.stringify({
     schemaVersion:1,kind:"memory",id:"example-memory",name:"Example Memory",
     version:"1.0.0",protocol,
+    toolMapping: protocol==="basic-memory-v1"
+     ? {search:"bm_search",read:"bm_read",write:"bm_write",delete:"bm_delete"}
+     : {search:"note_search",read:"note_read",write:"note_write",delete:"note_delete"},
    },null,2);
    await expect(json).toHaveValue(expected);
    await select.press("Enter");
@@ -51,6 +54,7 @@ async function checkMemoryManifestPreview(browser,url){
   const disclosure = box.getByText("对照接入准备与最少工具", {exact:true});
   const readiness = box.getByRole("region", {name:"提供方接入前准备", exact:true});
   const matrix = readiness.getByRole("table");
+  const mapping = matrix.locator("tbody tr > td:last-child");
   const expectTools = async (label, ...tools) => {
    const row = matrix.getByRole("row").filter({
     has: page.getByRole("rowheader", {name:label, exact:true}),
@@ -60,6 +64,7 @@ async function checkMemoryManifestPreview(browser,url){
 
   await box.getByRole("button",{name:"选择清单并预览",exact:true}).focus();
   await load(raw.padEnd(4096));
+  await expect(status).toContainText("工具映射审阅受阻。");
   await expect(status).toContainText("实际安装状态未知");
   await expect(status).toContainText("工具可用性未检测，操作权限未验证");
   await expect(comparison.locator("dd")).toHaveText(["Basic Memory 专用接入", "可移植适配器接入"]);
@@ -76,6 +81,7 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(box.getByRole("table")).toHaveCount(1);
   await expect(matrix).toHaveAccessibleName("协议要求的最少工具，清单：Basic Memory 专用接入，示例：可移植适配器接入");
   await expect(matrix.getByRole("row")).toHaveCount(4);
+  await expect(mapping).toHaveText(["缺少映射", "缺少映射", "缺少映射"]);
   await expectTools("查找（搜索和读取）", "清单：bm_search、bm_read", "示例：note_search、note_read");
   await expectTools("贡献（写入）", "清单：bm_write", "示例：note_write");
   await expectTools("移除（删除）", "清单：bm_delete", "示例：note_delete");
@@ -122,10 +128,39 @@ async function checkMemoryManifestPreview(browser,url){
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await format.selectOption("agentbridge-memory-v1");
 
+  const partial = {...replacement,id:"partial-memory",toolMapping:{
+   search:"note_search",read:"note_read",delete:"PRIVATE-TOOL",
+  }};
+  await load(JSON.stringify(partial));
+  await expect(picked).toContainText("partial-memory");
+  await expect(status).toContainText("工具映射审阅受阻。");
+  await disclosure.press("Enter");
+  await expect(mapping).toHaveText(["可立即审阅", "缺少映射", "映射与声明协议不符"]);
+  await expect(box).not.toContainText("PRIVATE-TOOL");
+
+  const shared = {...partial,id:"shared-memory",toolMapping:{
+   ...partial.toolMapping,write:"note_delete",delete:"note_delete",
+  }};
+  const sharedRaw = JSON.stringify(shared);
+  await load(sharedRaw);
+  await expect(picked).toContainText("shared-memory");
+  await expect(readiness).toHaveCount(0);
+  await disclosure.press("Enter");
+  await expect(mapping).toHaveText(["可立即审阅", "同一工具映射到多个操作", "同一工具映射到多个操作"]);
+
+  await load(sharedRaw.replace('"write":', '"write":"note_write","\\u0077rite":'));
+  await expect(status).toHaveText("无法预览：清单不符合支持的格式。");
+  await expect(disclosure).toHaveCount(0);
+  await expect(comparison).toHaveCount(0);
+  await expect(picked).toHaveCount(0);
+
   await load(exampleBeforeLoad);
   await expect(box).toContainText("example-memory");
+  await expect(status).toContainText("工具映射可立即审阅。");
   await expect(status).toContainText("实际安装状态未知");
   await expect(json).toHaveValue(exampleBeforeLoad);
+  await disclosure.press("Enter");
+  await expect(mapping).toHaveText(["可立即审阅", "可立即审阅", "可立即审阅"]);
 
   await load(raw.replace('"protocol"','"protocol":"basic-memory-v1","\\u0070rotocol"'));
   await expect(status).toContainText("无法预览");

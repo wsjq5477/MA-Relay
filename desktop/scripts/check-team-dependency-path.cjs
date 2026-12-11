@@ -5,9 +5,12 @@ async function checkTeamDependencyPath(browser,url){
  const member={agentId:"dependency-path-member",entryKey:"path-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"看依赖",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
  const run={runId:"dependency-path-run",teamId:"dependency-path-team",name:"依赖路径测试",goal:"核对",acceptance:"完成",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const item=(id,title,state,dependsOn=[])=>({workItemId:id,title,state,description:"合成",ownerId:member.agentId,kind:"delivery",dependsOn,revision:1,round:1,reports:[]});
- const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done"]);
+ const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done","depth-1","secondary"]);
+ const deepBranch=Array.from({length:11},(_,index)=>item(
+  `depth-${index+1}`,`深层依赖 ${index+1}`,"waiting",index<10?[`depth-${index+2}`]:[],
+ ));
  const base=[root,item("prepare","准备阶段","waiting",["compile"]),item("compile","编译产物","blocked"),item("done","已经验收","completed",["must-not-be-visited"]),
-  item("secondary","另外一个目标","waiting",["compile"]),item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"])];
+  item("secondary","另外一个目标","waiting",["compile"]),item("duplicate","重复一","blocked"),item("duplicate","重复二","blocked"),item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"]),...deepBranch];
  const refreshedTitle="刷新后的编译产物";
  const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,renameTargetOnRefresh=false;
  try{
@@ -43,27 +46,34 @@ async function checkTeamDependencyPath(browser,url){
   await expect(overview).toContainText("至少 3 项未验收任务");
   await expect(overview).not.toContainText("重复一");
   await expect(overview.getByRole("button",{name:/定位依赖任务：编译产物/})).toHaveCount(1);
-  await expect(view).toContainText("准备阶段");
-  await expect(view).toContainText("编译产物");
+  const preparePath=view.getByRole("listitem").filter({hasText:"准备阶段 → 编译产物"});
+  const secondaryPath=view.getByRole("listitem").filter({hasText:"另外一个目标 → 编译产物"});
+  await expect(preparePath).toContainText("受阻");
+  await expect(secondaryPath).toContainText("受阻");
   await expect(view).toContainText("依赖未找到");
-  await expect(view).toContainText("依赖记录重复");
+  const duplicatePath=view.getByRole("listitem").filter({hasText:"依赖记录重复"});
+  await expect(duplicatePath).toContainText("duplicate");
+  await expect(duplicatePath.getByRole("button")).toHaveCount(0);
   await expect(view).toContainText("依赖循环");
+  await expect(view).toContainText("已达到路径深度上限，此分支未核对。");
   await expect(view).not.toContainText(/must-not-be-visited|重复一|重复二/);
   assert.ok(await view.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-  const locate=view.getByRole("button",{name:/定位依赖任务：编译产物/});
-  await expect(view.getByRole("button",{name:/定位依赖任务/})).toHaveCount(1);
+  const locate=secondaryPath.getByRole("button",{name:"定位依赖任务：编译产物 · compile",exact:true});
+  await expect(view.getByRole("button",{name:/定位依赖任务/})).toHaveCount(2);
   await locate.press("Enter");
   const jump=page.getByRole("region",{name:"依赖任务定位",exact:true});
   const clear=jump.getByRole("button",{name:"清除搜索",exact:true});
   await expect(clear).toBeFocused();
   renameTargetOnRefresh=true;
   await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
-  await expect(view.getByRole("button",{name:`定位依赖任务：${refreshedTitle} · compile`,exact:true})).toBeVisible();
+  const refreshedPath=view.getByRole("listitem").filter({hasText:`另外一个目标 → ${refreshedTitle}`});
+  const refreshedLocate=refreshedPath.getByRole("button",{name:`定位依赖任务：${refreshedTitle} · compile`,exact:true});
+  await expect(refreshedLocate).toBeVisible();
   await expect(page.getByRole("searchbox",{name:"搜索小队任务",exact:true})).toHaveValue("交付目标");
   const refreshedHeading=page.getByRole("heading",{name:refreshedTitle,exact:true});
   await expect(refreshedHeading).toHaveCount(0);
   await expect(jump).toHaveCount(0);
-  await view.getByRole("button",{name:`定位依赖任务：${refreshedTitle} · compile`,exact:true}).press("Enter");
+  await refreshedLocate.press("Enter");
   await expect(clear).toBeFocused();
   await clear.press("Enter");
   await jump.getByRole("button",{name:"定位依赖任务",exact:true}).press("Enter");
@@ -72,7 +82,8 @@ async function checkTeamDependencyPath(browser,url){
   await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
   outage=true;
   await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
-  await expect(view).toContainText("当前工作未重新核对");
+  await expect(view.getByRole("status")).toContainText("当前工作未重新核对");
+  await expect(view.getByRole("button")).toHaveCount(0);
   await expect(overview).toContainText("暂不显示依赖总览");
   await expect(view).not.toContainText("编译产物");
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);

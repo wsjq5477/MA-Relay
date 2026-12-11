@@ -12,7 +12,7 @@ async function checkConversationLocator(browser,url){
   const right=session(b.machineId,"same-id","right-node","乙原会话",{canContinue:true});
   const verification=session(b.machineId,"check-id","right-node","乙核对记录",{kind:"verification"});
   const code=token(b.machineId,right.conversationId,right.nodeId);
-  let repeated=false,wrongDetail=false,stale=false,directory='';
+  let duplicate=null,wrongDetail=false,stale=false,directory='';
   const reads=[],unexpected=[],errors=[];
   try{
     await page.addInitScript(()=>{
@@ -31,7 +31,7 @@ async function checkConversationLocator(browser,url){
       const {method,params={}}=req.postDataJSON();let result;
       if(method==="snapshot"&&stale)return route.fulfill({json:{ok:false,error:{code:"OFFLINE",message:"fixture offline"}}});
       if(method==="snapshot")result={directory,configured:true,machines:[a,b],nodes:[],
-        agents:{revision:1,connected:true,items:[]},tasks:[],conversations:repeated?[left,right,verification,{...right,nodeId:"other-node",title:"乙 ID 多义"}]:[left,right,verification]};
+        agents:{revision:1,connected:true,items:[]},tasks:[],conversations:duplicate?[left,right,verification,duplicate]:[left,right,verification]};
       if(method==="preview.preferences")result={directory,platform:"win32",theme:"dark",distribution:""};
       if(method==="ipc"&&params.op==="conversation"){
         reads.push([params.machineId,params.conversationId]);
@@ -75,6 +75,13 @@ async function checkConversationLocator(browser,url){
     const status=locator.locator("p[role=status]");
     const readCount=reads.length;
     await expect(status).toHaveText("已确认此来源，可打开审计。 定位码与当前所选记录的机器、会话和 Agent ID 完全一致。");
+    await input.fill(token(a.machineId,"outside-fixture",left.nodeId));
+    await expect(status).toHaveText("已加载列表中有同一机器和 Agent 的记录，无法确认目标会话。 定位码与当前所选记录的机器 ID 不符。");
+    await expect(button).toBeDisabled();
+    await input.fill(token(a.machineId,left.conversationId,left.nodeId));
+    await expect(status).toHaveText("已确认此来源，可打开审计。 定位码与当前所选记录的机器 ID 不符。");
+    await expect(button).toBeEnabled();
+    await expect(locator.getByRole("textbox",{name:"当前所选会话定位码",exact:true})).toHaveValue(code);
     await input.fill(token("outside-fixture",right.conversationId,right.nodeId));
     await expect(status).toHaveText("已加载列表无法确认定位码的机器和 Agent 来源。 定位码与当前所选记录的机器 ID 不符。");
     await input.fill(token(b.machineId,"outside-fixture",right.nodeId));
@@ -104,24 +111,37 @@ async function checkConversationLocator(browser,url){
     await expect(locator.getByRole("textbox",{name:"当前所选会话定位码",exact:true})).toBeFocused();
     await expect(locator).toContainText("复制失败");
     const refresh=page.getByRole("button",{name:"刷新数据",exact:true});
+    const readsBeforeScopeLoss=reads.length;
+    stale=true;
+    await refresh.press("Enter");
+    await expect(status).toHaveText("当前会话快照不可确认，请先恢复读取。");
+    await expect(input).toHaveValue(code);
+    await expect(button).toBeDisabled();
+    await expect(copy).toHaveCount(0);
+    await expect(direct).toHaveCount(0);
+    assert.equal(reads.length,readsBeforeScopeLoss);
+    stale=false;
+    duplicate=right;
+    await refresh.press("Enter");
+    await expect(status).toContainText("同一机器有多条同 ID 会话，无法唯一定位。");
+    await expect(button).toBeDisabled();
+    await expect(copy).toHaveCount(0);
+    await expect(direct).toHaveCount(0);
+    duplicate=null;
+    await refresh.press("Enter");
+    await expect(button).toBeEnabled();
     wrongDetail=true;
     await button.press("Enter");
     await expect(app).toContainText("详情来源与定位码不一致");
     await expect(direct).toHaveCount(0);
     await expect(app.getByRole("heading",{name:"不应展示的错误来源",exact:true})).toHaveCount(0);
     wrongDetail=false;
-    stale=true;
-    await refresh.press("Enter");
-    await expect(locator).toContainText("当前会话快照不可确认");
-    await expect(button).toBeDisabled();
-    await expect(copy).toHaveCount(0);
-    stale=false;
-    repeated=true;
+    duplicate={...right,nodeId:"other-node",title:"乙 ID 多义"};
     await refresh.press("Enter");
     await expect(locator).toContainText("无法唯一定位");
     await expect(button).toBeDisabled();
     await expect(copy).toHaveCount(0);
-    repeated=false;
+    duplicate=null;
     directory="E:/Synthetic/LocatorChangedDirectory";
     await refresh.press("Enter");
     await expect(locator.locator("summary")).toBeVisible();
