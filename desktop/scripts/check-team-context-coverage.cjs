@@ -77,7 +77,11 @@ async function checkTeamContextCoverage(browser,url) {
   await packet.getByText("消息（已选 0/8）",{exact:true}).press("Enter");
   await packet.getByRole("checkbox",{name:"选择消息：序号 1",exact:true}).check();
   const review=packet.getByRole("region",{name:"当前选材核对",exact:true});
-  const totals=review.getByRole("listitem");
+  const totals=review.locator(":scope > ul").getByRole("listitem");
+  const details=review.getByRole("region",{name:"交接前核对详情",exact:true});
+  const reasons=details.getByRole("listitem");
+  const target=packet.getByRole("combobox",{name:"上下文目标成员",exact:true});
+  await target.selectOption(member.agentId);
   const expected=(current,ambiguous,missing)=>[
    "文档版本 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
    "任务轮次 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
@@ -85,10 +89,16 @@ async function checkTeamContextCoverage(browser,url) {
    "产物版本引用 · 精确匹配 0 / 0 · 歧义 0 · 未匹配 0",
   ];
   await expect(totals).toHaveText(expected(1,0,0));
+  await expect(details).toHaveCount(0);
   messages=[message,{...message,content:"同一选择的另一条记录"}];
   await expect(totals).toHaveText(expected(0,1,0),{timeout:10000});
+  await expect(details.getByRole("heading")).toHaveText("交接前核对 · 模拟成员");
+  await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 当前有 2 条精确匹配，无法唯一确定。"]);
   messages=[{...message,seq:2}];
   await expect(totals).toHaveText(expected(0,0,1),{timeout:10000});
+  await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 未找到所选项。同一标识当前只找到序号 2。"]);
+  messages=[];
+  await expect(reasons).toHaveText(["消息 · coverage-message · 序号 1 · 当前核对范围内没有同一标识的记录。"],{timeout:10000});
   await selected.selectOption(other.runId);
   await expect(review).toHaveCount(0);
   await expect(grouped).toHaveCount(0);

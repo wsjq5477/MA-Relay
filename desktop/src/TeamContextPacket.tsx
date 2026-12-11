@@ -5,18 +5,36 @@ import { downloadMarkdown, materialFilename } from './team-material-transfer';
 import { emptySelections, packetScope, staleTaskSelection, verifyContextPacket } from './team-context-transfer';
 import type { ContextPacket, ContextSelections } from './team-context-transfer';
 
-function selectionCoverage<Selection, Row>(
-  selections: Selection[],
-  rows: Row[],
-  matches: (selection: Selection, row: Row) => boolean,
+function selectionCoverage<Item>(
+  selections: Item[],
+  rows: Item[],
+  itemId: (item: Item) => string,
+  matchesVersion: (selection: Item, row: Item) => boolean,
+  versionLabel: (item: Item) => string,
 ) {
   let current = 0, ambiguous = 0;
+  const issues: {id: string; version: string; reason: string}[] = [];
   for (const selection of selections) {
-    const count = rows.filter(row => matches(selection, row)).length;
-    if (count === 1) current++;
-    if (count > 1) ambiguous++;
+    const selectedId = itemId(selection);
+    const candidates = rows.filter(row => itemId(row) === selectedId);
+    const count = candidates.filter(row => matchesVersion(selection, row)).length;
+    if (count === 1) {
+      current++;
+      continue;
+    }
+    let reason: string;
+    if (count > 1) {
+      ambiguous++;
+      reason = `当前有 ${count} 条精确匹配，无法唯一确定。`;
+    } else if (candidates.length > 0) {
+      const versions = [...new Set(candidates.map(versionLabel))];
+      reason = `未找到所选项。同一标识当前只找到${versions.join('、')}。`;
+    } else {
+      reason = '当前核对范围内没有同一标识的记录。';
+    }
+    issues.push({id: selectedId, version: versionLabel(selection), reason});
   }
-  return { current, ambiguous, missing: selections.length - current - ambiguous, total: selections.length };
+  return { current, ambiguous, missing: selections.length - current - ambiguous, total: selections.length, issues };
 }
 
 export default function TeamContextPacket({runId, context}: {runId: string; context: TeamContext}) {
@@ -31,7 +49,8 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
   const pool = [...new Map([...older, ...context.messages].map(m => [m.messageId, m])).values()].sort((a,b) => a.seq - b.seq);
   const artifacts = context.workItems.flatMap(t => t.reports.flatMap(r => r.artifact ? [{...r.artifact, title: t.title, round: r.round}] : []));
   const total = Object.values(selected).reduce((n, items) => n + items.length, 0);
-  const validTarget = context.members.some(m => m.agentId === target), stale = staleTaskSelection(context, selected);
+  const targetMember = context.members.find(m => m.agentId === target);
+  const validTarget = !!targetMember, stale = staleTaskSelection(context, selected);
   useEffect(() => {alive.current = true; return () => {alive.current = false; generation.current++;};}, []);
   useEffect(() => {generation.current++; setResult(null); setBusy(false); setError(''); setNotice('');}, [scope]);
   function invalidate() {generation.current++; setResult(null); setBusy(false); setError(''); setNotice('');}
@@ -90,20 +109,28 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       ...older.filter(message => message.runId === runId && !liveIds.has(message.messageId)),
     ];
     const coverage = [
-      ['文档版本', selectionCoverage(selected.documents, documentVersions, (choice, row) =>
-        choice.documentId === row.documentId && choice.revision === row.revision)],
-      ['任务轮次', selectionCoverage(selected.tasks, context.workItems, (choice, row) =>
-        choice.workItemId === row.workItemId && choice.revision === row.revision && choice.round === row.round)],
-      ['消息', selectionCoverage(selected.messages, messages, (choice, row) =>
-        choice.messageId === row.messageId && choice.seq === row.seq)],
-      ['产物版本引用', selectionCoverage(selected.artifacts, artifacts, (choice, row) =>
-        choice.artifactId === row.artifactId && choice.version === row.version)],
+      ['文档版本', selectionCoverage(selected.documents, documentVersions, row => row.documentId,
+        (choice, row) => choice.revision === row.revision, row => `第 ${row.revision} 版`)],
+      ['任务轮次', selectionCoverage(selected.tasks, context.workItems, row => row.workItemId,
+        (choice, row) => choice.revision === row.revision && choice.round === row.round,
+        row => `第 ${row.round} 轮 · 修订 ${row.revision}`)],
+      ['消息', selectionCoverage(selected.messages, messages, row => row.messageId,
+        (choice, row) => choice.seq === row.seq, row => `序号 ${row.seq}`)],
+      ['产物版本引用', selectionCoverage(selected.artifacts, artifacts, row => row.artifactId,
+        (choice, row) => choice.version === row.version, row => `版本 ${row.version}`)],
     ] as const;
     return <section aria-label="当前选材核对">
       <h3>当前选材核对</h3>
       <ul>{coverage.map(([label, counts]) => <li key={label}>
         {label} · 精确匹配 {counts.current} / {counts.total} · 歧义 {counts.ambiguous} · 未匹配 {counts.missing}
       </li>)}</ul>
+      {targetMember && coverage.some(([, counts]) => counts.issues.length > 0) &&
+        <section aria-label="交接前核对详情">
+          <h4>交接前核对 · {targetMember.name}</h4>
+          <ul>{coverage.flatMap(([label, counts]) => counts.issues.map(issue =>
+            <li key={`${label}:${issue.id}`}>{label} · {issue.id} · {issue.version} · {issue.reason}</li>
+          ))}</ul>
+        </section>}
     </section>;
   }
   if (context.run.runId !== runId) return null;

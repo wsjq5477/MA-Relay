@@ -10,6 +10,7 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState("");
   const [feedback, setFeedback] = useState<{ code: string; good: boolean } | null>(null);
+  const [showReturnToEntry, setShowReturnToEntry] = useState(false);
   const entryStatusId = useId();
   const entryField = useRef<HTMLTextAreaElement>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
@@ -39,6 +40,7 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
         return;
       }
       setNotice("");
+      setShowReturnToEntry(true);
       onOpen(identity);
     }}>
       <label>粘贴任务定位码<textarea rows={2} ref={entryField} value={input} spellCheck={false}
@@ -47,14 +49,21 @@ export default function TaskLocatorPanel({ directory, current, tasks, selected, 
         const tooLong = value.length > maxTaskLocatorLength;
         setInput(tooLong ? "" : value);
         setNotice(tooLong ? "任务定位码过长。" : "");
+        setShowReturnToEntry(false);
       }}/></label>
       <button className="btn small" type="submit" disabled={!current || !input.trim()}>打开任务审计</button>
+      {showReturnToEntry && <button type="button" className="btn small" onClick={() => {
+        entryField.current?.focus();
+        entryField.current?.select();
+        setShowReturnToEntry(false);
+      }}>返回定位码输入</button>}
     </form>
     <p id={entryStatusId} role="status">{!current ? "当前快照未验证，暂不能打开定位码。" : notice}</p>
     {code && (notice || result?.good === false) && <button type="button" className="btn small" onClick={() => {
       setInput(code);
       setNotice("");
       setFeedback(null);
+      setShowReturnToEntry(false);
       entryField.current?.focus();
     }}>填入当前任务定位码</button>}
     {code ? <div>

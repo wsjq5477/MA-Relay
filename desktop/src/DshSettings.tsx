@@ -7,6 +7,26 @@ import type {AgentNode} from './types';
 type ReadSummary={state:DshSelectionState;row:{origin:string;label:string}|null};
 type StatusRead={source:string;revision:number;phase:'reading'|'confirmed'|'failed';last:ReadSummary|null};
 
+const readbackRecordTemplate=[
+ 'DSH 原会话读回验收记录',
+ '验收时间：[填写]',
+ 'Bridge 版本：[填写]',
+ '',
+ '已保存配置',
+ '当前配置读取：[已确认 / 待核实]',
+ '',
+ '原会话实际读回',
+ '本次读回记录：[有效 / 缺失 / 过期 / 待核实]',
+ '原会话标识：[一致 / 不匹配 / 待核实]',
+ '机器：[一致 / 不匹配 / 待核实]',
+ 'DSH 类型：[一致 / 不匹配 / 待核实]',
+ '服务地址：[一致 / 不匹配 / 待核实]',
+ 'DSH 安装：[一致 / 不匹配 / 待核实]',
+ 'DSH 配置档：[一致 / 不匹配 / 待核实]',
+ '读回结论：[匹配 / 不匹配 / 待核实]',
+ '差异字段和待核实项：[仅填字段名]',
+].join('\n');
+
 function summarizeRead({row,state}:ReturnType<typeof selectDshConnection>):ReadSummary{
  if(!row)return {state,row:null};
  let origin='';
@@ -78,6 +98,11 @@ export default function DshSettings({node,disabled=false,onBusyChange}:{node:Age
     <li>比对原记录与本次读回中的非敏感 DSH 安装和配置档标识。即使机器、类型、地址和会话标识相同，安装或配置档标识不同也记为不匹配；两项均一致才确认此项，缺少可比标识则记为待核实。只记录核对结果和差异字段。</li>
     <li>读回缺失、过期或无法确认会话标识时，记为待核实。有明确差异时，记录不匹配的字段。</li>
    </ul>
+   <p className="settings-footnote">选中并复制模板到本地验收记录，仅填写时间、版本、核对结果和字段名。</p>
+   <label>
+    本地验收记录模板
+    <textarea readOnly rows={8} value={readbackRecordTemplate} style={{display:'block',width:'100%'}}/>
+   </label>
   </details>
   <p className="settings-footnote">停用保留历史和原请求。服务重启后若 token 变化，请更新原地址；更换服务地址会形成新连接。Desktop、Web 和 CLI 会话分别归属。</p>
   {phase==='confirmed'&&notice&&<p role="status">{notice}</p>}

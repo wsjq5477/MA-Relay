@@ -91,6 +91,8 @@ async function checkExactTaskLocator(browser,url) {
   await open.press("Enter");
   await expect(panel).toContainText("不能唯一核对");
   assert.deepEqual(calls,[]);
+  const returnToEntry=panel.getByRole("button",{name:"返回定位码输入",exact:true});
+  await expect(returnToEntry).toHaveCount(0);
   mode="stale";await refresh.press("Enter");
   await expect(open).toBeDisabled();
   mode="valid";await refresh.press("Enter");
@@ -106,6 +108,14 @@ async function checkExactTaskLocator(browser,url) {
   const callsBeforeScopeChange=calls.slice();
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
+  const pasted="  "+expected+"  ";
+  await returnToEntry.press("Enter");
+  await expect(entry).toBeFocused();
+  await expect(entry).toHaveValue(pasted);
+  assert.deepEqual(await entry.evaluate(node=>[node.selectionStart,node.selectionEnd]),[0,pasted.length]);
+  await expect(returnToEntry).toHaveCount(0);
+  await expect(drawer).toBeHidden();
+  assert.deepEqual(calls,callsBeforeScopeChange);
   mode="other-machine";await refresh.press("Enter");
   await expect(audit.getByRole("button",{name:"生成定位码："+otherMachine.machineId+" / "+otherTask.taskId,exact:true})).toBeVisible();
   await expect(source).toHaveCount(0);

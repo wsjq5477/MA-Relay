@@ -202,14 +202,62 @@ function RoleBindingChecklist({ side, preview }: { side: Side; preview: Preview 
 
 type Selection = Partial<Record<number, number>>;
 
+const branchLabels = {
+  matches: "条件符合",
+  skipped: "条件未满足",
+  unknown: "待定",
+};
+
 function rehearsalStatus(
   condition: Preview["stepConditions"][number],
   selected: Selection,
 ) {
-  if (condition === null) return "条件符合";
+  if (condition === null) return "matches";
   const option = selected[condition.input];
-  if (option === undefined) return "待定";
-  return option === condition.option ? "条件符合" : "条件未满足";
+  if (option === undefined) return "unknown";
+  return option === condition.option ? "matches" : "skipped";
+}
+
+const producerLabels = {
+  matches: "来源符合预演条件",
+  skipped: "来源因条件跳过",
+  unknown: "来源待定",
+  review: "来源暂缓（需事前审查）",
+  blocked: "来源暂缓（前序交接受阻）",
+};
+
+function ArtifactContinuity({ side, preview, selected }: { side: Side; preview: Preview; selected: Selection }) {
+  const statuses: (keyof typeof producerLabels)[] = [];
+  for (const [index, condition] of preview.stepConditions.entries()) {
+    const branch = rehearsalStatus(condition, selected);
+    if (branch !== "matches") {
+      statuses.push(branch);
+      continue;
+    }
+    const shape = preview.stepShapes[index];
+    if (!shape) {
+      statuses.push("unknown");
+      continue;
+    }
+    if (shape.review) {
+      statuses.push("review");
+      continue;
+    }
+    const sources = preview.dataflowEdges
+      .filter(({ to }) => to === index + 1)
+      .map(({ from }) => (statuses[from - 1] ?? "unknown"));
+    const blocked = sources.some(status => status !== "matches" && status !== "unknown");
+    statuses.push(blocked ? "blocked" : sources.includes("unknown") ? "unknown" : "matches");
+  }
+
+  return <>
+    <p>产物交接按定义预演。实际产物和核对结果需在运行时核验。</p>
+    <ul aria-label={`${side}产物交接预演`} aria-live="polite">
+      {preview.dataflowEdges.map(({ from, to, role }) => <li key={`${from}-${to}-${role}`}>
+        {`第 ${from} 步 → 第 ${to} 步 · ${edgeNames[role]} · ${producerLabels[(statuses[from - 1] ?? "unknown")]}`}
+      </li>)}
+    </ul>
+  </>;
 }
 
 function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview }) {
@@ -223,7 +271,7 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
 
   return <details><summary>预演条件分支</summary><section aria-label={`${side}条件预演`}>
 
-    <p>仅判断声明的选项是否匹配，不执行，不判断依赖或产物是否可用。</p>
+    <p>分支决策按所选选项判断。</p>
     <div aria-live="polite">{missingInputs.length > 0 &&
       `请为${missingInputs.map(input => `输入 ${input}`).join("、")} 选择选项，以判断待定分支。`
     }</div>
@@ -255,10 +303,12 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
     <ul aria-live="polite">
       {preview.stepConditions.map((condition, index) => {
         if (decisionsOnly && condition === null) return null;
-        return <li key={index}>{`第 ${index + 1} 步 · ${rehearsalStatus(condition, selected)}`}</li>;
+        return <li key={index}>{`第 ${index + 1} 步 · ${branchLabels[rehearsalStatus(condition, selected)]}`}</li>;
       })}
     </ul>
-  </section></details>;
+  </section>{preview.dataflowEdges.length > 0 &&
+    <ArtifactContinuity side={side} preview={preview} selected={selected} />
+  }</details>;
 }
 
 function invalidPane(error: unknown): InvalidPane {
@@ -431,7 +481,12 @@ export default function WorkflowRecipePreview() {
           </details>}
           {result && <ReproducibilityRequirements side={side} preview={result} />}
           {result && <RoleBindingChecklist side={side} preview={result} />}
-          {result?.stepConditions.some(Boolean) && <ConditionRehearsal key={revision} side={side} preview={result} />}
+          {result && (result.stepConditions.some(Boolean)
+            ? <ConditionRehearsal key={revision} side={side} preview={result} />
+            : result.dataflowEdges.length > 0 && <details key={revision}>
+              <summary>预演产物交接</summary>
+              <ArtifactContinuity side={side} preview={result} selected={{}} />
+            </details>)}
         </fieldset>;
       })}
       {diff !== null && <p role="status" aria-label="结构差异">{diff.length
