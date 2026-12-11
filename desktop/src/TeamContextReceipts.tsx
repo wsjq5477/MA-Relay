@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { call, time } from './api';
 import { verifyContextReceipts } from './team-context-receipts';
 import type { ContextReceipt } from './team-context-receipts';
@@ -16,29 +16,44 @@ export default function TeamContextReceipts({ runId }: { runId: string }) {
 function RunContextReceipts({ runId }: { runId: string }) {
   const [items, setItems] = useState<ContextReceipt[] | null>(null), [next, setNext] = useState<string | null>(null);
   const [coverage, setCoverage] = useState<keyof typeof exactLookupMiss | null>(null);
-  const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const [readState, setReadState] = useState({ busy: false, notice: '' });
+  const { busy, notice } = readState;
   const [pendingReceiversOnly, setPendingReceiversOnly] = useState(false);
   const [stage, setStage] = useState<'all' | ContextReceipt['stage']>('all');
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const [referenceType, setReferenceType] = useState<'transferId' | 'packetId'>('transferId');
   const [reference, setReference] = useState('');
   const generation = useRef(0), mounted = useRef(false), lock = useRef(false);
+  const appendButton = useRef<HTMLButtonElement>(null), coverageHeading = useRef<HTMLHeadingElement>(null);
+  const canAppend = !!next && (coverage === 'more' || coverage === 'appendFailed');
   useEffect(() => {
     mounted.current = true; generation.current++; lock.current = false;
-    setItems(null); setNext(null); setCoverage(null); setBusy(false); setNotice('');
+    setItems(null); setNext(null); setCoverage(null); setReadState({ busy: false, notice: '' });
     return () => { mounted.current = false; generation.current++; };
   }, [runId]);
+  useLayoutEffect(() => {
+    if (!readState.busy) lock.current = false;
+  }, [readState]);
   async function read(append = false) {
-    if (lock.current) return;
+    if (!mounted.current || lock.current || (append && !canAppend)) return;
     lock.current = true; const original = ++generation.current, after = append ? next || undefined : undefined;
-    setBusy(true); setNotice(''); if (!append) { setItems(null); setCoverage(null); setNext(null); }
+    setReadState({ busy: true, notice: '' }); if (!append) { setItems(null); setCoverage(null); setNext(null); }
+    let failure = '';
     try {
       const result = verifyContextReceipts(await call('team.contextTransfers', { runId, ...(after ? { after } : {}) }), runId, after);
       if (!mounted.current || generation.current !== original) return;
-      if (append && result.items.some(x => items?.some(old => old.transferId === x.transferId))) throw Error('传递审计分页重复，请刷新原列表。');
+      if (append && result.items.some(x => items?.some(old => old.transferId === x.transferId))) throw Error('传递审计响应包含重复传递。');
+      if (append && !result.hasMore && document.activeElement === appendButton.current) {
+        coverageHeading.current?.focus();
+      }
       setItems(append ? [...(items || []), ...result.items] : result.items); setNext(result.next); setCoverage(result.hasMore ? 'more' : 'complete');
-    } catch (e) { if (mounted.current && generation.current === original) { setNotice((e as Error).message); if (append) setCoverage('appendFailed'); } }
-    finally { if (mounted.current && generation.current === original) { lock.current = false; setBusy(false); } }
+    } catch (e) {
+      if (!mounted.current || generation.current !== original) return;
+      failure = (e as Error).message;
+      if (append) setCoverage('appendFailed');
+    } finally {
+      if (mounted.current && generation.current === original) setReadState({ busy: false, notice: failure });
+    }
   }
   const byReceiver = new Map<string, { name: string; total: number; acknowledged: number }>();
   let acknowledged = 0;
@@ -62,7 +77,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
     {busy && <p role="status">正在读取传递记录…</p>}{notice && <p role="status">{notice}</p>}
     {items?.length === 0 && <p>当前工作没有已保存的选材传递记录。</p>}
     {!!items?.length && <section aria-label="接收方确认覆盖">
-      <h3>接收方确认覆盖</h3>
+      <h3 ref={coverageHeading} tabIndex={-1}>接收方确认覆盖</h3>
       <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>
       {coverage === 'more' && <p>还有后续传递记录未核对。</p>}
       {coverage === 'complete' && <p>已核对至列表末页。</p>}
@@ -123,6 +138,8 @@ function RunContextReceipts({ runId }: { runId: string }) {
         <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p></details>
       </article>)}
     </section>}
-    {coverage === 'more' && <button className="btn small" disabled={busy} onClick={() => void read(true)}>读取后续传递记录</button>}
+    {canAppend && <button ref={appendButton} className="btn small" aria-disabled={busy} onClick={() => void read(true)}>
+      {coverage === 'appendFailed' ? '重试读取后续传递记录' : '读取后续传递记录'}
+    </button>}
   </details>;
 }

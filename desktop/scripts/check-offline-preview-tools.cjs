@@ -640,6 +640,17 @@ async function checkWorkflowRecipePreview(browser,url){
       { ...conditionStep, id: "second-branch", when: { input: "fixture-mode", equals: "beta" } },
     ],
   }), next);
+  const coverageToggle = newer.getByText("核对选项覆盖", { exact: true });
+  const coverage = newer.getByRole("region", { name: "新版选项覆盖", exact: true });
+  const coverageRows = coverage.getByRole("listitem");
+  const mixedCoverage = [
+    "输入 1 · 已引用选项 1（1 步）、2（1 步）",
+    "输入 3 · 已引用选项 2（1 步） · 未引用选项 1",
+    "输入 4 · 未引用选项 1、2",
+  ];
+  await coverageToggle.press("Enter");
+  await expect(coverageRows).toHaveText(mixedCoverage);
+  await expect(coverage).not.toContainText(/SECRET-|fixture-|alpha|beta|gamma|delta/);
   await newer.getByText("预演条件分支", { exact: true }).press("Enter");
   const missingChoices = newRehearsal.locator("div[aria-live]");
   const branchSteps = newRehearsal.getByRole("listitem");
@@ -694,6 +705,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(unusedPicker).toHaveValue("");
   await expect(missingChoices).toHaveText(allMissingChoices);
   await expect(branchSteps).toHaveText(["第 5 步 · 待定", "第 6 步 · 待定", "第 7 步 · 待定"]);
+  await expect(coverageRows).toHaveText(mixedCoverage);
   await expect(oldPicker).toHaveValue("1");
   await expect(difference).toHaveText("3 个步骤位置有差异。");
   await newPicker.selectOption("2");
@@ -766,6 +778,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await newPicker.selectOption("1");
   await expectContinuity(matches, matches);
   await expect(blockedSteps).toHaveText([...reviewOnly, trace(7, "第 5 步", review)]);
+  await expect(coverageRows).toHaveText(["输入 1 · 已引用选项 1（2 步） · 未引用选项 2"]);
   await resetChoices.press("Space");
   await expect(newPicker).toHaveValue("");
   await expectContinuity("来源待定", "来源待定");
@@ -773,6 +786,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(newer).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|alpha|beta|first-check|second-check|虚构步骤|整理虚构材料/);
 
   await paste(draftJson, next);
+  await expect(coverageToggle).toHaveCount(0);
   await newer.getByText("预演产物交接", { exact: true }).press("Enter");
   await expect(continuity).toHaveText([
     `第 1 步 → 第 3 步 · 产物引用 · ${matches}`,
@@ -781,7 +795,25 @@ async function checkWorkflowRecipePreview(browser,url){
   ]);
   await expect(blocked).toHaveCount(0);
 
+  const choices = Array.from({ length: 32 }, (_, index) => `private-option-${index + 1}`);
+  await paste(JSON.stringify({
+    ...draft, inputs: [{ ...conditionInputs[0], choices }],
+    steps: [{ ...draft.steps[0], exclusiveInput: conditionInputs[0].id }, ...draft.steps.slice(1)],
+  }), next);
+  await expect(newer.getByText("预演条件分支", { exact: true })).toHaveCount(0);
+  await coverageToggle.press("Enter");
+  await expect(coverageRows).toHaveText([
+    `输入 1 · 未引用选项 ${choices.map((_, index) => index + 1).join("、")}`,
+  ]);
+  assert.equal(page.viewportSize().width, 390);
+  assert.ok(await coverage.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth + 1
+      && element.scrollWidth <= element.clientWidth + 1;
+  }));
+
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");
+  await expect(coverageToggle).toHaveCount(0);
   await box.getByRole("button",{name:"清空旧版",exact:true}).press("Enter");
   await expect(box.getByRole("status")).toHaveCount(0);
   const submitProbe = "offline-starter-submit-proof";

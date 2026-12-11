@@ -201,6 +201,42 @@ function RoleBindingChecklist({ side, preview }: { side: Side; preview: Preview 
   </details>;
 }
 
+function OptionCoverage({ side, preview }: { side: Side; preview: Preview }) {
+  const stepsByOption = preview.inputChoiceCounts.map(count => Array<number>(count).fill(0));
+  for (const condition of preview.stepConditions) {
+    if (!condition) continue;
+    const options = stepsByOption[condition.input - 1];
+    const index = condition.option - 1;
+    const prior = options?.[index];
+    if (options && prior !== undefined) options[index] = prior + 1;
+  }
+  if (!stepsByOption.some(counts => counts.length > 0)) return null;
+
+  return <details>
+    <summary>核对选项覆盖</summary>
+    <section aria-label={`${side}选项覆盖`} style={{ overflowWrap: "anywhere" }}>
+      <p>候选步数按步骤条件的直接引用统计。</p>
+      <ul>
+        {stepsByOption.map((counts, inputIndex) => {
+          if (counts.length === 0) return null;
+          const used: string[] = [];
+          const unused: number[] = [];
+          for (const [optionIndex, count] of counts.entries()) {
+            const option = optionIndex + 1;
+            if (count > 0) used.push(`${option}（${count} 步）`);
+            else unused.push(option);
+          }
+          return <li key={inputIndex}>
+            {`输入 ${inputIndex + 1}`}
+            {used.length > 0 && ` · 已引用选项 ${used.join("、")}`}
+            {unused.length > 0 && ` · 未引用选项 ${unused.join("、")}`}
+          </li>;
+        })}
+      </ul>
+    </section>
+  </details>;
+}
+
 type Selection = Partial<Record<number, number>>;
 
 const branchLabels = {
@@ -525,6 +561,7 @@ export default function WorkflowRecipePreview() {
           </details>}
           {result && <ReproducibilityRequirements side={side} preview={result} />}
           {result && <RoleBindingChecklist side={side} preview={result} />}
+          {result && <OptionCoverage side={side} preview={result} />}
           {result && (result.stepConditions.some(Boolean)
             ? <ConditionRehearsal key={revision} side={side} preview={result} />
             : result.dataflowEdges.length > 0 && <details key={revision}>
