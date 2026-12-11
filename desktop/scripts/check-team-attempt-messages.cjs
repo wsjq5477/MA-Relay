@@ -9,7 +9,9 @@ async function checkTeamAttemptMessages(browser,url){
  const origin=new URL(url).origin;
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const unexpected=[],remoteReads=[],errors=[];
- let advanced=false,historyReads=0;
+ let advanced=false,historyReads=0,automationStale=false;
+ const activationInput=[["no_progress","expired"],...Array.from({length:14},()=>["task_ready","handled"]),["user_start","pending"],["native_terminal","consumed"],["task_report","expired"],["fixture-unknown-kind","pending"],["attention","fixture-unknown-state"],["task_ready","handled"]];
+ const activationEvents=activationInput.map(([kind,state],i)=>({eventId:"fixture-activation-id-"+i,agentId:member.agentId,kind,state}));
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -19,7 +21,10 @@ async function checkTeamAttemptMessages(browser,url){
    const {method,params={}}=request.postDataJSON();let result;
    if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
-   if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run("A"),run("B")]};
+   if(method==="team.snapshot"){
+    if(automationStale)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"test"}}});
+    result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run("A"),run("B")]};
+   }
    if((method==="team.refresh"||method==="team.messages")&&["A","B"].includes(params.runId)){
     const r=params.runId,other=r==="A"?"B":"A";
     const messages=[
@@ -37,7 +42,7 @@ async function checkTeamAttemptMessages(browser,url){
      ]:[attempt(r)];
      const tail=moved?[msg(r,12,r+" 新近无关联消息")]:messages;
      tail.push(msg(other,7,"其他工作同 ID",moved?nextId:id));
-     result={run:run(r),members:[member],documents:[],messages:tail,hasOlderMessages:true,deliveries:[],attempts,workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
+     result={run:run(r),members:[member],documents:[],messages:tail,hasOlderMessages:true,deliveries:[],attempts,workItems:[],handoffGrants:[],handoffs:[],acceptance:null,automation:{policy:null,capabilities:[],events:r==="A"?activationEvents:[],pending:2,limitReached:false,runningMessages:false}};
     }else if(r==="A"&&params.after===0){
      historyReads++;
      result={items:[msg(r,1,"A 上轮历史消息",id)],cursor:1,hasMore:true};
@@ -93,6 +98,32 @@ async function checkTeamAttemptMessages(browser,url){
   await links.locator("summary").press("Enter");
   await expect(shown).toHaveText(["B 发送通知","B 等待提醒"]);
   await expect(shown.first()).toBeVisible();
+  assert.equal(historyReads,2);
+  const activation=team.getByRole("region",{name:"持续协作",exact:true}).locator("details").filter({hasText:"最近激活事件"});
+  await activation.getByText("最近激活事件",{exact:true}).press("Enter");
+  await expect(activation).toContainText("暂无激活事件。");
+  await picker.selectOption("A");
+  await activation.getByText("最近激活事件",{exact:true}).press("Enter");
+  const filter=activation.getByRole("combobox",{name:"激活事件状态",exact:true});
+  const rows=activation.locator("p:not([role])");
+  const coverage=activation.getByRole("status");
+  await expect(coverage).toHaveText("本次读取 21 条激活事件，最多显示最近 20 条。");
+  await expect(rows).toHaveCount(20);
+  for(const [state,wanted] of [["handled",15],["pending",2],["consumed",1],["expired",1],["unknown",1]]){
+    await filter.selectOption(state);
+    await expect(rows).toHaveCount(wanted);
+  }
+  await expect(rows).toHaveText(["合成小队成员 · 明确请求协调 · 未知状态"]);
+  await expect(activation).not.toContainText(/fixture-activation-id|fixture-unknown/);
+  automationStale=true;
+  await team.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
+  await expect(coverage).toHaveText("当前显示上次读取的激活事件。");
+  await expect(rows).toHaveText(["合成小队成员 · 明确请求协调 · 未知状态"]);
+  automationStale=false;
+  await team.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
+  await expect(coverage).toHaveText("本次读取 21 条激活事件，最多显示最近 20 条。");
+  await expect(filter).toHaveValue("unknown");
+  assert.ok(await activation.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   assert.equal(historyReads,2);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

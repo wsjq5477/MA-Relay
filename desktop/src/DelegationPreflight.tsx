@@ -42,6 +42,7 @@ function uniqueById<T>(
 type PreflightIssue = {
   message: string;
   action: string;
+  authorization?: true;
 };
 
 function relationsInDirection(
@@ -81,6 +82,7 @@ function blockers(
   const issues: PreflightIssue[] = [];
   if (props.readState !== "current" || !props.relations) {
     issues.push({
+      authorization: true,
       message: props.relations
         ? "已保存的授权关系待核对。"
         : "当前快照未提供已保存的授权关系数据。",
@@ -90,12 +92,14 @@ function blockers(
     const forward = relationsInDirection(props.relations, source, target);
     if (forward.length > 1) {
       issues.push({
+        authorization: true,
         message: "此方向匹配多条授权关系，待核对。",
         action: "逐条核对这对节点的同向记录，请授权管理者确认并处理重复项。",
       });
     } else if (forward.length === 1) {
       if (forward[0]?.enabled !== true) {
         issues.push({
+          authorization: true,
           message: "此方向的已保存授权未启用。",
           action: "请授权管理者核对并按需启用这条同向记录，保存后复查。",
         });
@@ -107,6 +111,7 @@ function blockers(
         relation.memberIds.includes(source.nodeId),
       );
       issues.push({
+        authorization: true,
         message: reverseEnabled
           ? "此方向无已保存授权，反向授权已启用。"
           : "此方向无已保存授权。",
@@ -146,6 +151,63 @@ function blockers(
     }
   }
   return issues;
+}
+
+type Choice = {
+  node: AgentNode;
+  value: string;
+  label: string;
+};
+
+function IssueList({ issues }: { issues: readonly PreflightIssue[] }) {
+  return (
+    <ul>
+      {issues.map(({ message, action }) => (
+        <li key={message}>{message} <span>下一步：{action}</span></li>
+      ))}
+    </ul>
+  );
+}
+
+function DirectionComparison({ source, target, issues, reverseIssues }: {
+  source: Choice;
+  target: Choice;
+  issues: PreflightIssue[];
+  reverseIssues: () => PreflightIssue[];
+}) {
+  const comparisonId = useId();
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="delegation-preflight-compare">
+      <button
+        className="btn small"
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={comparisonId}
+        onClick={() => setExpanded(open => !open)}
+      >
+        比较两个方向
+      </button>
+      <div className="delegation-preflight-comparison" id={comparisonId} hidden={!expanded}>
+        {expanded && [
+          { from: source, to: target, directionIssues: issues },
+          { from: target, to: source, directionIssues: reverseIssues() },
+        ].map(({ from, to, directionIssues }) => {
+          const label = `${from.label} → ${to.label}`;
+          const authorization = directionIssues.find(issue => issue.authorization);
+          const endpoints = directionIssues.filter(issue => !issue.authorization);
+          return (
+            <section key={from.value} aria-label={label}>
+              <h4>{label}</h4>
+              <p>{authorization?.message ?? "此方向已有启用的授权。"}</p>
+              {endpoints.length ? <IssueList issues={endpoints} /> : <p>双方已接入并具备所需能力。</p>}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export function DelegationPreflight(props: Props) {
@@ -219,7 +281,7 @@ export function DelegationPreflight(props: Props) {
         {source && target && <p>所选方向：{source.label} → {target.label}</p>}
         {issues ? (
           issues.length ? (
-            <ul>{issues.map(({message,action}) => <li key={message}>{message} <span>下一步：{action}</span></li>)}</ul>
+            <IssueList issues={issues} />
           ) : (
             <p>当前快照中，此方向已有启用的授权，且双方已接入并具备所需能力。</p>
           )
@@ -227,6 +289,15 @@ export function DelegationPreflight(props: Props) {
           <p>当前范围内没有两个可唯一识别的 Agent。</p>
         ) : <p>请选择主 Agent 和子 Agent。</p>}
       </div>
+      {canSwap && issues && (
+        <DirectionComparison
+          key={JSON.stringify([source.value, source.label, target.value, target.label])}
+          source={source}
+          target={target}
+          issues={issues}
+          reverseIssues={() => blockers(props, target.node, source.node)}
+        />
+      )}
     </details>
   );
 }

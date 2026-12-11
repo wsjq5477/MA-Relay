@@ -15,7 +15,8 @@
   cursor: pointer;
 }
 
-.delegation-preflight-fields {
+.delegation-preflight-fields,
+.delegation-preflight-comparison:not([hidden]) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 0.75rem;
@@ -32,6 +33,20 @@
   box-sizing: border-box;
   min-inline-size: 0;
   inline-size: 100%;
+}
+
+.delegation-preflight-compare {
+  margin-block-start: 0.75rem;
+}
+
+.delegation-preflight-comparison section {
+  min-inline-size: 0;
+}
+
+.delegation-preflight-comparison h4 {
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
 }
 
 .delegation-preflight p, .delegation-preflight ul { color: var(--secondary); margin: 8px 0 0; }
