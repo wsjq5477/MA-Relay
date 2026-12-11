@@ -8,7 +8,8 @@ async function checkTeamAcceptanceReceipt(browser,url) {
   const otherRun={...run,runId:"approval-fixture-other",name:"另一项工作",acceptance:"核对另一项工作的交付清单"};
   const item=(workItemId,title,state)=>({workItemId,title,state,description:"合成描述",ownerId:member.agentId,kind:"delivery",dependsOn:[],revision:1,round:1,reports:[]});
   const items=[item("accepted","已通过复验","completed"),item("review","复核测试报告","review"),
-    item("blocked","暂未拿到产物","blocked"),item("wait","等待前置的任务","waiting"),item("unknown","状态未识别","undefined-stage")];
+    item("blocked","暂未拿到产物","blocked"),item("wait","等待前置的任务","waiting"),
+    item("ready","就绪的任务","ready"),item("running","正在执行的任务","running"),item("unknown","状态未识别","undefined-stage")];
   const priorArtifact={artifactId:"receipt-artifact",version:"v1",reference:"fixture/v1.md"};
   const currentArtifact={...priorArtifact,version:"v2",reference:"fixture/v2.md"};
   Object.assign(items[0],{round:2,currentReportId:"report-v2",reports:[
@@ -42,7 +43,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
       if(method==="team.refresh"&&requestedRun){
         if(series==="stale")return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
         result={run:requestedRun,members:[member],documents:[],messages:[],hasOlderMessages:false,deliveries:[],attempts:[],
-          workItems:requestedRun===otherRun?[]:series==="dupe"?[items[0],items[0]]:series==="valid"?items.slice(0,4):items,handoffGrants:[],handoffs:[],acceptance: requestedRun===run&&series==="valid"?{acceptedAt:"2031-01-10T00:00:00Z",acceptedBy:"fixture private member",summary:"fixture private summary only"}:null};
+          workItems:requestedRun===otherRun?[]:series==="dupe"?[items[0],items[0]]:series==="valid"?items.slice(0,-1):items,handoffGrants:[],handoffs:[],acceptance: requestedRun===run&&series==="valid"?{acceptedAt:"2031-01-10T00:00:00Z",acceptedBy:"fixture private member",summary:"fixture private summary only"}:null};
       }
       if(method==="team.materials"&&requestedRun){
         materialReads++;
@@ -63,19 +64,24 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const refresh=team.getByRole("button",{name:"刷新工作",exact:true});
     await expect(status).toContainText("暂不能复制验收摘要");
     await expect(copy).toHaveCount(0);
+    await expect(status.locator(".team-acceptance-receipt")).toHaveCount(0);
     series="valid";
     await refresh.press("Enter");
     await expect(copy).toBeVisible();
     await board.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("暂未拿到产物");
     await copy.press("Enter");
-    const expected=["小队工作验收摘要","总任务：4","已验收：1","待验收：1","受阻：1","总工作验收记录：已记录"].join("\n");
-    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected]);
+    const expected=["小队工作验收摘要","总任务：6","已验收：1","待验收：1","受阻：1","等待、就绪或进行中：3","总工作验收记录：已记录"].join("\n");
     await expect(status).toContainText("fixture private summary only");
 
     const receipt=status.locator(".team-acceptance-receipt");
     const receiptFeedback=receipt.getByRole("status");
     const receiptText=receipt.locator("textarea");
+    const preview=receipt.getByText("预览验收摘要",{exact:true});
     await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected]);
+    await preview.press("Enter");
+    await expect(receiptText).toBeVisible();
+    await expect(receiptText).toHaveValue(expected);
     await page.evaluate(()=>{window.holdTeamClipboard=true;});
     await copy.press("Enter");
     await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
@@ -145,7 +151,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(materials.getByText("查看来源 · 已通过复验",{exact:true})).toHaveCount(1);
     await expect(currentReference).toHaveCount(0);
     await expect(reviewCopy).toHaveCount(0);
-    await expect(checklist).toContainText("未声明产物引用的交付任务有 复核测试报告、暂未拿到产物、等待前置的任务。");
+    await expect(checklist).toContainText("未声明产物引用的交付任务有 复核测试报告、暂未拿到产物、等待前置的任务、就绪的任务、正在执行的任务。");
     await expect(checklist).toContainText("产物引用待确认的交付任务有 已通过复验。");
     await expect(checklist.getByText("查看当前报告摘要 · 已通过复验",{exact:true})).toHaveCount(0);
     await expect(checklist).not.toContainText(priorArtifact.reference);
@@ -178,6 +184,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     series="dupe";
     await refresh.press("Enter");
     await expect(copy).toHaveCount(0);
+    await expect(receipt).toHaveCount(0);
     await expect(status).toContainText("暂不能复制验收摘要");
     series="valid";
     await refresh.press("Enter");
@@ -237,6 +244,10 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await runPicker.selectOption(otherRun.runId);
     await expect(team.getByRole("heading",{name:otherRun.name,exact:true})).toBeVisible();
     await expect(checklist).toHaveCount(0);
+    await expect(copy).toBeVisible();
+    await preview.press("Enter");
+    await expect(receiptText).toBeVisible();
+    await expect(receiptText).toHaveValue("小队工作验收摘要\n总任务：0\n已验收：0\n待验收：0\n受阻：0\n等待、就绪或进行中：0\n总工作验收记录：未记录");
     wrongIndexRun=true;
     await openMaterials.press("Enter");
     await expect(materials.getByRole("alert")).toContainText("后台未返回本工作的材料索引");

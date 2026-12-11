@@ -6,13 +6,14 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
   if (!Array.isArray(context.workItems)) return null;
   const items = context.workItems;
   const ids = new Set<string>();
-  let accepted = 0, review = 0, blocked = 0;
+  let accepted = 0, review = 0, blocked = 0, underway = 0;
   for (const item of items) {
     if (!item || typeof item.workItemId !== "string" || !item.workItemId.trim() || ids.has(item.workItemId) || !states.has(item.state)) return null;
     ids.add(item.workItemId);
     if (item.state === "completed") accepted++;
     if (item.state === "review") review++;
     if (item.state === "blocked") blocked++;
+    if (item.state === "waiting" || item.state === "ready" || item.state === "running") underway++;
   }
   const overall = context.acceptance;
   if (overall != null && (typeof overall.acceptedBy !== "string" || !overall.acceptedBy.trim()
@@ -23,6 +24,7 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
     "已验收：" + accepted,
     "待验收：" + review,
     "受阻：" + blocked,
+    "等待、就绪或进行中：" + underway,
     "总工作验收记录：" + (overall ? "已记录" : "未记录"),
   ].join("\n");
 }
@@ -51,7 +53,7 @@ function Receipt({ text }: { text: string }) {
     }}>复制验收摘要</button>
     <details ref={manual}>
       <summary>预览验收摘要</summary>
-      <textarea aria-label="小队验收摘要文本" ref={field} readOnly rows={6} value={text} />
+      <textarea aria-label="小队验收摘要文本" ref={field} readOnly rows={7} value={text} />
     </details>
     {feedback && <p role="status">{feedback}</p>}
   </div>;

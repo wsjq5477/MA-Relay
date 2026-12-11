@@ -14,8 +14,9 @@ function fixture(t, mode, sessionId) {
 const fs=require('node:fs');
 const readline=require('node:readline');
 const [capture,mode]=process.argv.slice(2);
-const send=x=>process.stdout.write(JSON.stringify({jsonrpc:'2.0',...x})+'\\n');
-let prompt;
+const frame=x=>JSON.stringify({jsonrpc:'2.0',...x})+'\\n';
+const send=x=>process.stdout.write(frame(x));
+let prompt, resume;
 readline.createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);
   fs.appendFileSync(capture,line+'\\n');
@@ -25,7 +26,10 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     if(mode==='auth')send({id:m.id,error:{code:-32000,message:'Authentication required'}});
     else send({id:m.id,result:{sessionId:'owned-acp'}});
   }
-  if(m.method==='session/resume') send({id:m.id,result:mode==='wrong-session'?{sessionId:'foreign'}:{}});
+  if(m.method==='session/resume') {
+    resume=m.id;
+    send({id:m.id,result:mode==='wrong-session'?{sessionId:'foreign'}:{}});
+  }
   if(m.method==='session/prompt'){
     if(mode==='lost') process.exit(0);
     if(mode==='hermes-failed'||mode==='other-agent-error'||mode==='hermes-ambiguous') {
@@ -51,16 +55,30 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
       send({method:'session/update',params:{sessionId:'owned-acp',update:{sessionUpdate:'tool_call',...toolCall}}});
       const options=[{kind:'allow_once',optionId:'one'},{kind:'reject_once',optionId:'no'}];
       send({method:'session/request_permission',id:997,params:{sessionId:'owned-acp',toolCall:{toolCallId},options}});
-    } else if(mode==='cancel') {
+    } else if(['cancel','cancel-duplicate-terminal','cancel-old-response-only'].includes(mode)) {
       prompt=m.id;
-      send({method:'session/request_permission',id:999,params:{sessionId:'owned-acp',options:[{optionId:'allow'}]}});
+      if(mode==='cancel')send({method:'session/request_permission',id:999,params:{sessionId:'owned-acp',options:[{optionId:'allow'}]}});
       fs.writeFileSync('cancel.json','{}');
     } else {
       send({id:m.id,result:{stopReason:'end_turn'}});
     }
   }
   if(m.id===997||m.id===998&&mode==='only-persistent')send({id:prompt,result:{stopReason:'end_turn'}});
-  if(m.method==='session/cancel') send({id:prompt,result:{stopReason:'cancelled'}});
+  if(m.method==='session/cancel') {
+    if(mode==='cancel-duplicate-terminal'||mode==='cancel-old-response-only') {
+      const replies=[{id:resume,result:{}}];
+      if(mode==='cancel-duplicate-terminal') {
+        replies.push(
+          {id:prompt,result:{stopReason:'cancelled'}},
+          {id:prompt,result:{stopReason:'end_turn'}},
+          {method:'session/update',params:{sessionId:'owned-acp',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'after terminal'}}}}
+        );
+      }
+      process.stdout.write(replies.map(frame).join(''),()=>process.exit(0));
+    } else {
+      send({id:prompt,result:{stopReason:'cancelled'}});
+    }
+  }
   if(m.method==='session/close') send({id:m.id,result:{}});
 });
 `);
@@ -80,6 +98,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     },
   });
   return { execute, wire, events, workspace,
+    attempted() { return JSON.parse(fs.readFileSync(path.join(dir,'attempted.json'),'utf8')); },
     pending(id) { return JSON.parse(fs.readFileSync(pendingPermissionFile(dir,id),'utf8')); },
     reply(id, decision) { fs.writeFileSync(path.join(dir,'permission-'+id+'.json'),JSON.stringify({operationId:'permission-decision',decision})); },
     cancel() { fs.writeFileSync(path.join(dir,'cancel.json'),'{}'); },
@@ -140,6 +159,29 @@ test('DSH ACP declines unsolicited permission and waits for the original cancel 
   assert.equal(cancellations.length, 1);
   assert.equal(cancellations[0].params.sessionId, 'owned-acp');
   assert.equal(f.events().at(-1).status, 'cancelled');
+});
+
+test('DSH ACP settles the original prompt when cancellation races transport closure', {timeout:15000}, async t => {
+  for (const mode of ['cancel-old-response-only', 'cancel-duplicate-terminal']) {
+    const f = fixture(t, mode, 'owned-acp');
+    await f.execute();
+    const frames = f.wire();
+    const prompts = frames.filter(row => row.method === 'session/prompt');
+    assert.equal(prompts.length, 1, mode);
+    assert.notEqual(prompts[0].id, frames.find(row => row.method === 'session/resume').id, mode);
+    assert.deepEqual(prompts[0].params, {sessionId:'owned-acp',prompt:[{type:'text',text:'original prompt'}]}, mode);
+    assert.deepEqual(f.attempted(), {requestId:'original-request',sessionId:'owned-acp'}, mode);
+    assert.deepEqual(frames.filter(row => row.method === 'session/cancel'), [
+      {jsonrpc:'2.0',method:'session/cancel',params:{sessionId:'owned-acp'}},
+    ], mode);
+
+    const expected = mode === 'cancel-duplicate-terminal'
+      ? {kind:'terminal',status:'cancelled',text:'已收到 ACP 原请求的取消终态。'}
+      : {kind:'unknown',text:'原生 ACP 通道已断开，尚无可确认的终态；保留原请求，不重新派发。'};
+    const events = f.events();
+    assert.deepEqual(events.filter(row => row.kind === 'terminal' || row.kind === 'unknown'), [expected], mode);
+    assert.deepEqual(events.filter(row => row.kind === 'output').map(row => row.text), ['first ', 'second'], mode);
+  }
 });
 
 test('generic ACP loads the original ID only when the agent advertises it', async t => {

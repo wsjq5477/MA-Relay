@@ -11,6 +11,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {WebSocketServer} from 'ws';
 import {initDemo, loadConfig} from '../src/config.js';
 import {envelope, type WireMessage} from '../src/protocol.js';
+import {EdgeJournal} from '../src/storage/edge-journal.js';
 
 test('an event ACK timeout yields to reconnect, preserves the original outbox and invokes its task only once', {timeout:30000}, async t => {
   const root = mkdtempSync(resolve(tmpdir(),'ab-edge-ack-timeout-')), directory = resolve(root,'demo');
@@ -77,12 +78,29 @@ test('an event ACK timeout yields to reconnect, preserves the original outbox an
     assert.equal(child.exitCode,0,stderr);
     const db = new DatabaseSync(resolve(config.dataDir,'edge.sqlite'),{readOnly:true});
     try {
-      const rows=db.prepare('SELECT task_id,execution_id,invocations,phase,seq,ack_seq FROM executions').all();
+      const executions = db.prepare('SELECT task_id,execution_id,invocations,phase,seq,ack_seq FROM executions');
+      const rows = executions.all();
       assert.equal(rows.length,1);
       assert.equal(rows[0]!.task_id,execution.taskId);assert.equal(rows[0]!.execution_id,execution.executionId);
       assert.equal(rows[0]!.invocations,1);assert.equal(rows[0]!.phase,'terminal');
       assert.equal(rows[0]!.ack_seq,rows[0]!.seq);
       t.diagnostic('Original execution invoked once; contiguous event replay acknowledged after two transports.');
+
+      await t.test('a reopened journal ignores a duplicate ACK for the first replayed event', () => {
+        const seq = 1;
+        assert.equal(replay[0], seq);
+        const event = db.prepare('SELECT data FROM events WHERE execution_id=? AND seq=?');
+        const persisted = event.get(execution.executionId, seq);
+        assert.ok(persisted);
+        const journal = new EdgeJournal(config.dataDir);
+        try {
+          assert.deepEqual(journal.outbox(), []);
+          journal.acknowledge(execution.executionId, seq);
+          assert.deepEqual(journal.outbox(), []);
+          assert.deepEqual(event.get(execution.executionId, seq), persisted);
+          assert.deepEqual(executions.all(), rows);
+        } finally {journal.close();}
+      });
     } finally {db.close();}
   } finally {
     if(child && child.exitCode===null && child.signalCode===null) {child.kill('SIGKILL');await exited;}

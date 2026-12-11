@@ -12,6 +12,7 @@ async function checkTeamContextCoverage(browser,url) {
   return {schema:1,transferId:id,runId:run.runId,packetId:"a".repeat(64),senderId:member.agentId,senderName:member.name,targetAgentId:receiver,targetName:"同名成员",createdAt:stamp,stage:ack?"acknowledged":"pending_receipt",recipientAuthorized:receiver!=="receiver-b",materials:{documents:1,messages:0,tasks:0,artifacts:0},executionStarted:false,grantsAccess:false,businessAccepted:false,evidence:ack?"recipient_acknowledgement":"durable_packet",...(ack?{acknowledgedAt:stamp}:{})};
  }
  const unexpected=[], errors=[], receiptReads=[];
+ let invalidAppend=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",route=>{
@@ -26,7 +27,8 @@ async function checkTeamContextCoverage(browser,url) {
     receiptReads.push([params.runId,params.after]);
     if(params.runId!==run.runId){unexpected.push("wrong run");return route.abort();}
     const items=params.after?[receipt("x3","receiver-a",true)]:[receipt("x1","receiver-a",true),receipt("x2","receiver-b",false)];
-    result={schema:1,readOnly:true,runId:run.runId,items,next:items.at(-1).transferId,hasMore:!params.after};
+    const next=params.after&&invalidAppend ? params.after : items.at(-1).transferId;
+    result={schema:1,readOnly:true,runId:run.runId,items,next,hasMore:!params.after};
    }
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unexpected.push(method);return route.abort();
@@ -41,16 +43,24 @@ async function checkTeamContextCoverage(browser,url) {
   await panel.getByRole("button",{name:"读取传递审计",exact:true}).press("Enter");
   const grouped=panel.getByRole("region",{name:"接收方确认覆盖",exact:true});
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：1 / 1","同名成员（同名项 2）：0 / 1"]);
-  await panel.getByRole("button",{name:"读取后续传递记录",exact:true}).press("Enter");
-  await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
-  await expect(grouped).toContainText("仅统计已核对的页，不代表业务验收");
   const filtered=panel.getByRole("region",{name:"筛选后的传递明细",exact:true});
   const reference=filtered.getByRole("searchbox",{name:"精确查找已核对记录",exact:true});
   const kind=filtered.getByRole("combobox",{name:"原传递引用类型",exact:true});
   const articles=filtered.getByRole("article");
+  const partialMiss=filtered.getByText("当前已核对的页中没有符合筛选条件的传递。还有后续记录可读取。",{exact:true});
+  const completeMiss=filtered.getByText("已核对至列表末页，没有符合筛选条件的传递。",{exact:true});
+  await reference.fill("x3");
+  await expect(articles).toHaveCount(0);
+  await expect(partialMiss).toBeVisible();
+  assert.deepEqual(receiptReads,[[run.runId,undefined]]);
+  await panel.getByRole("button",{name:"读取后续传递记录",exact:true}).press("Enter");
+  await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
+  await expect(grouped).toContainText("仅统计已核对的页，不代表业务验收");
+  await expect(articles).toHaveCount(1);
   const initialReads=receiptReads.length;
   await reference.fill("x");
   await expect(articles).toHaveCount(0);
+  await expect(completeMiss).toBeVisible();
   await reference.fill("x3");
   await expect(articles).toHaveCount(1);
   await articles.getByText("原传递引用",{exact:true}).press("Enter");
@@ -59,6 +69,7 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(reference).toHaveValue("");
   await reference.fill("A".repeat(64));
   await expect(articles).toHaveCount(0);
+  await expect(completeMiss).toBeVisible();
   await reference.fill("a".repeat(64));
   await expect(articles).toHaveCount(3);
   assert.equal(receiptReads.length,initialReads);
@@ -72,6 +83,21 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(filtered.getByRole("article")).toHaveCount(0);
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
   assert.ok(await grouped.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  invalidAppend=true;
+  await mode.selectOption("all");
+  await filtered.getByRole("checkbox",{name:"仅看记录中已无访问权的传递",exact:true}).uncheck();
+  await panel.getByRole("button",{name:"刷新传递审计",exact:true}).press("Enter");
+  await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：1 / 1","同名成员（同名项 2）：0 / 1"]);
+  await reference.fill("b".repeat(64));
+  await expect(partialMiss).toBeVisible();
+  await panel.getByRole("button",{name:"读取后续传递记录",exact:true}).press("Enter");
+  await expect(panel.getByText("传递审计响应无法匹配原工作与收据，未显示未核对内容。",{exact:true})).toBeVisible();
+  await expect(filtered.getByText("先前已核对的记录中没有符合筛选条件的传递。后续页读取失败，核对范围仍不完整。",{exact:true})).toBeVisible();
+  await expect(completeMiss).toHaveCount(0);
+  await expect(articles).toHaveCount(0);
+  await expect(grouped.getByText("此次读取未完成，以下仅为先前保留的记录。",{exact:true})).toBeVisible();
+  await reference.fill("a".repeat(64));
+  await expect(articles).toHaveCount(2);
   const packet=team.getByRole("region",{name:"选定上下文包",exact:true});
   await packet.getByRole("button",{name:"打开上下文选材",exact:true}).press("Enter");
   await packet.getByText("消息（已选 0/8）",{exact:true}).press("Enter");
@@ -109,7 +135,7 @@ async function checkTeamContextCoverage(browser,url) {
   await panel.getByRole("button",{name:"读取传递审计",exact:true}).press("Enter");
   await expect(reference).toHaveValue("");
   await expect(kind).toHaveValue("transferId");
-  assert.deepEqual(receiptReads,[[run.runId,undefined],[run.runId,"x2"],[run.runId,undefined]]);
+  assert.deepEqual(receiptReads,[[run.runId,undefined],[run.runId,"x2"],[run.runId,undefined],[run.runId,"x2"],[run.runId,undefined]]);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

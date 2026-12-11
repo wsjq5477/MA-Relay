@@ -25,6 +25,12 @@ async function checkLocalChecksumVerify(browser,url) {
    unexpected.push(method+":"+params.op);return route.abort();
   });
   await page.addInitScript(()=>{
+   const readFile=File.prototype.arrayBuffer;
+   window.testFileReads=0;
+   File.prototype.arrayBuffer=function(){
+    window.testFileReads++;
+    return readFile.call(this);
+   };
    const digest=crypto.subtle.digest.bind(crypto.subtle);
    window.testDigestHold=false;
    Object.defineProperty(crypto.subtle,"digest",{configurable:true,value:async (...args)=>{
@@ -65,11 +71,49 @@ async function checkLocalChecksumVerify(browser,url) {
   await page.evaluate(()=>{window.testDigestHold=true;});
   await verify.press("Enter");
   await expect.poll(()=>page.evaluate(()=>!!window.releaseTestDigest)).toBe(true);
-  await digest.fill("0".repeat(64));
+  await digest.fill(`${"0".repeat(64)} *synthetic.bin`);
   await page.evaluate(()=>{window.testDigestHold=false;window.releaseTestDigest();});
+  await expect(verify).toBeEnabled();
   await expect(region.getByRole("status")).not.toContainText("校验值一致");
   await verify.press("Enter");
   await expect(region.getByRole("status")).toContainText("校验值不一致");
+  const reads=await page.evaluate(()=>window.testFileReads);
+  const manifest=`${hash}  synthetic.bin`;
+  await digest.fill(manifest);
+  await expect(verify).toBeEnabled();
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads);
+  await verify.press("Enter");
+  await expect(region.getByRole("status")).toContainText("校验值一致");
+  await digest.fill(`${hash.toUpperCase()} *synthetic.bin`);
+  await expect(region.getByRole("status")).toBeEmpty();
+  await verify.press("Enter");
+  await expect(region.getByRole("status")).toContainText("校验值一致");
+  await digest.fill(`${hash}  Synthetic.bin`);
+  await expect(region.getByRole("status")).toHaveText("清单中的文件名与所选文件不一致。");
+  await expect(verify).toBeDisabled();
+  await verify.evaluate(button=>button.form.requestSubmit());
+  for(const invalid of [`${hash} synthetic.bin`,`${hash}   synthetic.bin`,`${hash}  dist/synthetic.bin`]){
+   await digest.fill(invalid);
+   await expect(digest).toHaveAttribute("aria-invalid","true");
+   await expect(verify).toBeDisabled();
+  }
+  for(const rejected of [`${manifest}\n${manifest}`,`${manifest}\r\n`,`${hash}  ${"a".repeat(447)}`]){
+   await digest.fill(manifest);
+   await expect(verify).toBeEnabled();
+   const canceled=await digest.evaluate((input,text)=>{
+    input.select();
+    const data=new DataTransfer();
+    data.setData("text/plain",text);
+    return !input.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
+   },rejected);
+   assert.equal(canceled,true);
+   await expect(digest).toHaveAttribute("aria-invalid","true");
+   await expect(verify).toBeDisabled();
+   await verify.evaluate(button=>button.form.requestSubmit());
+   await digest.fill('');
+   await expect(digest).not.toHaveAttribute("aria-invalid","true");
+  }
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+2);
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

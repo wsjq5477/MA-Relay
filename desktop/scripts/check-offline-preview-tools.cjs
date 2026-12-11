@@ -654,14 +654,18 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste(JSON.stringify({
     ...draft,
     inputs: [conditionInputs[0]],
+    roles: [...draft.roles, { id: "fixture-verifier", name: "SECRET-VERIFIER", binding: "team" }],
     steps: [
       { ...draft.steps[0], when: conditionStep.when },
       { ...draft.steps[1], reviewBefore: true },
-      ...draft.steps.slice(2),
+      { ...draft.steps[2], role: "fixture-verifier" },
+      draft.steps[3],
+      { ...draft.steps[4], role: "fixture-verifier" },
     ],
   }), next);
   await newer.getByText("预演条件分支", { exact: true }).press("Enter");
   const continuity = newer.getByRole("list", { name: "新版产物交接预演", exact: true }).getByRole("listitem");
+  const blocked = newer.getByRole("list", { name: "新版交接受阻步骤", exact: true });
   const matches = "来源符合预演条件";
   const expectContinuity = (source, check, independent = "来源暂缓（需事前审查）") =>
     expect(continuity).toHaveText([
@@ -670,18 +674,26 @@ async function checkWorkflowRecipePreview(browser,url){
       `第 3 步 → 第 5 步 · 核对结果引用 · ${check}`,
     ]);
   await expectContinuity("来源待定", "来源待定");
+  await expect(blocked.getByRole("listitem")).toHaveText(["第 4 步 · 前序交接受阻"]);
   await decisionsOnly.press("Space");
   await expect(branchSteps).toHaveText(["第 1 步 · 待定"]);
   await expectContinuity("来源待定", "来源待定");
   await newPicker.selectOption("2");
   await expectContinuity("来源因条件跳过", "来源暂缓（前序交接受阻）");
+  await expect(blocked.getByRole("listitem")).toHaveText([
+    "第 3 步 · 前序交接受阻",
+    "第 4 步 · 前序交接受阻",
+    "第 5 步 · 前序交接受阻",
+  ]);
   await newPicker.selectOption("1");
   await expectContinuity(matches, matches);
+  await expect(blocked.getByRole("listitem")).toHaveText(["第 4 步 · 前序交接受阻"]);
   await expect(newer).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|alpha|beta|first-check|second-check|虚构步骤|整理虚构材料/);
 
   await paste(draftJson, next);
   await newer.getByText("预演产物交接", { exact: true }).press("Enter");
   await expectContinuity(matches, matches, matches);
+  await expect(blocked).toHaveCount(0);
 
   await box.getByRole("button",{name:"清空新版",exact:true}).press("Enter");
   await box.getByRole("button",{name:"清空旧版",exact:true}).press("Enter");

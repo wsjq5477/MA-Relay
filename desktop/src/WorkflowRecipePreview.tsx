@@ -249,9 +249,15 @@ function ArtifactContinuity({ side, preview, selected }: { side: Side; preview: 
     const blocked = sources.some(status => status !== "matches" && status !== "unknown");
     statuses.push(blocked ? "blocked" : sources.includes("unknown") ? "unknown" : "matches");
   }
+  const blockedSteps = statuses.flatMap((status, index) => status === "blocked" ? [index + 1] : []);
 
   return <>
     <p>产物交接按定义预演。实际产物和核对结果需在运行时核验。</p>
+    <div aria-live="polite">
+      {blockedSteps.length > 0 && <ul aria-label={`${side}交接受阻步骤`}>
+        {blockedSteps.map(position => <li key={position}>{`第 ${position} 步 · 前序交接受阻`}</li>)}
+      </ul>}
+    </div>
     <ul aria-label={`${side}产物交接预演`} aria-live="polite">
       {preview.dataflowEdges.map(({ from, to, role }) => <li key={`${from}-${to}-${role}`}>
         {`第 ${from} 步 → 第 ${to} 步 · ${edgeNames[role]} · ${producerLabels[(statuses[from - 1] ?? "unknown")]}`}

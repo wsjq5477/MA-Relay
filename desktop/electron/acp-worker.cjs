@@ -64,6 +64,7 @@ function acpConnection(child, onUpdate, onPermission = (_params, _id, respond) =
     if (Object.hasOwn(message, 'result') === Object.hasOwn(message, 'error')) throw Error('Invalid ACP response');
     pending.delete(message.id);
     clearTimeout(entry.timer);
+    entry.onResponse?.();
     if (message.error) {
       const code = message.error.code === -32000 ? 'ACP_AUTH_REQUIRED' : 'ACP_REJECTED';
       const error = protocolError(code, '原生 ACP 拒绝了 ' + entry.method + '。');
@@ -94,7 +95,7 @@ function acpConnection(child, onUpdate, onPermission = (_params, _id, respond) =
     }
   });
   return {
-    call(method, params, timeout = setupTimeout) {
+    call(method, params, timeout = setupTimeout, onResponse) {
       if (failure) return Promise.reject(failure);
       return new Promise((resolve, reject) => {
         const id = ++nextId;
@@ -102,7 +103,7 @@ function acpConnection(child, onUpdate, onPermission = (_params, _id, respond) =
           pending.delete(id);
           reject(protocolError('ACP_TIMEOUT', 'ACP 未在时限内回复 ' + method + '。'));
         }, timeout) : undefined;
-        pending.set(id, { method, resolve, reject, timer });
+        pending.set(id, { method, resolve, reject, timer, onResponse });
         try { send({ id, method, params }); } catch (error) {
           pending.delete(id);
           clearTimeout(timer);
@@ -321,7 +322,9 @@ async function run(job, directory, { write, safe, launchNative = launchAcp }) {
       write(path.join(directory, 'attempted.json'), { requestId: job.requestId, sessionId });
       emit({ kind: 'started' });
       dispatched = true;
-      const prompt = connection.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: job.message }] }, 0);
+      const prompt = connection.call('session/prompt', { sessionId, prompt: [{ type: 'text', text: job.message }] }, 0, () => {
+        promptSettled = true;
+      });
       controlPoll = setInterval(() => {
         try {
           if (!cancellationRequested()) { permissions.check(); return; }
@@ -332,7 +335,6 @@ async function run(job, directory, { write, safe, launchNative = launchAcp }) {
         } catch (error) { connection.disconnect(error); }
       }, 100);
       const result = await prompt;
-      promptSettled = true;
       clearInterval(controlPoll);
       clearTimeout(cancelDeadline);
       try { permissions.check(true); } catch { /* The native prompt has already returned its terminal response. */ }

@@ -3,13 +3,20 @@ import { call, time } from './api';
 import { verifyContextReceipts } from './team-context-receipts';
 import type { ContextReceipt } from './team-context-receipts';
 
+const exactLookupMiss = {
+  more: '当前已核对的页中没有符合筛选条件的传递。还有后续记录可读取。',
+  complete: '已核对至列表末页，没有符合筛选条件的传递。',
+  appendFailed: '先前已核对的记录中没有符合筛选条件的传递。后续页读取失败，核对范围仍不完整。',
+};
+
 export default function TeamContextReceipts({ runId }: { runId: string }) {
   return <RunContextReceipts key={runId} runId={runId} />;
 }
 
 function RunContextReceipts({ runId }: { runId: string }) {
   const [items, setItems] = useState<ContextReceipt[] | null>(null), [next, setNext] = useState<string | null>(null);
-  const [more, setMore] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const [coverage, setCoverage] = useState<keyof typeof exactLookupMiss | null>(null);
+  const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
   const [stage, setStage] = useState<'all' | ContextReceipt['stage']>('all');
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const [referenceType, setReferenceType] = useState<'transferId' | 'packetId'>('transferId');
@@ -17,19 +24,19 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const generation = useRef(0), mounted = useRef(false), lock = useRef(false);
   useEffect(() => {
     mounted.current = true; generation.current++; lock.current = false;
-    setItems(null); setNext(null); setMore(false); setBusy(false); setNotice('');
+    setItems(null); setNext(null); setCoverage(null); setBusy(false); setNotice('');
     return () => { mounted.current = false; generation.current++; };
   }, [runId]);
   async function read(append = false) {
     if (lock.current) return;
     lock.current = true; const original = ++generation.current, after = append ? next || undefined : undefined;
-    setBusy(true); setNotice(''); if (!append) { setItems(null); setMore(false); setNext(null); }
+    setBusy(true); setNotice(''); if (!append) { setItems(null); setCoverage(null); setNext(null); }
     try {
       const result = verifyContextReceipts(await call('team.contextTransfers', { runId, ...(after ? { after } : {}) }), runId, after);
       if (!mounted.current || generation.current !== original) return;
       if (append && result.items.some(x => items?.some(old => old.transferId === x.transferId))) throw Error('传递审计分页重复，请刷新原列表。');
-      setItems(append ? [...(items || []), ...result.items] : result.items); setNext(result.next); setMore(result.hasMore);
-    } catch (e) { if (mounted.current && generation.current === original) { setNotice((e as Error).message); if (append) setMore(false); } }
+      setItems(append ? [...(items || []), ...result.items] : result.items); setNext(result.next); setCoverage(result.hasMore ? 'more' : 'complete');
+    } catch (e) { if (mounted.current && generation.current === original) { setNotice((e as Error).message); if (append) setCoverage('appendFailed'); } }
     finally { if (mounted.current && generation.current === original) { lock.current = false; setBusy(false); } }
   }
   const byReceiver = new Map<string, { name: string; total: number; acknowledged: number }>();
@@ -56,7 +63,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
     {!!items?.length && <section aria-label="接收方确认覆盖">
       <h3>接收方确认覆盖</h3>
       <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>
-      {notice && <p>此次读取未完成，以下仅为先前保留的记录。</p>}
+      {coverage === 'appendFailed' && <p>此次读取未完成，以下仅为先前保留的记录。</p>}
       <ul>{receivers.map(([id,row], i) => <li key={id}>
         <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
         {"："}{row.acknowledged} / {row.total}
@@ -95,7 +102,8 @@ function RunContextReceipts({ runId }: { runId: string }) {
       </label>
       <p>仅筛选已核对的记录，不会读取未打开的页面。</p>
       <p role="status">显示 {visible.length} / {items.length} 条已核对记录。</p>
-      {!visible.length && <p>已核对的记录中没有符合筛选条件的传递。</p>}
+      {!visible.length && <p>{reference && coverage ? exactLookupMiss[coverage] :
+        '已核对的记录中没有符合筛选条件的传递。'}</p>}
       {visible.map(x => <article className="team-document" key={x.transferId}><h3>{x.senderName} → {x.targetName}</h3>
         <p>{x.stage === 'acknowledged' ? '目标接入已确认原包' : '已保存原包，待接收确认'} · {time(x.createdAt)}</p>
         {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}
@@ -104,6 +112,6 @@ function RunContextReceipts({ runId }: { runId: string }) {
         <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p></details>
       </article>)}
     </section>}
-    {more && <button className="btn small" disabled={busy} onClick={() => void read(true)}>读取后续传递记录</button>}
+    {coverage === 'more' && <button className="btn small" disabled={busy} onClick={() => void read(true)}>读取后续传递记录</button>}
   </details>;
 }
