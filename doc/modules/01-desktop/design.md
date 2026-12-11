@@ -1,5 +1,7 @@
 # M01 桌面界面与交互设计
 
+verify-package --windows-checksum-compare 按可携版、安装版或两者核对，不执行文件；退出码区分一致、不同和缺少或不合规。
+
 result-note --metadata-only --stdout 保留原调用方和原任务终态校验，不写本机笔记文件，不允许与 --output 或 --json 并用。
 
 仅定位当前已核对的本机预览清单，不读取或打开任务；已有 TSV 保持不变。

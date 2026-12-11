@@ -41,9 +41,15 @@ async function hashWindowsStream(stream) {
  }
  return {bytes, sha256: digest.digest('hex')};
 }
+function windowsChecksumTargets(selection) {
+ if (selection === 'both') return ['portable', 'installer'];
+ if (selection === 'portable' || selection === 'installer') return [selection];
+ return [];
+}
+
 async function windowsChecksumManifest([outputDirectory, releaseVersion, selection, ...extra]) {
- const targets = selection === 'both' ? ['portable', 'installer'] : [selection];
- if (!outputDirectory || !validWindowsVersion(releaseVersion) || targets.some(target => target !== 'portable' && target !== 'installer') || extra.length) {
+ const targets = windowsChecksumTargets(selection);
+ if (!outputDirectory || !validWindowsVersion(releaseVersion) || !targets.length || extra.length) {
   throw Error('用法：--windows-checksum-manifest <输出目录> <版本> <portable|installer|both>');
  }
  const lines = [];
@@ -66,7 +72,7 @@ async function withRegularWindowsFile(file, read) {
   if ([opened, current].some(stat => !stat.isFile() || stat.dev !== before.dev || stat.ino !== before.ino)) {
    throw Error('Expected an unchanged regular file');
   }
-  return await read(handle);
+  return await read(handle, opened);
  } finally {
   await handle.close();
  }
@@ -97,9 +103,8 @@ async function readWindowsChecksums(handle) {
 }
 
 async function verifyWindowsChecksums([outputDirectory, releaseVersion, selection, manifestPath, ...extra]) {
- const targets = selection === 'both' ? ['portable', 'installer'] : [selection];
- if (!outputDirectory || !validWindowsVersion(releaseVersion) || !manifestPath || extra.length ||
-     targets.some(target => target !== 'portable' && target !== 'installer')) {
+ const targets = windowsChecksumTargets(selection);
+ if (!outputDirectory || !validWindowsVersion(releaseVersion) || !manifestPath || extra.length || !targets.length) {
   console.error('error  用法：--windows-checksum-verify <输出目录> <版本> <portable|installer|both> <SHA256SUMS>');
   return 2;
  }
@@ -134,6 +139,49 @@ async function verifyWindowsChecksums([outputDirectory, releaseVersion, selectio
  }
  return exitCode;
 }
+
+async function hashWindowsComparisonFile(outputDirectory, file) {
+ const filePath = path.resolve(outputDirectory, file);
+ if (filePath.startsWith('\\\\')) throw Error('Expected a local file path');
+ return withRegularWindowsFile(filePath, async (handle, opened) => {
+  if (opened.nlink !== 1n) throw Error('Expected a file with one link');
+  const result = await hashWindowsStream(fs.createReadStream(null, {fd: handle.fd, autoClose: false}));
+  const current = await fs.promises.lstat(filePath, {bigint: true});
+  if (!current.isFile() || current.nlink !== 1n || current.dev !== opened.dev || current.ino !== opened.ino ||
+      current.size !== opened.size || current.size !== BigInt(result.bytes) ||
+      current.mtimeNs !== opened.mtimeNs || current.ctimeNs !== opened.ctimeNs) {
+   throw Error('Expected an unchanged regular file');
+  }
+  return result;
+ });
+}
+
+async function compareWindowsChecksums([leftDirectory, rightDirectory, releaseVersion, selection, ...extra]) {
+ const targets = windowsChecksumTargets(selection);
+ if (!leftDirectory || !rightDirectory || !validWindowsVersion(releaseVersion) || !targets.length || extra.length) {
+  console.error('error  usage: --windows-checksum-compare <left-dir> <right-dir> <version> <portable|installer|both>');
+  return 2;
+ }
+ let exitCode = 0;
+ for (const target of targets) {
+  const file = windowsTargetFile(releaseVersion, target);
+  let side = 'left';
+  try {
+   const left = await hashWindowsComparisonFile(leftDirectory, file);
+   side = 'right';
+   const right = await hashWindowsComparisonFile(rightDirectory, file);
+   const same = left.bytes === right.bytes && left.sha256 === right.sha256;
+   console.log(`${same ? 'same' : 'different'}  ${file}  left=${left.bytes}/${left.sha256}  right=${right.bytes}/${right.sha256}`);
+   if (!same) exitCode = Math.max(exitCode, 1);
+  } catch {
+   console.log(`error  ${file}  ${side} candidate unavailable or invalid`);
+   exitCode = 2;
+  }
+ }
+ console.log(`overall  ${['same', 'different', 'error'][exitCode]}  (byte comparison only)`);
+ return exitCode;
+}
+
 async function verify(){
  const [mode, ...args] = process.argv.slice(2);
  if (mode === '--windows-checksum') {
@@ -146,6 +194,10 @@ async function verify(){
  }
  if (mode === '--windows-checksum-verify') {
   process.exitCode = await verifyWindowsChecksums(args);
+  return;
+ }
+ if (mode === '--windows-checksum-compare') {
+  process.exitCode = await compareWindowsChecksums(args);
   return;
  }
  const {localManifest}=require('../electron/ssh-install.cjs');

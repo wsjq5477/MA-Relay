@@ -7,6 +7,86 @@ const { Readable } = require('node:stream');
 const { test } = require('node:test');
 const { windowsChecksum } = require('../scripts/verify-package.cjs');
 
+test('compares local Windows checksum candidates', (t) => {
+ const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'agentbridge-windows-compare-'));
+ const left = path.join(fixture, 'left');
+ const right = path.join(fixture, 'right');
+ fs.mkdirSync(left);
+ fs.mkdirSync(right);
+ const version = '0.6.0-alpha.76.local.20261210';
+ const portable = `AgentBridge-${version}-Windows-x64.exe`;
+ const installer = `AgentBridge-${version}-Windows-x64-Setup.exe`;
+ t.after(() => {
+  for (const sub of [left, right]) {
+   for (const name of [portable, installer]) {
+    const file = path.join(sub, name);
+    const stat = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (stat?.isDirectory() && !stat.isSymbolicLink()) fs.rmdirSync(file);
+    else if (stat) fs.unlinkSync(file);
+   }
+   fs.rmdirSync(sub);
+  }
+  fs.rmdirSync(fixture);
+ });
+ const script = path.resolve(__dirname, '../scripts/verify-package.cjs');
+ const abc = '3/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+ const hello = '5/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+ const digits = '3/a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3';
+ const run = (...args) => {
+  const result = spawnSync(process.execPath, [script, '--windows-checksum-compare', ...args], {encoding: 'utf8'});
+  assert.ifError(result.error);
+  return [result.status, result.stdout, result.stderr];
+ };
+ const check = (selection, status, ...rows) => {
+  const overall = ['same', 'different', 'error'][status];
+  assert.deepEqual(run(left, right, version, selection), [
+   status, [...rows, `overall  ${overall}  (byte comparison only)`, ''].join('\n'), '',
+  ]);
+ };
+ const leftPortable = path.join(left, portable);
+ const rightPortable = path.join(right, portable);
+ fs.writeFileSync(leftPortable, 'abc');
+ fs.writeFileSync(rightPortable, 'abc');
+ const samePortable = `same  ${portable}  left=${abc}  right=${abc}`;
+ check('portable', 0, samePortable);
+ fs.writeFileSync(path.join(left, installer), 'hello');
+ fs.writeFileSync(path.join(right, installer), 'hello');
+ check('both', 0, samePortable, `same  ${installer}  left=${hello}  right=${hello}`);
+
+ fs.writeFileSync(rightPortable, '123');
+ fs.writeFileSync(path.join(right, installer), 'abc');
+ const differentInstaller = `different  ${installer}  left=${hello}  right=${abc}`;
+ check('installer', 1, differentInstaller);
+ check('both', 1, `different  ${portable}  left=${abc}  right=${digits}`, differentInstaller);
+
+ fs.unlinkSync(rightPortable);
+ const rightError = `error  ${portable}  right candidate unavailable or invalid`;
+ check('both', 2, rightError, differentInstaller);
+ fs.mkdirSync(rightPortable);
+ check('portable', 2, rightError);
+ fs.rmdirSync(rightPortable);
+
+ const usage = 'error  usage: --windows-checksum-compare <left-dir> <right-dir> <version> <portable|installer|both>\n';
+ for (const args of [
+  [left, right, `../${version}`, 'portable'],
+  [left, right, version, 'portable\ninstaller'],
+  [left, right, version, 'both', 'extra'],
+  [left, right, version],
+ ]) assert.deepEqual(run(...args), [2, '', usage]);
+
+ fs.linkSync(leftPortable, rightPortable);
+ check('portable', 2, `error  ${portable}  left candidate unavailable or invalid`);
+ fs.unlinkSync(rightPortable);
+ try {
+  fs.symlinkSync(leftPortable, rightPortable, 'file');
+ } catch (error) {
+  if (!['EACCES', 'ENOSYS', 'EPERM'].includes(error.code)) throw error;
+  t.diagnostic(`File symlink assertion unavailable (${error.code})`);
+  return;
+ }
+ check('portable', 2, rightError);
+});
+
 test('reports the local Windows installer size and SHA-256', async (t) => {
  const output = path.resolve(__dirname, 'fixture-output');
  const version = '0.6.0-alpha.76.local.20261210';
