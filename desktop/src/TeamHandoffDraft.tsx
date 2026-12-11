@@ -1,10 +1,11 @@
-import { useDeferredValue, useId, useMemo, useState } from "react";
+import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const storagePrefix = "agentbridge.team.handoff-draft.v1:";
 const limit = 4000;
 export const handoffDraftScope = (directory: string, runId: string) => JSON.stringify([directory, runId]);
 
 type DraftSnapshot = { raw: string | null; text: string };
+type UndoCheckpoint = { previous: DraftSnapshot; written: string | null };
 
 function read(key: string): DraftSnapshot | null {
   try {
@@ -50,35 +51,74 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const [stored, setStored] = useState(() => read(storageKey));
   const saved = stored?.text ?? "";
   const [text, setText] = useState(saved);
+  const [checkpoint, setCheckpoint] = useState<UndoCheckpoint | null>(null);
   const [conflict, setConflict] = useState<DraftSnapshot | null>(null);
   const [notice, setNotice] = useState("");
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
   const id = useId();
   const statusId = `${id}-status`;
   const writable = verified && stored !== null;
+  const canUndo = writable && !conflict && text === saved
+    && checkpoint !== null && stored.raw === checkpoint.written;
   const deferredText = useDeferredValue(text);
   const review = useMemo(
     () => writable && deferredText !== saved ? compareDrafts(saved, deferredText) : null,
     [writable, saved, deferredText],
   );
-  function persist(next: string) {
-    if (!verified || !stored || conflict) return;
+
+  useLayoutEffect(() => {
+    if (!checkpoint) return;
+    if (!verified) {
+      setCheckpoint(null);
+      return;
+    }
+    const { written } = checkpoint;
+    function checkSource() {
+      const current = read(storageKey);
+      if (current && current.raw === written) return;
+      if (undoButton.current === document.activeElement) editor.current?.focus();
+      setCheckpoint(null);
+      if (!canUndo) return;
+      if (current) setConflict(current);
+      else setNotice("无法核对本机草稿。");
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === storageKey || event.key === null) checkSource();
+    }
+    window.addEventListener("storage", onStorage);
+    checkSource();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [canUndo, checkpoint, storageKey, verified]);
+
+  function persist(next: string | DraftSnapshot) {
+    const undoing = typeof next !== "string";
+    if (!verified || !stored || conflict || (undoing && !canUndo)) return;
     const current = read(storageKey);
-    if (!current) {
-      setNotice("无法核对本机草稿。当前编辑仍在，可重试保存或清除。");
+    if (!current || current.raw !== stored.raw) {
+      if (undoing) editor.current?.focus();
+      setCheckpoint(null);
+      if (current) setConflict(current);
+      else setNotice("无法核对本机草稿。当前编辑仍在，可重试保存或清除。");
       return;
     }
-    if (current.raw !== stored.raw) {
-      setConflict(current);
-      return;
-    }
-    const raw = next ? JSON.stringify({version: 1, text: next}) : null;
+    const snapshot = undoing ? next : { raw: next ? JSON.stringify({version: 1, text: next}) : null, text: next };
     try {
-      if (raw === null) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey, raw);
-      setStored({ raw, text: next });
-      setText(next);
-      setNotice(next ? "已保存到本机。" : "已清除本机草稿。");
-    } catch { setNotice("未能写入本机。当前编辑内容仍在，可重试。"); }
+      if (snapshot.raw === null) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, snapshot.raw);
+      setStored(snapshot);
+      setText(snapshot.text);
+      if (undoing) {
+        setCheckpoint(null);
+        editor.current?.focus();
+        setNotice("已撤销上次本机更改。");
+      } else {
+        if (snapshot.raw !== current.raw) setCheckpoint({ previous: current, written: snapshot.raw });
+        setNotice(snapshot.text ? "已保存到本机。" : "已清除本机草稿。");
+      }
+    } catch {
+      setNotice(undoing ? "未能撤销上次本机更改，可重试。" : "未能写入本机。当前编辑内容仍在，可重试。");
+    }
   }
   function resolveConflict(load: boolean) {
     if (!writable || !conflict) return;
@@ -92,7 +132,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
     <summary>交接备注草稿</summary>
     <p>只保存在此设备，不会发给队员。</p>
     <label htmlFor={id}>本机交接备注</label>
-    <textarea id={id} aria-describedby={statusId} value={text} rows={4} maxLength={limit} readOnly={!writable}
+    <textarea ref={editor} id={id} aria-describedby={statusId} value={text} rows={4} maxLength={limit} readOnly={!writable}
       onChange={event => { setText(event.currentTarget.value); setNotice(""); }} />
     {!conflict && review && text === deferredText && <p>
       {`按句或行核对：匹配 ${review.matched} 段，移除 ${review.removed} 段，新增 ${review.added} 段。`}
@@ -102,6 +142,11 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       <button type="button" className="btn small" disabled={!writable || conflict !== null || text === saved} onClick={() => persist(text)}>保存到本机</button>
       <button type="button" className="btn small" disabled={!writable || conflict !== null || (!text && !saved)} onClick={() => persist("")}>清除本机草稿</button>
     </div>
+    {canUndo && checkpoint && <div className="team-actions">
+      <button ref={undoButton} type="button" className="btn small" onClick={event => {
+        if (event.currentTarget.closest("details")?.open) persist(checkpoint.previous);
+      }}>撤销上次本机更改</button>
+    </div>}
     {writable && conflict && <div className="team-actions">
       <button type="button" className="btn small" onClick={() => resolveConflict(false)}>保留当前编辑</button>
       <button type="button" className="btn small" onClick={() => resolveConflict(true)}>载入并替换当前编辑</button>
