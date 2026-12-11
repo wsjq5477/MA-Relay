@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const maxBytes = 4 * 1024;
 const fields = new Set(["schemaVersion", "kind", "id", "name", "version", "protocol", "toolMapping"]);
@@ -31,7 +31,12 @@ type Preview = {
   protocol: Protocol;
   review: Array<{ scope: Scope; status: MappingStatus; mappings: RoleReview[] }>;
 };
-type State = (Preview & { selection: number }) | "reading" | "oversize" | "invalid" | null;
+type State = (Preview & { selection: number; fileBytes?: ArrayBuffer })
+  | "reading" | "oversize" | "invalid" | null;
+type Integrity =
+  | "checking" | "invalid" | "unavailable"
+  | { digest: string; matches: boolean | null }
+  | null;
 type Baseline = Pick<Preview, "id" | "version" | "protocol"> & {
   selection: number;
   statuses: ReadonlyMap<ToolRole, MappingStatus>;
@@ -143,15 +148,36 @@ function parseManifest(bytes: BufferSource): Preview | "oversize" | "invalid" {
 }
 
 export default function MemoryManifestPreview() {
+  const inspector = useRef<HTMLDetailsElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const example = useRef<HTMLTextAreaElement>(null);
   const repair = useRef<HTMLTextAreaElement>(null);
   const paste = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
+  const integrityGeneration = useRef(0);
   const [state, setState] = useState<State>(null);
   const [baseline, setBaseline] = useState<Baseline | null>(null);
   const [gapsOnly, setGapsOnly] = useState(false);
   const [repairOpen, setRepairOpen] = useState(false);
+  const [expected, setExpected] = useState("");
+  const [integrity, setIntegrity] = useState<Integrity>(null);
+
+  const resetIntegrity = useCallback(() => {
+    integrityGeneration.current++;
+    setExpected("");
+    setIntegrity(null);
+  }, []);
+
+  useEffect(() => {
+    const panel = inspector.current;
+    if (!panel) return;
+    // Attribute records retain a close even if the browser coalesces toggle events.
+    const observer = new MutationObserver(records => {
+      if (records.some(record => record.oldValue !== null)) resetIntegrity();
+    });
+    observer.observe(panel, { attributeFilter: ["open"], attributeOldValue: true });
+    return () => observer.disconnect();
+  }, [resetIntegrity]);
 
   const [exampleProtocol, setExampleProtocol] = useState<Protocol>(protocols[0]);
   const exampleJson = JSON.stringify({
@@ -164,6 +190,7 @@ export default function MemoryManifestPreview() {
     toolMapping: preparation[exampleProtocol].tools,
   }, null, 2);
   const preview = state && typeof state === "object" ? state : null;
+  const fileBytes = preview?.fileBytes;
   const handoff = baseline && preview && baseline.selection !== preview.selection
     ? {
       candidate: preview,
@@ -204,7 +231,7 @@ export default function MemoryManifestPreview() {
     : "";
 
   return (
-    <details className="settings-local-inspection" style={{ minWidth: 0 }}>
+    <details ref={inspector} className="settings-local-inspection" style={{ minWidth: 0 }}>
       <summary>预览记忆提供方清单</summary>
       <section aria-label="记忆提供方清单离线预览" style={{ overflowWrap: "anywhere" }}>
         <p>在本地离线查看清单声明的标识、版本、协议和工具映射状态。</p>
@@ -270,6 +297,7 @@ export default function MemoryManifestPreview() {
           input.value = "";
 
           const ticket = ++generation.current;
+          resetIntegrity();
           const next = raw.length > maxBytes
             ? "oversize"
             : parseManifest(new TextEncoder().encode(raw));
@@ -292,6 +320,7 @@ export default function MemoryManifestPreview() {
             if (!file) return;
 
             const ticket = ++generation.current;
+            resetIntegrity();
             setGapsOnly(false);
             setRepairOpen(false);
             if (file.size > maxBytes) {
@@ -300,15 +329,17 @@ export default function MemoryManifestPreview() {
             }
 
             setState("reading");
-            let next: Preview | "oversize" | "invalid";
+            let next: State;
             try {
-              next = parseManifest(await file.arrayBuffer());
+              const fileBytes = await file.arrayBuffer();
+              const parsed = parseManifest(fileBytes);
+              next = typeof parsed === "object" ? { ...parsed, selection: ticket, fileBytes } : parsed;
             } catch {
               next = "invalid";
             }
 
             if (input.isConnected && ticket === generation.current) {
-              setState(typeof next === "object" ? { ...next, selection: ticket } : next);
+              setState(next);
             }
           }}
         />
@@ -456,6 +487,63 @@ export default function MemoryManifestPreview() {
               </section>
             )}
           </>
+        )}
+        {fileBytes && (
+          <section aria-label="核对原始文件 SHA-256">
+            <p>此处核对原始文件字节。工具映射、文件签名和启用状态需分别验证。</p>
+            <label>
+              预期 SHA-256（可选，64 位十六进制）
+              <input
+                type="text"
+                value={expected}
+                maxLength={65}
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={event => {
+                  integrityGeneration.current++;
+                  setExpected(event.currentTarget.value);
+                  setIntegrity(null);
+                }}
+              />
+            </label>
+            <button type="button" className="btn small" disabled={integrity === "checking"} onClick={async () => {
+              const panel = inspector.current;
+              if (!panel?.open) return;
+              const ticket = ++integrityGeneration.current;
+              if (expected && (expected.length !== 64 || /[^0-9a-f]/i.test(expected))) {
+                setIntegrity("invalid");
+                return;
+              }
+              setIntegrity("checking");
+              let result: Integrity;
+              try {
+                const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", fileBytes));
+                const digest = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+                result = { digest, matches: expected ? digest === expected.toLowerCase() : null };
+              } catch {
+                result = "unavailable";
+              }
+              if (inspector.current === panel && panel.open && ticket === integrityGeneration.current) {
+                setIntegrity(result);
+              }
+            }}>
+              计算文件 SHA-256
+            </button>
+            <div role="status">
+              {integrity === "checking" && <p>正在计算 SHA-256。</p>}
+              {integrity === "invalid" && <p>请输入 64 位十六进制 SHA-256。</p>}
+              {integrity === "unavailable" && <p>无法计算文件 SHA-256。</p>}
+              {integrity && typeof integrity === "object" && (
+                <>
+                  <p>文件 SHA-256：<code>{integrity.digest}</code></p>
+                  {integrity.matches !== null && (
+                    <p>{integrity.matches ? "SHA-256 完全匹配。" : "SHA-256 不匹配。"}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
         )}
       </section>
     </details>

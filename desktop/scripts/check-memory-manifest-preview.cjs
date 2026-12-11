@@ -1,4 +1,5 @@
 const assert=require("node:assert/strict");
+const {createHash}=require("node:crypto");
 const {expect}=require("../node_modules/@playwright/test");
 async function checkMemoryManifestPreview(browser,url){
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
@@ -17,7 +18,8 @@ async function checkMemoryManifestPreview(browser,url){
   await page.getByText("预览记忆提供方清单",{exact:true}).press("Enter");
   const box=page.getByRole("region",{name:"记忆提供方清单离线预览",exact:true});
   const picked=box.locator(":scope > dl");
-  const picker=box.locator("input[type=file]"), status=box.getByRole("status");
+  const picker=box.locator("input[type=file]");
+  const status=box.locator(':scope > [role="status"]');
   const load = (raw, name = "private-name.synthetic.json") => picker.setInputFiles({
    name,
    mimeType: "application/json",
@@ -306,16 +308,20 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(comparison).toHaveCount(0);
   await expect(format).toHaveValue("agentbridge-memory-v1");
 
-  const handoffRpc=[];
+  const outbound=[];
   page.on("request",request=>{
-   if(new URL(request.url()).pathname!=="/rpc") return;
+   const pathname=new URL(request.url()).pathname;
+   if(pathname!=="/rpc"){
+    outbound.push(pathname);
+    return;
+   }
    const envelope=request.postDataJSON();
    // Snapshot and pending recovery reads run periodically, independently of the preview.
    const params=envelope?.params;
    const backgroundRead=["snapshot","graphPending"].includes(envelope?.method)
      && (params==null || (typeof params==="object" && !Array.isArray(params) && Object.keys(params).length===0));
    if(backgroundRead) return;
-   handoffRpc.push(envelope?.method ?? request.method());
+   outbound.push(envelope?.method ?? request.method());
   });
   const handoffBase={...value,id:"handoff-memory",toolMapping:{
    search:"bm_search",read:"PRIVATE-BASE-READ",delete:"PRIVATE-BASE-DELETE",
@@ -390,7 +396,95 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(pinned).toHaveCount(0);
   await expect(handoffDisclosure).toHaveCount(0);
   assert.deepEqual(await effects.jsonValue(),[]);
-  assert.deepEqual(handoffRpc,[]);
+  assert.deepEqual(outbound,[]);
+
+  const expectedDigest=createHash("sha256").update(raw).digest("hex");
+  const spaced=raw.padEnd(4096);
+  const spacedDigest=createHash("sha256").update(spaced).digest("hex");
+  const digestFixture=await page.evaluateHandle(()=>{
+   const digest=crypto.subtle.digest.bind(crypto.subtle);
+   let calls=0,release,pending;
+   crypto.subtle.digest=(...args)=>{
+    calls++;
+    const gate=new Promise(resolve=>{release=resolve;});
+    pending=gate.then(()=>digest(...args));
+    return pending;
+   };
+   return {
+    count:()=>calls,
+    async finish(){
+     release();
+     await pending;
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    },
+   };
+  });
+  const integrity=box.getByRole("region",{name:"核对原始文件 SHA-256",exact:true});
+  const expected=integrity.getByRole("textbox",{name:"预期 SHA-256（可选，64 位十六进制）",exact:true});
+  const check=integrity.getByRole("button",{name:"计算文件 SHA-256",exact:true});
+  const result=integrity.getByRole("status");
+  const finish=()=>digestFixture.evaluate(fixture=>fixture.finish());
+  const inspect=page.getByText("预览记忆提供方清单",{exact:true});
+
+  await load(raw);
+  await expect(expected).toHaveValue("");
+  assert.equal(await digestFixture.evaluate(fixture=>fixture.count()),0);
+  await expected.fill("g".repeat(64));
+  await check.press("Enter");
+  await expect(result).toHaveText("请输入 64 位十六进制 SHA-256。");
+  assert.equal(await digestFixture.evaluate(fixture=>fixture.count()),0);
+
+  await expected.fill("");
+  await check.press("Enter");
+  await expect(result).toHaveText("正在计算 SHA-256。");
+  await finish();
+  await expect(result.locator("code")).toHaveText(expectedDigest);
+  await expect(result).not.toContainText("匹配");
+  await expected.fill(expectedDigest.toUpperCase());
+  await expect(result).toBeEmpty();
+  await check.press("Enter");
+  await finish();
+  await expect(result).toContainText("SHA-256 完全匹配。");
+
+  await check.press("Enter");
+  await expect(result).toHaveText("正在计算 SHA-256。");
+  await load(spaced);
+  await expect(expected).toHaveValue("");
+  await finish();
+  await expect(result).toBeEmpty();
+  await expected.fill(expectedDigest);
+  await check.press("Enter");
+  await finish();
+  await expect(result.locator("code")).toHaveText(spacedDigest);
+  await expect(result).toContainText("SHA-256 不匹配。");
+
+  await check.press("Enter");
+  await expect(result).toHaveText("正在计算 SHA-256。");
+  await expected.fill(spacedDigest);
+  await finish();
+  await expect(result).toBeEmpty();
+  await check.press("Enter");
+  await expect(result).toHaveText("正在计算 SHA-256。");
+  await inspect.press("Enter");
+  await expect(integrity).toBeHidden();
+  await inspect.press("Enter");
+  await expect(expected).toHaveValue("");
+  await finish();
+  await expect(result).toBeEmpty();
+
+  await paste.fill(raw);
+  await previewPaste.press("Enter");
+  await expect(picked).toContainText("fixture-memory");
+  await expect(integrity).toHaveCount(0);
+  await load(JSON.stringify({...value,unknown:"PRIVATE-FIELD"}));
+  await expect(status).toContainText("无法预览");
+  await expect(integrity).toHaveCount(0);
+  await load(raw.padEnd(4097));
+  await expect(status).toContainText("超过 4 KiB");
+  await expect(integrity).toHaveCount(0);
+  assert.equal(await digestFixture.evaluate(fixture=>fixture.count()),6);
+  assert.deepEqual(await effects.jsonValue(),[]);
+  assert.deepEqual(outbound,[]);
 
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
