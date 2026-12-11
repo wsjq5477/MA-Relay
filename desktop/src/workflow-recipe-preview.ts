@@ -311,6 +311,35 @@ export async function compareWorkflowRecipeChoices(before: Preview, after: Previ
   return { kind: "compared", changes } as const;
 }
 
+export async function alignWorkflowRecipeScenarioInputs(before: Preview, after: Preview) {
+  const [old, next] = await Promise.all([choiceProjections.get(before), choiceProjections.get(after)]);
+  if (!old || !next) return { kind: "unavailable" } as const;
+  if (old.identity !== next.identity) return { kind: "different-definition" } as const;
+  if (old.inputs.size !== before.inputChoiceCounts.length || next.inputs.size !== after.inputChoiceCounts.length) {
+    return { kind: "ambiguous-input" } as const;
+  }
+
+  const conditionalInputs = (preview: Preview) => new Set(
+    preview.stepConditions.flatMap(condition => condition ? [condition.input] : []),
+  );
+  const oldUsed = conditionalInputs(before);
+  const newUsed = conditionalInputs(after);
+  const inputs: { before: number; after: number; count: number }[] = [];
+  for (const key of new Set([...old.inputs.keys(), ...next.inputs.keys()])) {
+    const previous = old.inputs.get(key);
+    const current = next.inputs.get(key);
+    if ((!previous || !oldUsed.has(previous.input.ordinal)) &&
+        (!current || !newUsed.has(current.input.ordinal))) continue;
+    if (!previous || !current) return { kind: "missing-input" } as const;
+    if (!previous.fingerprint || previous.fingerprint !== current.fingerprint ||
+        previous.input.count !== current.input.count) {
+      return { kind: "changed-choices" } as const;
+    }
+    inputs.push({ before: previous.input.ordinal, after: current.input.ordinal, count: previous.input.count });
+  }
+  return { kind: "aligned", inputs: inputs.sort((left, right) => left.before - right.before) } as const;
+}
+
 export function compareWorkflowRecipeDataflow(before: Preview, after: Preview) {
   const sourcePositions = ({ dataflowEdges }: Preview) => new Map<string, number>(
     dataflowEdges.map(({ from, to, role }) => [`${to}:${role}`, from] as const),

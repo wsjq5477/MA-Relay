@@ -38,7 +38,7 @@ type Choice = { scope: string; open: boolean; selected: Fact[] };
 const emptySelection: Fact[] = [];
 const idle = (scope: string): Choice => ({ scope, open: false, selected: emptySelection });
 
-type ComparisonReceipt = { key: string; text: string };
+type ComparisonReceipt = { key: string; text: string; updateDeltaMs: number | null };
 
 function comparisonStatus(status: Fact["status"]) {
   return Object.hasOwn(labels, status) ? labels[status] : null;
@@ -80,13 +80,21 @@ export function buildAuditComparisonReceipt(
     }
   }
 
+  const updateDeltaMs = a.updatedAt === null || b.updatedAt === null
+    ? null
+    : Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+
   return {
     key: JSON.stringify([scope, a.key, b.key]),
+    updateDeltaMs,
     text: [
       "执行记录对比收据",
       "新鲜度：已核对两条当前记录",
       comparisonSummaryLine("状态", comparisonStatus(a.status), comparisonStatus(b.status), "未确认"),
       comparisonSummaryLine("更新（UTC）", a.updatedAt, b.updatedAt),
+      ...(updateDeltaMs === null ? [] : [
+        `记录更新时间差（UTC，B − A，毫秒）：${updateDeltaMs > 0 ? "+" : ""}${updateDeltaMs}`,
+      ]),
     ].join("\n"),
   };
 }
@@ -286,12 +294,19 @@ function ComparisonReceiptCopy({ text }: { text: string }) {
   );
 }
 
+function observedUpdateDelta(deltaMs: number | null) {
+  if (deltaMs === null) return "未知";
+  if (deltaMs === 0) return "相同（0 毫秒）";
+  return `B ${deltaMs > 0 ? "晚于" : "早于"} A ${Math.abs(deltaMs)} 毫秒`;
+}
+
 export function AuditComparisonPanel({ selected, clear, receipt }: {
   selected: Fact[];
   clear: () => void;
   receipt: ComparisonReceipt | null;
 }) {
   const [a, b] = selected;
+  const updateDeltaMs = receipt?.updateDeltaMs ?? null;
   return (
     <section className="audit-comparison" aria-label="执行记录对比">
       <div className="audit-comparison-title">
@@ -299,7 +314,13 @@ export function AuditComparisonPanel({ selected, clear, receipt }: {
         {selected.length > 0 && <button type="button" className="text-btn" onClick={clear}>清空对比</button>}
       </div>
       {selected.length === 2 && a && b && (
-        <AuditComparisonFields key={JSON.stringify([a.key, b.key])} a={a} b={b} />
+        <>
+          <AuditComparisonFields key={JSON.stringify([a.key, b.key])} a={a} b={b} />
+          <p style={{ overflowWrap: "anywhere" }}>
+            记录更新时间差（UTC）：{observedUpdateDelta(updateDeltaMs)}
+            {updateDeltaMs !== null && a.machineId !== b.machineId ? "。跨机器时钟可能有偏差。" : null}
+          </p>
+        </>
       )}
       {receipt ? (
         <ComparisonReceiptCopy key={JSON.stringify([receipt.key, receipt.text])} text={receipt.text}/>

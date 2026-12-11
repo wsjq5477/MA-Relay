@@ -2,6 +2,7 @@ import WorkflowDraftBuilder, { type DraftResult } from "./WorkflowDraftBuilder";
 import { useEffect, useRef, useState } from "react";
 import {
   previewWorkflowRecipe,
+  alignWorkflowRecipeScenarioInputs,
   compareWorkflowRecipeChoices,
   compareWorkflowRecipeDataflow,
   workflowRecipeStarterJson,
@@ -328,6 +329,69 @@ function displayOption(option: number | undefined) {
   return option === undefined ? "未选择" : `选项 ${option}`;
 }
 
+function ScenarioComparison({ before, after }: { before: Preview; after: Preview }) {
+  const [alignment, setAlignment] = useState<Awaited<ReturnType<typeof alignWorkflowRecipeScenarioInputs>>>();
+  const [selected, setSelected] = useState<Selection>({});
+  useEffect(() => {
+    let active = true;
+    void alignWorkflowRecipeScenarioInputs(before, after).then(result => {
+      if (active) setAlignment(result);
+    });
+    return () => { active = false; };
+  }, [before, after]);
+
+  if (alignment?.kind !== "aligned") {
+    const messages = {
+      unavailable: "当前环境无法核对分支输入。",
+      "different-definition": "工作流定义标识不同，无法比较分支情景。",
+      "missing-input": "至少一个分支输入仅在一版中声明，无法比较分支情景。",
+      "changed-choices": "至少一个分支输入的选项内容或顺序有变化，无法比较分支情景。",
+      "ambiguous-input": "无法唯一对应分支输入，无法比较分支情景。",
+    };
+    return <p role="status">{alignment ? messages[alignment.kind] : "正在核对分支输入。"}</p>;
+  }
+
+  const nextSelected: Selection = Object.fromEntries(
+    alignment.inputs.map(input => [input.after, selected[input.before]]),
+  );
+  function branch(condition: Preview["stepConditions"][number] | undefined, choices: Selection) {
+    if (condition === undefined) return "无此位置";
+    const requirement = condition ? displayCondition(condition) : "无条件";
+    return `${requirement}（${branchLabels[rehearsalStatus(condition, choices)]}）`;
+  }
+
+  return <>
+    <p>按两版各自的步骤位置对比分支条件。未执行工作流。</p>
+    {alignment.inputs.map(input => <div key={input.before}>
+      <label>
+        {`旧版输入 ${input.before} → 新版输入 ${input.after}`}
+        <select value={selected[input.before] ?? ""} onChange={event => {
+          const index = event.currentTarget.selectedIndex;
+          const option = index > 0 && index <= input.count ? index : undefined;
+          setSelected(current => ({ ...current, [input.before]: option }));
+        }}>
+          <option value="">{displayOption(undefined)}</option>
+          {Array.from({ length: input.count }, (_, index) => {
+            const option = index + 1;
+            return <option key={option} value={option}>{displayOption(option)}</option>;
+          })}
+        </select>
+      </label>
+    </div>)}
+    <button className="btn small" type="button" onClick={() => setSelected({})}>清空情景选择</button>
+    <ul aria-label="分支位置比较" aria-live="polite">
+      {Array.from({ length: Math.max(before.stepCount, after.stepCount) }, (_, index) => {
+        const oldCondition = before.stepConditions[index];
+        const newCondition = after.stepConditions[index];
+        const change = oldCondition === undefined ? " · 新增位置" : newCondition === undefined ? " · 移除位置" : "";
+        return <li key={index}>
+          {`${displaySource(index + 1)}${change} · 旧版 ${branch(oldCondition, selected)} · 新版 ${branch(newCondition, nextSelected)}`}
+        </li>;
+      })}
+    </ul>
+  </>;
+}
+
 function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
   const [selected, setSelected] = useState<Selection>({});
   const [decisionsOnly, setDecisionsOnly] = useState(false);
@@ -618,6 +682,12 @@ export default function WorkflowRecipePreview() {
       {old && next && <ChoiceComparison
         key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next}
       />}
+      {old && next && (old.stepConditions.some(Boolean) || next.stepConditions.some(Boolean)) && <details>
+        <summary>比较分支情景</summary>
+        <section aria-label="分支情景比较">
+          <ScenarioComparison key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next} />
+        </section>
+      </details>}
       {(old || next) && <details>
         <summary>工作流兼容性摘要</summary>
         <CompatibilitySummary key={`${panes.旧版.revision}:${panes.新版.revision}`} old={old} next={next} />

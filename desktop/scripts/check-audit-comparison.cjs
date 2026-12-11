@@ -7,13 +7,13 @@ async function checkAuditComparison(browser, url) {
   const a = m("compare-audit-east","对比本机甲"), b = m("compare-audit-west","对比本机乙");
   const row = (machineId, taskId, status, extra) => ({
     machineId, taskId, status, requestId: "request-" + machineId + "-" + taskId,
-    updatedAt: "2031-01-10T08:00:00.000Z", createdAt: "2031-01-10T08:00:00.000Z",
+    updatedAt: "2031-01-10T23:59:59.750Z", createdAt: "2031-01-10T08:00:00.000Z",
     message:"SENSITIVE-FIXTURE-ONLY-PROMPT", result:{ message:"SENSITIVE-FIXTURE-ONLY-RESULT" }, ...extra,
   });
   const first = row(a.machineId,"equal-task","succeeded");
   const second = row(b.machineId,"equal-task","failed",{historical:true});
   const missing = row(undefined,"no-source","succeeded");
-  const other = row(a.machineId,"another-task","succeeded",{updatedAt:"2031-01-10T08:00:01.000Z"});
+  const other = row(a.machineId,"another-task","succeeded",{updatedAt:"2031-01-11T00:00:00.250Z"});
   const repeated = row(a.machineId,"ambiguous-task","succeeded");
   const errors=[], unexpected=[];
   let change=false, snapshotReads=0;
@@ -30,7 +30,7 @@ async function checkAuditComparison(browser, url) {
       if(method==="snapshot"){
         snapshotReads++;
         result={directory:"E:/Synthetic-Audit-Comparison",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:true,items:[]},
-          tasks:[first,change?{...second,status:"cancelled"}:second,missing,...(currentOther?[currentOther]:[]),repeated,{...repeated}],conversations:[]};
+          tasks:[first,change?{...second,status:"cancelled",historical:false}:second,missing,...(currentOther?[currentOther]:[]),repeated,{...repeated}],conversations:[]};
       }
       if(method==="graphPending")result=[];
       if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -76,6 +76,8 @@ async function checkAuditComparison(browser, url) {
     await expect(panel).toContainText("历史快照");
     await expect(panel).toContainText("2031-01-10");
     await expect(panel).not.toContainText("SENSITIVE-FIXTURE-ONLY");
+    const delta=panel.getByText(/^记录更新时间差（UTC）：/);
+    await expect(delta).toHaveText("记录更新时间差（UTC）：未知");
     const filters=panel.getByRole("group",{name:"筛选对比字段"});
     const table=panel.getByRole("table",{name:"所选记录字段"});
     await filters.getByRole("button",{name:"不同",exact:true}).press("Enter");
@@ -99,13 +101,14 @@ async function checkAuditComparison(browser, url) {
       const [valueA,valueB]=await cells.allTextContents();
       return `${field}：${result}（A ${valueA}，B ${valueB}）`;
     };
-    const expectedReceipt=async (statusResult,timestampResult)=>[
+    const expectedReceipt=async (statusResult,timestampResult,deltaMs)=>[
       "执行记录对比收据",
       "新鲜度：已核对两条当前记录",
       await summaryLine("状态",statusResult),
       await summaryLine("更新（UTC）",timestampResult),
+      ...(deltaMs === undefined ? [] : [`记录更新时间差（UTC，B − A，毫秒）：${deltaMs}`]),
     ].join("\n");
-    const receiptText=await expectedReceipt("相同","不同");
+    const receiptText=await expectedReceipt("相同","不同","+500");
     const copied=panel.getByText("已复制对比收据。",{exact:true});
     const failed=panel.getByText("复制失败，请从下方字段手动复制。",{exact:true});
     const fallback=panel.getByRole("textbox",{name:"对比收据",exact:true});
@@ -116,6 +119,8 @@ async function checkAuditComparison(browser, url) {
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     },{index,succeeded});
 
+    await expect(delta).toHaveText("记录更新时间差（UTC）：B 晚于 A 500 毫秒");
+    assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     await expect(copy).toBeEnabled();
     await copy.press("Enter");
     await copy.press("Enter");
@@ -165,6 +170,8 @@ async function checkAuditComparison(browser, url) {
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
     await choose(b.machineId,"equal-task").press("Enter");
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("2/2");
+    await expect(delta).toHaveText("记录更新时间差（UTC）：相同（0 毫秒）。跨机器时钟可能有偏差。");
+    await expect(copy).toBeEnabled();
     await search.fill("compare-audit-east-equal-task");
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
     await search.clear();
@@ -187,27 +194,57 @@ async function checkAuditComparison(browser, url) {
     await choose(a.machineId,"equal-task").press("Enter");
     await choose(a.machineId,"another-task").press("Enter");
     await expect(copy).toBeEnabled();
-    const refreshWithOther=async next=>{
+    const refreshWithOther=async (next,selectedCount=1)=>{
       currentOther=next;
       const count=snapshotReads;
       await page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
       await expect.poll(()=>snapshotReads).toBeGreaterThan(count);
-      await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
+      await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText(`${selectedCount}/2`);
       await expect(copy).toBeDisabled();
     };
 
     await refreshWithOther({...other,status:"failed",updatedAt:first.updatedAt});
     await choose(a.machineId,"another-task").press("Enter");
     await expect(copy).toBeEnabled();
-    const changedReceiptText=await expectedReceipt("不同","相同");
+    await expect(delta).toHaveText("记录更新时间差（UTC）：相同（0 毫秒）");
+    const changedReceiptText=await expectedReceipt("不同","相同","0");
     await copy.press("Enter");
     assert.equal(await page.evaluate(()=>window.auditComparisonCopies[6]),changedReceiptText);
     await settleCopy(6,true);
     await expect(copied).toBeVisible();
 
+    await refreshWithOther(other);
+    await panel.getByRole("button",{name:"清空对比",exact:true}).press("Enter");
+    await choose(a.machineId,"another-task").press("Enter");
+    await choose(a.machineId,"equal-task").press("Enter");
+    await expect(delta).toHaveText("记录更新时间差（UTC）：B 早于 A 500 毫秒");
+    const earlierReceiptText=await expectedReceipt("相同","不同","-500");
+    await expect(copy).toBeEnabled();
+    await copy.press("Enter");
+    assert.equal(await page.evaluate(()=>window.auditComparisonCopies[7]),earlierReceiptText);
+
+    await refreshWithOther({...other,updatedAt:other.updatedAt.replace("Z","+00:00")},2);
+    await expect(delta).toHaveText("记录更新时间差（UTC）：未知");
+    await summaryLine("更新（UTC）","不同");
+    await settleCopy(7,false);
+    await expect(fallback).toHaveCount(0);
+
+    await refreshWithOther({...other,updatedAt:"2031-02-30T00:00:00.000Z"});
+    await choose(a.machineId,"another-task").press("Enter");
+    await expect(delta).toHaveText("记录更新时间差（UTC）：未知");
+    const unknownReceiptText=await expectedReceipt("相同","未知");
+    await expect(copy).toBeEnabled();
+    await copy.press("Enter");
+    assert.equal(await page.evaluate(()=>window.auditComparisonCopies[8]),unknownReceiptText);
+    await settleCopy(8,true);
+    await expect(copied).toBeVisible();
+
     await refreshWithOther(null);
     await expect(choose(a.machineId,"another-task")).toHaveCount(0);
     await expect(copied).toHaveCount(0);
+    await expect(delta).toHaveCount(0);
+    assert.doesNotMatch((await page.evaluate(()=>window.auditComparisonCopies)).join("\n"),
+      /SENSITIVE-FIXTURE-ONLY|compare-audit-(?:east|west)|equal-task|another-task|request-/);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

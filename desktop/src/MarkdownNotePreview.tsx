@@ -1,12 +1,18 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 
 const maxBytes = 32 * 1024;
 const opening = "---\n";
 const closing = "\n---\n";
 const states = new Set(["pending", "publishing", "published", "deleting", "deleted"]);
 
-type Preview = { bytes: number; published: boolean; sourceDeclared: boolean };
+type Source = { kind: "absent" | "invalid" } | { kind: "valid"; value: string };
+type Preview = { bytes: number; id: string; spaceId: string; state: string; source: Source };
 type State = Preview | "reading" | "oversize" | "invalid" | null;
+const sourceLabels = {
+  absent: "未声明",
+  invalid: "声明无效",
+  valid: "已声明，未验证",
+};
 
 function parseNote(bytes: ArrayBuffer): Preview | "invalid" {
   const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -25,7 +31,7 @@ function parseNote(bytes: ArrayBuffer): Preview | "invalid" {
     return "invalid";
   }
 
-  const { id, spaceId, state } = header as Record<string, unknown>;
+  const { id, spaceId, state, sourceRef } = header as Record<string, unknown>;
   if (
     typeof id !== "string" || !/^[a-f0-9]{64}$/.test(id) ||
     typeof spaceId !== "string" || !spaceId.trim() ||
@@ -35,14 +41,17 @@ function parseNote(bytes: ArrayBuffer): Preview | "invalid" {
     return "invalid";
   }
 
-  return {
-    bytes: bytes.byteLength,
-    published: state === "published",
-    sourceDeclared: Object.prototype.hasOwnProperty.call(header, "sourceRef"),
-  };
+  let source: Source = { kind: "absent" };
+  if (Object.prototype.hasOwnProperty.call(header, "sourceRef")) {
+    source = typeof sourceRef === "string" && sourceRef.trim()
+      ? { kind: "valid", value: sourceRef }
+      : { kind: "invalid" };
+  }
+
+  return { bytes: bytes.byteLength, id, spaceId, state, source };
 }
 
-export default function MarkdownNotePreview() {
+function useNoteSlot() {
   const picker = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const [state, setState] = useState<State>(null);
@@ -53,56 +62,113 @@ export default function MarkdownNotePreview() {
     : state === "invalid" ? "无法预览此文件。"
     : "";
 
+  async function read(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+
+    const ticket = ++generation.current;
+    const size = file.size;
+    if (size > maxBytes) {
+      setState("oversize");
+      return;
+    }
+
+    setState("reading");
+    let next: Preview | "invalid" = "invalid";
+    try {
+      const bytes = await file.slice(0, size).arrayBuffer();
+      if (bytes.byteLength === size) next = parseNote(bytes);
+    } catch {
+      next = "invalid";
+    }
+
+    if (input.isConnected && ticket === generation.current) {
+      setState(next);
+    }
+  }
+
+  function reset() {
+    ++generation.current;
+    setState(null);
+  }
+
+  return { picker, preview, status, read, reset, empty: state === null };
+}
+
+export default function MarkdownNotePreview() {
+  const first = useNoteSlot();
+  const second = useNoteSlot();
+  const preview = first.preview;
+  const candidate = second.preview;
+
   return (
     <details className="settings-local-inspection">
       <summary>检查本地记忆 Markdown</summary>
       <section aria-label="记忆 Markdown 文件检查">
         <p>只读取选择的文件，显示字节数、声明状态及是否声明来源引用。不显示正文、不导入、不判断实际发布状态。</p>
         <input
-          ref={picker}
+          ref={first.picker}
           hidden
           aria-label="本地候选记忆 Markdown 文件"
           type="file"
           accept=".md,.markdown,text/markdown"
-          onChange={async event => {
-            const input = event.currentTarget;
-            const file = input.files?.[0];
-            input.value = "";
-            if (!file) return;
-
-            const ticket = ++generation.current;
-            const size = file.size;
-            if (size > maxBytes) {
-              setState("oversize");
-              return;
-            }
-
-            setState("reading");
-            let next: Preview | "invalid" = "invalid";
-            try {
-              const bytes = await file.slice(0, size).arrayBuffer();
-              if (bytes.byteLength === size) next = parseNote(bytes);
-            } catch {
-              next = "invalid";
-            }
-
-            if (input.isConnected && ticket === generation.current) {
-              setState(next);
-            }
-          }}
+          onChange={first.read}
         />
-        <button type="button" className="btn small" onClick={() => picker.current?.click()}>
+        <button type="button" className="btn small" onClick={() => first.picker.current?.click()}>
           选择文件并预览
         </button>
-        <div role="status">{status}</div>
+        <button type="button" className="btn small" disabled={first.empty} onClick={first.reset}>
+          清除预览文件
+        </button>
+        <div role="status">{first.status}</div>
         {preview && (
           <dl>
             <dt>格式</dt><dd>AgentBridge Markdown</dd>
             <dt>UTF-8 字节数</dt><dd>{preview.bytes}</dd>
-            <dt>文件记录状态</dt><dd>{preview.published ? "已发布" : "其他状态"}</dd>
-            <dt>来源引用</dt><dd>{preview.sourceDeclared ? "已声明，未验证" : "未声明"}</dd>
+            <dt>文件记录状态</dt><dd>{preview.state === "published" ? "已发布" : "其他状态"}</dd>
+            <dt>来源引用</dt><dd>{sourceLabels[preview.source.kind]}</dd>
           </dl>
         )}
+        <section aria-label="版本对比">
+          <input
+            ref={second.picker}
+            hidden
+            aria-label="本地对比记忆 Markdown 文件"
+            type="file"
+            accept=".md,.markdown,text/markdown"
+            onChange={second.read}
+          />
+          <button type="button" className="btn small" onClick={() => second.picker.current?.click()}>
+            选择对比文件
+          </button>
+          <button type="button" className="btn small" disabled={second.empty} onClick={second.reset}>
+            清除对比文件
+          </button>
+          <div role="status">{second.status}</div>
+          <div aria-live="polite">
+            {preview && candidate && (
+              preview.id === candidate.id && preview.spaceId === candidate.spaceId ? (
+                <dl>
+                  <dt>文件记录状态对比</dt>
+                  <dd>{preview.state === candidate.state ? "声明状态相同" : "声明状态不同"}</dd>
+                  {preview.source.kind === "valid" && candidate.source.kind === "valid" ? (
+                    <>
+                      <dt>来源引用对比</dt>
+                      <dd>{preview.source.value === candidate.source.value ? "来源声明相同" : "来源声明不同"}</dd>
+                    </>
+                  ) : (
+                    <>
+                      <dt>首个文件的来源引用</dt><dd>{sourceLabels[preview.source.kind]}</dd>
+                      <dt>对比文件的来源引用</dt><dd>{sourceLabels[candidate.source.kind]}</dd>
+                    </>
+                  )}
+                </dl>
+              ) : <p>所选文件无法比较。</p>
+            )}
+          </div>
+        </section>
       </section>
     </details>
   );

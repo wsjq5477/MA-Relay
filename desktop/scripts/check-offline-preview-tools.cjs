@@ -659,6 +659,92 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(oldPicker).toHaveValue("1");
   await expect(oldOnly).toContainText("第 5 步 · 条件符合");
 
+  const scenarioToggle = box.getByText("比较分支情景", { exact: true });
+  const scenario = box.getByRole("region", { name: "分支情景比较", exact: true });
+  const scenarioRows = scenario.getByRole("list", { name: "分支位置比较", exact: true })
+    .getByRole("listitem");
+  const scenarioInput = scenario.getByRole("combobox", { name: "旧版输入 1 → 新版输入 2", exact: true });
+  const scenarioDetail = scenario.getByRole("combobox", { name: "旧版输入 2 → 新版输入 1", exact: true });
+  const modeRow = (oldStatus, newStatus, newOption = 1) =>
+    `第 5 步 · 旧版 输入 1 的选项 1（${oldStatus}） · 新版 输入 2 的选项 ${newOption}（${newStatus}）`;
+  await expect(scenario).toBeHidden();
+  await scenarioToggle.press("Enter");
+  await expect(scenario.getByRole("combobox")).toHaveCount(1);
+  await expect(scenarioRows).toHaveCount(5);
+  await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定"));
+  await scenarioInput.selectOption("2");
+  await expect(scenarioRows.nth(4)).toHaveText(modeRow("条件未满足", "条件未满足"));
+  await expect(oldPicker).toHaveValue("1");
+  await expect(newRehearsal.getByRole("combobox", { name: "输入 2", exact: true })).toHaveValue("");
+  await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
+  await expect(scenarioInput).toHaveValue("");
+  await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定"));
+  await scenarioInput.selectOption("1");
+
+  const reordered = JSON.parse(conditionRecipe({
+    ...conditionStep, when: { ...conditionStep.when, equals: "beta" },
+  }, [conditionInputs[1], conditionInputs[0]]));
+  const withExtra = {
+    ...reordered, version: "2.0.0",
+    steps: [...reordered.steps, {
+      ...conditionStep, id: "scenario-extra", when: { input: "fixture-detail", equals: "beta" },
+    }],
+  };
+  await paste(JSON.stringify(withExtra), next);
+  await expect(scenario.getByRole("combobox")).toHaveCount(2);
+  await expect(scenarioInput).toHaveValue("");
+  await expect(scenarioDetail).toHaveValue("");
+  await expect(scenarioRows).toHaveCount(6);
+  await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定", 2));
+  await expect(scenarioRows.nth(5)).toHaveText("第 6 步 · 新增位置 · 旧版 无此位置 · 新版 输入 1 的选项 2（待定）");
+  await scenarioInput.selectOption("1");
+  await scenarioDetail.selectOption("2");
+  await expect(scenarioRows.nth(4)).toHaveText(modeRow("条件符合", "条件未满足", 2));
+  await expect(scenarioRows.nth(5)).toHaveText("第 6 步 · 新增位置 · 旧版 无此位置 · 新版 输入 1 的选项 2（条件符合）");
+  await expect(scenario).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|scenario-extra|alpha|beta|[a-f0-9]{64}/);
+
+  await paste(JSON.stringify({ ...reordered, steps: reordered.steps.slice(0, -1) }), next);
+  await expect(scenarioRows.nth(4)).toHaveText("第 5 步 · 移除位置 · 旧版 输入 1 的选项 1（待定） · 新版 无此位置");
+  await expect(scenarioDetail).toHaveCount(0);
+
+  const expectRefusal = async message => {
+    await expect(scenario.getByRole("status")).toHaveText(message);
+    await expect(scenario.getByRole("combobox")).toHaveCount(0);
+    await expect(scenarioRows).toHaveCount(0);
+  };
+  for (const choices of [["gamma", "beta"], ["beta", "alpha"]]) {
+    await paste(JSON.stringify({
+      ...reordered, inputs: [conditionInputs[1], { ...conditionInputs[0], choices }],
+    }), next);
+    await expectRefusal("至少一个分支输入的选项内容或顺序有变化，无法比较分支情景。");
+  }
+  await paste(conditionRecipe(
+    { ...conditionStep, when: { ...conditionStep.when, input: "fixture-other-mode" } },
+    [conditionInputs[1], { ...conditionInputs[0], id: "fixture-other-mode" }],
+  ), next);
+  await expectRefusal("至少一个分支输入仅在一版中声明，无法比较分支情景。");
+  await paste(JSON.stringify({ ...reordered, id: "fixture-unrelated" }), next);
+  await expectRefusal("工作流定义标识不同，无法比较分支情景。");
+
+  await page.evaluate(() => {
+    const subtle = crypto.subtle;
+    const digest = subtle.digest.bind(subtle);
+    subtle.digest = (algorithm, bytes) => digest(algorithm,
+      new TextDecoder().decode(bytes) === '"fixture-detail"'
+        ? new TextEncoder().encode('"fixture-mode"') : bytes,
+    );
+  });
+  await paste(JSON.stringify(reordered), next);
+  await expectRefusal("无法唯一对应分支输入，无法比较分支情景。");
+  await page.evaluate(() => { delete crypto.subtle.digest; });
+  await page.evaluate(() => Object.defineProperty(crypto, "subtle", { configurable: true, value: undefined }));
+  await paste(JSON.stringify(reordered), next);
+  await expectRefusal("当前环境无法核对分支输入。");
+  await page.evaluate(() => { delete crypto.subtle; });
+  await newer.getByRole("button", { name: "清空新版", exact: true }).press("Enter");
+  await expect(scenarioToggle).toHaveCount(0);
+  await expect(oldPicker).toHaveValue("1");
+
   await paste(conditionRecipe(
     { ...conditionStep, when: { input: "fixture-renamed", equals: "gamma" } },
     [{ id: "fixture-renamed", name: "SECRET-RENAMED", choices: ["gamma", "delta"] }, conditionInputs[1]],
