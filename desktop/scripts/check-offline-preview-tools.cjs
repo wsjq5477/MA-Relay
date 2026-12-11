@@ -1506,7 +1506,7 @@ async function checkWorkflowDraftBuilder(browser, url) {
     {id:"follow-up", name:secondName, role:"owner", prompt:"概括已整理的要点。", output:"text"},
    ],
   };
-  assert.deepEqual(JSON.parse(await output.inputValue()), textDraft);
+  await expect(output).toHaveValue(JSON.stringify(textDraft, null, 2));
   await expect(readiness).toHaveText([exportedDraft, invokerNote, missingHandoff]);
   await expect(draft.locator("b")).toHaveCount(0);
 
@@ -1563,6 +1563,76 @@ async function checkWorkflowDraftBuilder(browser, url) {
   await expect(changes).toHaveText(beforeComparison);
   await expect(preview.getByRole("group",{name:"旧版",exact:true}).getByRole("status")).toContainText("结构已预览");
   await expect(preview.getByRole("group",{name:"新版",exact:true}).getByRole("status")).toContainText("结构已预览");
+
+  const separateReviewer = draft.getByRole("checkbox", {name:"为第二步使用核对角色", exact:true});
+  const reviewerName = textbox("核对角色名称");
+  const reviewerBinding = draft.getByRole("combobox", {name:"核对角色绑定", exact:true});
+  const condition = draft.getByRole("combobox", {name:"第二步条件", exact:true});
+  await expect(separateReviewer).not.toBeChecked();
+  await expect(reviewerName).toHaveCount(0);
+  await expect(reviewerBinding).toHaveCount(0);
+  await handoff.press("Space");
+  await condition.selectOption("材料待补充");
+  await show.press("Enter");
+  const sharedJson = await output.inputValue();
+  const shared = JSON.parse(sharedJson);
+  assert.equal(shared.steps[1].output, "artifact-check");
+  assert.equal(shared.steps[1].artifactSource, "prepare");
+  assert.deepEqual(shared.steps[1].when, {
+   input:"follow-up-decision", equals:"材料待补充",
+  });
+
+  await separateReviewer.press("Space");
+  await expect(separateReviewer).toBeFocused();
+  await expect(output).toHaveCount(0);
+  await expect(status).toHaveText("");
+  await expect(show).toBeDisabled();
+  await expect(reviewerName).toHaveAttribute("maxlength", "160");
+  await expect(reviewerBinding).toHaveValue("");
+  const nameIssue = groups.first().getByRole("button", {
+   name:"填写核对角色名称（非空白，最多 160 个字符）", exact:true,
+  });
+  const bindingIssue = groups.first().getByRole("button", {name:"选择核对角色绑定", exact:true});
+  await expect(groups).toHaveCount(1);
+  await expect(groups.first().getByText("第 2 步", {exact:true})).toBeVisible();
+  await reviewerName.fill("   ");
+  await nameIssue.press("Enter");
+  await expect(reviewerName).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(reviewerBinding).toBeFocused();
+  await reviewerName.fill(" 材料核对人 ");
+  await expect(show).toBeDisabled();
+  await expect(nameIssue).toHaveCount(0);
+  await bindingIssue.press("Space");
+  await expect(reviewerBinding).toBeFocused();
+  await reviewerBinding.selectOption("team");
+  await expect(issues).toHaveCount(0);
+  await show.press("Enter");
+  await expect(status).toHaveText("草稿 JSON 已就绪。");
+  await expect(output).toHaveValue(JSON.stringify({
+   ...shared,
+   roles: [...shared.roles, {id:"reviewer", name:"材料核对人", binding:"team"}],
+   steps: [shared.steps[0], {...shared.steps[1], role:"reviewer"}],
+  }, null, 2));
+  await expect(readiness).toHaveText([
+   "草稿 JSON · 第 1 步使用负责人角色；第 2 步使用核对角色。",
+   invokerNote, "核对角色绑定 · 小队。", declaredHandoff,
+  ]);
+  assert.ok(await draft.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+
+  await separateReviewer.press("Space");
+  await expect(output).toHaveCount(0);
+  await expect(status).toHaveText("");
+  await expect(reviewerName).toHaveCount(0);
+  await expect(reviewerBinding).toHaveCount(0);
+  await expect(show).toBeEnabled();
+  await show.press("Enter");
+  await expect(output).toHaveValue(sharedJson);
+  await separateReviewer.press("Space");
+  await expect(reviewerName).toHaveValue("");
+  await expect(reviewerBinding).toHaveValue("");
+  await expect(show).toBeDisabled();
+  await expect(output).toHaveCount(0);
  });
 }
 

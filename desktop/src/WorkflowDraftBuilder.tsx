@@ -34,10 +34,13 @@ const issueGroups: { label: string; keys: NameKey[] }[] = [
   { label: "第 2 步", keys: ["second"] },
 ];
 
+type RoleBinding = "invoker" | "team";
+
 type Draft = {
   names: Record<NameKey, string>;
   prompts: Record<(typeof promptFields)[number]["key"], string | null>;
-  binding: "invoker" | "team";
+  binding: RoleBinding;
+  reviewer: { name: string; binding: RoleBinding | "" } | null;
   handoff: boolean;
   secondStepCondition: "" | (typeof followUpDecision.choices)[number];
 };
@@ -54,9 +57,11 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
     names: { workflow: "", owner: "", first: "", second: "" },
     prompts: { first: null, second: null },
     binding: "invoker",
+    reviewer: null,
     handoff: false,
     secondStepCondition: "",
   });
+  const { reviewer } = draft;
   const missingNames = nameFields.filter(({ key }) => !draft.names[key].trim());
   const invalidPrompts = promptFields.filter(({ key }) => {
     const prompt = draft.prompts[key];
@@ -70,7 +75,20 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
       key, target: `${draftId}-prompt-${key}`, label: `填写${label}（非空白，最多 ${maxPromptLength} 个字符）`,
     })),
   ];
-  const canShowJson = missingNames.length === 0 && invalidPrompts.length === 0;
+  if (reviewer) {
+    if (!reviewer.name.trim() || reviewer.name.length > maxNameLength) {
+      issues.push({
+        key: "second", target: `${draftId}-name-reviewer`,
+        label: `填写核对角色名称（非空白，最多 ${maxNameLength} 个字符）`,
+      });
+    }
+    if (!reviewer.binding) {
+      issues.push({
+        key: "second", target: `${draftId}-reviewer-binding`, label: "选择核对角色绑定",
+      });
+    }
+  }
+  const canShowJson = issues.length === 0;
   const json = result && "json" in result ? result.json : undefined;
 
   function edit(update: Partial<Draft>) {
@@ -83,6 +101,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
 
     const { names, prompts, binding, handoff, secondStepCondition } = draft;
     const owner = "owner";
+    const reviewerRole = "reviewer";
     const firstStep = "prepare";
     const source = JSON.stringify({
       schemaVersion: 1,
@@ -90,7 +109,10 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
       name: names.workflow.trim(),
       version: "1.0.0",
       inputs: secondStepCondition ? [followUpDecision] : [],
-      roles: [{ id: owner, name: names.owner.trim(), binding }],
+      roles: [
+        { id: owner, name: names.owner.trim(), binding },
+        ...(reviewer ? [{ id: reviewerRole, name: reviewer.name.trim(), binding: reviewer.binding }] : []),
+      ],
       steps: [
         {
           id: firstStep,
@@ -102,7 +124,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
         {
           id: "follow-up",
           name: names.second.trim(),
-          role: owner,
+          role: reviewer ? reviewerRole : owner,
           prompt: prompts.second ?? (handoff ? "核对前一步的产物并记录结果。" : "概括已整理的要点。"),
           ...(handoff
             ? { output: "artifact-check", artifactSource: firstStep }
@@ -147,6 +169,36 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           <option value="team">小队</option>
         </select>
       </label>
+      <label>
+        <input type="checkbox" checked={reviewer !== null}
+          onChange={event => edit({
+            reviewer: event.currentTarget.checked ? { name: "", binding: "" } : null,
+          })} />
+        为第二步使用核对角色
+      </label>
+      {reviewer && <>
+        <label>
+          核对角色名称
+          <input id={`${draftId}-name-reviewer`} type="text" value={reviewer.name} required
+            maxLength={maxNameLength} autoComplete="off" style={fieldStyle}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+            }}
+            onChange={event => edit({ reviewer: { ...reviewer, name: event.currentTarget.value } })} />
+        </label>
+        <label>
+          核对角色绑定
+          <select id={`${draftId}-reviewer-binding`} value={reviewer.binding} required style={fieldStyle}
+            onChange={event => {
+              const value = event.currentTarget.value;
+              edit({ reviewer: { ...reviewer, binding: value === "invoker" || value === "team" ? value : "" } });
+            }}>
+            <option value="">请选择</option>
+            <option value="invoker">调用方</option>
+            <option value="team">小队</option>
+          </select>
+        </label>
+      </>}
       <label>
         <input type="checkbox" checked={draft.handoff}
           onChange={event => edit({ handoff: event.currentTarget.checked })} />
@@ -204,12 +256,17 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
         })}
       </ul>}
       <ul aria-label="草稿交接核对" aria-live="polite">
-        <li>{json === undefined ? "当前草稿" : "草稿 JSON"} · 两步共用负责人角色。</li>
+        <li>{json === undefined ? "当前草稿" : "草稿 JSON"} · {reviewer
+          ? "第 1 步使用负责人角色；第 2 步使用核对角色。"
+          : "两步共用负责人角色。"}</li>
         <li id={`${draftId}-binding-note`}>
           {draft.binding === "invoker"
             ? "沿用调用方 · 由发起调用的 Agent 承担负责人角色。"
             : "待绑定小队成员 · 接手小队须先指定负责人，才能运行工作流。"}
         </li>
+        {reviewer && <li>核对角色绑定 · {
+          reviewer.binding === "team" ? "小队" : reviewer.binding === "invoker" ? "调用方" : "待选择"
+        }。</li>}
         <li>{draft.handoff
           ? "已声明产物交接 · 第 2 步引用第 1 步的产物进行核对。"
           : "缺少产物交接 · 两步仅输出文本。需要交接时，可启用产物核对。"}</li>
