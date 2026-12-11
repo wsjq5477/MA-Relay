@@ -33,6 +33,7 @@ async function checkTeamLocalHandoff(browser,url){
    if(result!==undefined)return route.fulfill({json:{ok:true,result}});
    unplanned.push(method);return route.abort();
   });
+  await page.clock.install();
   await page.goto(url);
   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
   const current=page.getByRole("combobox",{name:"当前工作",exact:true});
@@ -236,6 +237,45 @@ async function checkTeamLocalHandoff(browser,url){
   await expect(field).toBeEditable();
   await expect(undo).toHaveCount(0);
   assert.equal(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key(d1,b.runId))).text,"乙的草稿");
+  const repeated="Repeat  line.\n旧   内容。\nRepeat line.\n保留   内容。";
+  const markup=`<img src="/handoff-unexpected" data-handoff-probe="${"x".repeat(90)}">`;
+  const changed=`Repeat line.\n保留 内容。\n${markup}`;
+  await field.fill(repeated);
+  await save.press("Enter");
+  const reviewBaseline=await readDraft();
+  assert.equal(JSON.parse(reviewBaseline).text,repeated);
+  await field.fill(changed);
+  const reveal=draft.getByRole("button",{name:"查看改动",exact:true});
+  const changes=draft.getByRole("list",{name:"改动内容",exact:true});
+  await expect(reveal).toBeVisible();
+  await expect(changes).toHaveCount(0);
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  const requests=[];
+  const recordRequest=req=>requests.push(req.url());
+  page.on("request",recordRequest);
+  try{
+   await reveal.press("Enter");
+   await expect(changes).toBeVisible();
+   assert.deepEqual(await changes.locator("li").allTextContents(),[
+    "移除：旧   内容。",
+    "移除：Repeat line.",
+    `新增：${markup}`,
+   ]);
+   await expect(changes.locator("del")).toHaveCount(2);
+   await expect(changes.locator("ins")).toHaveCount(1);
+   await expect(changes.locator("[data-handoff-probe]")).toHaveCount(0);
+   assert.ok(await draft.evaluate(card=>card.scrollWidth<=card.clientWidth));
+   assert.equal(await readDraft(),reviewBaseline);
+   await compete(newer);
+   await expect(changes).toHaveCount(0);
+   await expect(reveal).toHaveCount(0);
+   await expect(field).toHaveValue(changed);
+   assert.equal(await readDraft(),newer);
+   assert.deepEqual(requests,[]);
+  }finally{
+   page.off("request",recordRequest);
+   await page.clock.resume();
+  }
   assert.deepEqual(unplanned,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await context.close();}
 }

@@ -19,30 +19,69 @@ function read(key: string): DraftSnapshot | null {
   } catch { return null; }
 }
 
-function reviewUnits(text: string): string[] {
+function reviewUnits(text: string) {
   return text
     .split(/\r\n?|\n|(?<=[。！？!?…])(?![。！？!?…])|(?<=\.)(?=\s|$)/u)
-    .map(unit => unit.trim().replace(/\s+/gu, " "))
-    .filter(unit => unit.length > 0);
+    .map(source => ({ source, normalized: source.trim().replace(/\s+/gu, " ") }))
+    .filter(unit => unit.normalized.length > 0);
 }
 
 function compareDrafts(saved: string, edited: string) {
-  const savedUnits = reviewUnits(saved);
-  const editedUnits = reviewUnits(edited);
-  // Track the longest ordered match, including repeated units.
-  const matches = new Uint16Array(editedUnits.length + 1);
-  for (const savedUnit of savedUnits) {
-    let diagonal = 0;
-    for (let column = 1; column < matches.length; column += 1) {
-      const above = matches[column] ?? 0;
-      matches[column] = savedUnit === editedUnits[column - 1]
-        ? diagonal + 1
-        : Math.max(above, matches[column - 1] ?? 0);
-      diagonal = above;
+  const before = reviewUnits(saved);
+  const after = reviewUnits(edited);
+  let start = 0;
+  let savedEnd = before.length;
+  let editedEnd = after.length;
+  while (start < savedEnd && start < editedEnd
+    && before[start]?.normalized === after[start]?.normalized) start += 1;
+  while (start < savedEnd && start < editedEnd
+    && before[savedEnd - 1]?.normalized === after[editedEnd - 1]?.normalized) {
+    savedEnd -= 1;
+    editedEnd -= 1;
+  }
+
+  const savedUnits = before.slice(start, savedEnd);
+  const editedUnits = after.slice(start, editedEnd);
+  const width = editedUnits.length + 1;
+  const cells = (savedUnits.length + 1) * width;
+  if (cells > 65_536) return null;
+  const matches = new Uint16Array(cells);
+  for (let row = savedUnits.length - 1; row >= 0; row -= 1) {
+    for (let column = editedUnits.length - 1; column >= 0; column -= 1) {
+      const index = row * width + column;
+      matches[index] = savedUnits[row]?.normalized === editedUnits[column]?.normalized
+        ? (matches[index + width + 1] ?? 0) + 1
+        : Math.max(matches[index + width] ?? 0, matches[index + 1] ?? 0);
     }
   }
-  const matched = matches[editedUnits.length] ?? 0;
-  return { matched, removed: savedUnits.length - matched, added: editedUnits.length - matched };
+
+  const matchedMiddle = matches[0] ?? 0;
+  const removed = savedUnits.length - matchedMiddle;
+  const added = editedUnits.length - matchedMiddle;
+  const changes: { kind: "removed" | "added"; source: string }[] = [];
+  let row = 0;
+  let column = 0;
+  while (changes.length < 12 && (row < savedUnits.length || column < editedUnits.length)) {
+    const savedUnit = savedUnits[row];
+    const editedUnit = editedUnits[column];
+    if (savedUnit && editedUnit && savedUnit.normalized === editedUnit.normalized) {
+      row += 1;
+      column += 1;
+    } else {
+      const index = row * width + column;
+      // Prefer removal when either route preserves the same ordered match.
+      const remove = !!savedUnit && (!editedUnit || (matches[index + width] ?? 0) >= (matches[index + 1] ?? 0));
+      const source = (remove ? savedUnit : editedUnit)?.source ?? "";
+      const characters = Array.from(source);
+      changes.push({
+        kind: remove ? "removed" : "added",
+        source: characters.length > 160 ? `${characters.slice(0, 160).join("")}…` : source,
+      });
+      if (remove) row += 1;
+      else column += 1;
+    }
+  }
+  return { matched: before.length - removed, removed, added, changes, remaining: removed + added - changes.length };
 }
 
 export default function TeamHandoffDraft({ scope, verified }: { scope: string; verified: boolean }) {
@@ -54,6 +93,9 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const [checkpoint, setCheckpoint] = useState<UndoCheckpoint | null>(null);
   const [conflict, setConflict] = useState<DraftSnapshot | null>(null);
   const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState(false);
+  const [reviewSource, setReviewSource] = useState<DraftSnapshot | null>(null);
+  const [showChanges, setShowChanges] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -62,10 +104,30 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const canUndo = writable && !conflict && text === saved
     && checkpoint !== null && stored.raw === checkpoint.written;
   const deferredText = useDeferredValue(text);
+  const reviewText = open && writable && !conflict && deferredText !== saved ? deferredText : null;
   const review = useMemo(
-    () => writable && deferredText !== saved ? compareDrafts(saved, deferredText) : null,
-    [writable, saved, deferredText],
+    () => reviewText !== null && reviewSource === stored ? compareDrafts(saved, reviewText) : undefined,
+    [reviewSource, reviewText, saved, stored],
   );
+
+  useLayoutEffect(() => {
+    if (reviewText === null || !stored) {
+      setReviewSource(null);
+      setShowChanges(false);
+      return;
+    }
+    function checkReviewSource() {
+      const matches = read(storageKey)?.raw === stored?.raw;
+      setReviewSource(matches ? stored : null);
+      if (!matches) setShowChanges(false);
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === storageKey || event.key === null) checkReviewSource();
+    }
+    window.addEventListener("storage", onStorage);
+    checkReviewSource();
+    return () => window.removeEventListener("storage", onStorage);
+  }, [reviewText, storageKey, stored]);
 
   useLayoutEffect(() => {
     if (!checkpoint) return;
@@ -128,16 +190,14 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
     setNotice(load ? "已载入检测到的本机草稿。" : "已保留当前编辑。");
   }
 
-  return <details className="team-card team-local-handoff">
+  return <details className="team-card team-local-handoff" onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+  }}>
     <summary>交接备注草稿</summary>
     <p>只保存在此设备，不会发给队员。</p>
     <label htmlFor={id}>本机交接备注</label>
     <textarea ref={editor} id={id} aria-describedby={statusId} value={text} rows={4} maxLength={limit} readOnly={!writable}
       onChange={event => { setText(event.currentTarget.value); setNotice(""); }} />
-    {!conflict && review && text === deferredText && <p>
-      {`按句或行核对：匹配 ${review.matched} 段，移除 ${review.removed} 段，新增 ${review.added} 段。`}
-      {review.removed === 0 && review.added === 0 && "分段内容一致。"}
-    </p>}
     <div className="team-actions">
       <button type="button" className="btn small" disabled={!writable || conflict !== null || text === saved} onClick={() => persist(text)}>保存到本机</button>
       <button type="button" className="btn small" disabled={!writable || conflict !== null || (!text && !saved)} onClick={() => persist("")}>清除本机草稿</button>
@@ -168,6 +228,34 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       <label htmlFor={`${id}-saved`}>已保存的交接备注</label>
       <textarea id={`${id}-saved`} value={saved} rows={4} readOnly />
     </details>)}
+    {review !== undefined && text === deferredText && (review === null ? <p>改动段数过多，无法按句或行核对。</p> : <>
+      <p>
+        {`按句或行核对：匹配 ${review.matched} 段，移除 ${review.removed} 段，新增 ${review.added} 段。`}
+        {review.removed === 0 && review.added === 0 && "分段内容一致。"}
+      </p>
+      {review.changes.length > 0 && <>
+        <button type="button" className="btn small" aria-expanded={showChanges}
+          aria-controls={showChanges ? `${id}-changes` : undefined} onClick={event => {
+            if (!event.currentTarget.closest("details")?.open) return;
+            if (read(storageKey)?.raw === stored?.raw) setShowChanges(!showChanges);
+            else {
+              setReviewSource(null);
+              setShowChanges(false);
+            }
+          }}>
+          {showChanges ? "收起改动" : "查看改动"}
+        </button>
+        {showChanges && <>
+          <ul id={`${id}-changes`} aria-label="改动内容" style={{ paddingInlineStart: "1.25rem" }}>
+            {review.changes.map(({ kind, source }, index) => <li key={index}
+              style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+              {kind === "removed" ? <>移除：<del>{source}</del></> : <>新增：<ins>{source}</ins></>}
+            </li>)}
+          </ul>
+          {review.remaining > 0 && <p>{`另有 ${review.remaining} 段改动未显示。`}</p>}
+        </>}
+      </>}
+    </>)}
     <p id={statusId} role="status">{!stored ? "无法安全读取草稿，原有数据未改动。"
       : !verified ? "当前小队工作无法核验，草稿暂时只读。"
       : conflict ? "本机草稿已发生变化。请选择保留当前编辑或载入检测到的草稿。"
