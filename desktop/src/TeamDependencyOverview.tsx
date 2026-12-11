@@ -10,6 +10,12 @@ export const teamTaskStates: Readonly<Record<string, string>> = {
   completed: "已验收",
 };
 
+function blockerCategory(state: TeamWorkItem["state"]) {
+  return state === "blocked" || state === "waiting" || state === "review"
+    ? state
+    : "other";
+}
+
 const issueLabels = {
   missing: "缺少依赖记录",
   duplicate: "任务标识重复",
@@ -141,7 +147,12 @@ export default function TeamDependencyOverview({ items, byId, stale, onLocate }:
   onLocate: (target: TeamWorkItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState("all");
   const result = open && !stale ? project(items, byId) : null;
+  const blockers = result?.blockers ?? [];
+  const visibleBlockers = category === "all"
+    ? blockers
+    : blockers.filter(({ task }) => blockerCategory(task.state) === category);
   return <details className="team-dependency-path"
     onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>当前工作依赖总览</summary>
@@ -152,7 +163,19 @@ export default function TeamDependencyOverview({ items, byId, stale, onLocate }:
         {result.issues.size > 0 && <p role="status">
           覆盖不完整 · {[...result.issues].map(issue => issueLabels[issue]).join("、")}
         </p>}
-        {result.blockers.length ? <ul>{result.blockers.map(({ task, affected }) =>
+        {blockers.length > 0 && <label>
+          阻塞任务分类{" "}
+          <select value={category} onChange={event => setCategory(event.currentTarget.value)}>
+            <option value="all">全部</option>
+            <option value="blocked">{teamTaskStates.blocked}</option>
+            <option value="waiting">{teamTaskStates.waiting}</option>
+            <option value="review">{teamTaskStates.review}</option>
+            <option value="other">其他</option>
+          </select>
+        </label>}
+        {blockers.length > 0 && visibleBlockers.length === 0 &&
+          <p>已核对的范围内，此分类未确认共同阻塞任务。</p>}
+        {visibleBlockers.length > 0 && <ul>{visibleBlockers.map(({ task, affected }) =>
           <li key={task.workItemId}>
             <span>{task.title} · {task.workItemId}</span>
             {" · "}<strong>{teamTaskStates[task.state]}</strong>
@@ -161,7 +184,8 @@ export default function TeamDependencyOverview({ items, byId, stale, onLocate }:
               aria-label={`定位依赖任务：${task.title} · ${task.workItemId}`}
               onClick={() => onLocate(task)}>定位任务</button>
           </li>
-        )}</ul> : <>
+        )}</ul>}
+        {blockers.length === 0 && <>
           <p>{result.issues.size
             ? "已核对的范围内未确认共同阻塞任务。"
             : "当前没有共同阻塞任务。"}</p>
