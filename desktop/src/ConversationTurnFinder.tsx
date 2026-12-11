@@ -15,6 +15,8 @@ export function turnRecordId(task: Task): string | null {
 }
 
 type TurnSearchScope = "both" | "question" | "answer";
+const turnHitLabels = { question: "问题", answer: "回答", both: "问题与回答" };
+type TurnHitType = keyof typeof turnHitLabels;
 
 function originalTurnAnswer(task: Task) {
   const message = task.result?.message;
@@ -82,6 +84,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const listId = useId();
   const [input, setInput] = useState("");
   const [scope, setScope] = useState<TurnSearchScope>("both");
+  const [hitFilter, setHitFilter] = useState<TurnHitType | "all">("all");
   const [byTurn, setByTurn] = useState(false);
   const [turnInput, setTurnInput] = useState("");
   const [page, setPage] = useState(0);
@@ -174,13 +177,13 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
 
   const needle = byTurn ? "" : input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
-    if (!needle) return { rows: [], unavailable: 0, hasSearchableText: false };
+    const counts = { question: 0, answer: 0, both: 0, unavailable: 0 };
+    if (!needle) return { rows: [], counts, hasSearchableText: false };
     const ids = records.map(turnRecordId);
     const count = new Map<string, number>();
     for (const id of ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
-    const rows: Array<{ id: string | null; position: number; turn: number | null; text: string;
-      preview: PreviewSource | null }> = [];
-    let unavailable = 0;
+    const rows: Array<{ id: string | null; position: number; turn: number | null;
+      hitType: TurnHitType; preview: PreviewSource | null }> = [];
     let hasSearchableText = false;
     records.forEach((task, index) => {
       const questionText = scope === "answer" ? "" : task.message ?? "";
@@ -191,17 +194,26 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       const question = questionText.toLocaleLowerCase().includes(needle);
       const answer = answerText.toLocaleLowerCase().includes(needle);
       if (!question && !answer) return;
+      const hitType = question && answer ? "both" : question ? "question" : "answer";
+      counts[hitType]++;
       const candidate = ids[index];
       const id = candidate && count.get(candidate) === 1 ? candidate : null;
-      if (!id) unavailable++;
+      if (!id) counts.unavailable++;
       const preview: PreviewSource | null = question ? { field: "问题", source: questionText }
         : answer && originalAnswer && (scope === "answer" || !task.error?.message)
           ? { field: "原始回答", source: originalAnswer } : null;
       rows.push({ id, position: index + 1, turn: loaded.ordinals[index] ?? null,
-        text: question && answer ? "问题与回答" : question ? "问题" : "回答", preview });
+        hitType, preview });
     });
-    return { rows, unavailable, hasSearchableText };
+    return { rows, counts, hasSearchableText };
   }, [records, adapter, needle, loaded, scope]);
+  const { rows, unavailable } = useMemo(() => {
+    if (scope !== "both" || hitFilter === "all") {
+      return { rows: results.rows, unavailable: results.counts.unavailable };
+    }
+    const rows = results.rows.filter(row => row.hitType === hitFilter);
+    return { rows, unavailable: rows.filter(row => row.id === null).length };
+  }, [results, scope, hitFilter]);
   const emptySearchStatus = results.hasSearchableText
     ? "已加载内容中没有匹配。"
     : {
@@ -210,10 +222,10 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         answer: "当前没有已加载的原始回答可供搜索。",
       }[scope];
   const pageSize = 25;
-  const lastPage = Math.max(0, Math.ceil(results.rows.length / pageSize) - 1);
+  const lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * pageSize;
-  const shown = results.rows.slice(start, start + pageSize);
+  const shown = rows.slice(start, start + pageSize);
   const locateResult = (recordId: string, button: HTMLButtonElement) => {
     returnPoint.current = { button, recordId, turn: null };
     const located = locate(recordId);
@@ -237,12 +249,12 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const moveResult = (event: ReactKeyboardEvent<HTMLButtonElement>, id: string) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.nativeEvent.isComposing || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
-    const index = results.rows.findIndex(row => row.id === id);
+    const index = rows.findIndex(row => row.id === id);
     if (index < 0) return;
     event.preventDefault();
     const step = event.key === "ArrowDown" ? 1 : -1;
-    for (let next = index + step; next >= 0 && next < results.rows.length; next += step) {
-      const nextId = results.rows[next]?.id;
+    for (let next = index + step; next >= 0 && next < rows.length; next += step) {
+      const nextId = rows[next]?.id;
       if (!nextId) continue;
       const nextPage = Math.floor(next / pageSize);
       if (nextPage === currentPage) resultButtons.current.get(nextId)?.focus();
@@ -258,6 +270,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       <input id={listId} type="search" maxLength={120} value={input} aria-describedby={listId + "-scope"}
         onChange={event => {
           setInput(event.currentTarget.value);
+          if (!event.currentTarget.value.trim()) setHitFilter("all");
           resetSearch();
         }}
         placeholder="问题或回答中的词" />
@@ -265,15 +278,35 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       <select id={listId + "-role"} value={scope} aria-describedby={listId + "-scope"}
         onChange={event => {
           setScope(event.currentTarget.value as TurnSearchScope);
+          setHitFilter("all");
           resetSearch();
         }}>
         <option value="both">问题与显示文字</option>
         <option value="question">仅问题</option>
         <option value="answer">仅回答</option>
       </select>
+      {needle && <>
+        <p id={listId + "-hit-counts"}>
+          {`仅问题 ${results.counts.question} · 仅回答 ${results.counts.answer} · 两者 ${results.counts.both} · 无法定位 ${results.counts.unavailable}`}
+        </p>
+        {scope === "both" && <>
+          <label htmlFor={listId + "-hit-type"}>匹配类型</label>
+          <select id={listId + "-hit-type"} value={hitFilter} aria-describedby={listId + "-hit-counts"}
+            onChange={event => {
+              setHitFilter(event.currentTarget.value as TurnHitType | "all");
+              resetSearch();
+            }}>
+            <option value="all">全部</option>
+            <option value="question">只命中问题</option>
+            <option value="answer">只命中回答</option>
+            <option value="both">两者均命中</option>
+          </select>
+        </>}
+      </>}
     </>}
     <button type="button" className="text-btn" aria-pressed={byTurn} onClick={() => {
       setByTurn(!byTurn);
+      setHitFilter("all");
       resetSearch();
     }}>按轮次编号查找</button>
     {byTurn && <>
@@ -296,10 +329,10 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     </p>
     <p role="status">
       {byTurn && directMatch?.status}
-      {needle && (results.rows.length
-        ? `已加载内容中 ${results.rows.length - results.unavailable} 条可定位`
-        : emptySearchStatus)}
-      {results.unavailable > 0 && `，${results.unavailable} 条匹配无法唯一定位`}
+      {needle && (rows.length
+        ? `已加载内容中 ${rows.length - unavailable} 条可定位`
+        : results.rows.length ? "当前匹配类型没有结果。" : emptySearchStatus)}
+      {unavailable > 0 && `，${unavailable} 条匹配无法唯一定位`}
       {lastPage > 0 && `；当前显示第 ${start + 1} 至 ${start + shown.length} 条匹配结果。`}
       {failed && " 原轮次已变化，请重新选择。"}
       {directTarget && " 定位后按 Esc 返回。"}
@@ -319,9 +352,9 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         下一页
       </button>
     </div>}
-    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, text, preview }) => {
+    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, hitType, preview }) => {
       const ordinal = turn === null ? "轮次编号未知" : `第 ${turn} 轮`;
-      const label = `${ordinal} · 记录 ${position} · ${text}`;
+      const label = `${ordinal} · 记录 ${position} · ${turnHitLabels[hitType]}`;
       return <li key={id ?? position}>
         {id === null ? <span>{label} · 无法唯一定位</span>
           : <>

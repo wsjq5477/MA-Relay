@@ -1,6 +1,6 @@
 import TeamDependencyOverview from "./TeamDependencyOverview";
 import TeamDependencyPath from "./TeamDependencyPath";
-import TeamAcceptanceReceipt, { teamAcceptanceReceipt } from "./TeamAcceptanceReceipt";
+import TeamAcceptanceReceipt, { teamAcceptanceReceiptData } from "./TeamAcceptanceReceipt";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { TeamContext, TeamWorkItem } from './team-types';
@@ -313,7 +313,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
   };
 
   const jumpAction = currentJump ? dependencyJumpAction(currentJump) : null;
-  const acceptanceReceipt = !stale ? teamAcceptanceReceipt(context) : null;
+  const acceptanceReceipt = !stale ? teamAcceptanceReceiptData(context) : null;
   const verificationItems = acceptanceReceipt && items.every(item => item.kind === "delivery" || item.kind === "verification")
     ? items.filter(item => item.kind === "verification")
     : null;
@@ -334,7 +334,7 @@ export default function TeamTaskBoard({ context, act, disabled, policyOnly = fal
           : context.run.state === "stopping" ? <p>工作正在停止。</p>
           : context.run.state === "active" && context.run.paused ? <p>工作已暂停。</p> : null}
         {policyOnly && <p>此处只查看任务验收记录。</p>}
-        {acceptanceReceipt ? <TeamAcceptanceReceipt key={JSON.stringify([runId, acceptanceReceipt])} text={acceptanceReceipt} />
+        {acceptanceReceipt ? <TeamAcceptanceReceipt key={JSON.stringify([runId, acceptanceReceipt.text])} {...acceptanceReceipt} />
           : <p className="team-meta">任务标识、状态或验收记录未核对，暂不能复制验收摘要。</p>}
         {verificationItems && items.length > 0 && <p className="team-meta">
           {verificationItems.length === 0 ? "当前工作没有独立复验任务" :

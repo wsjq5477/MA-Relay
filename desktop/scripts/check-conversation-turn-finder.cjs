@@ -31,6 +31,15 @@ async function checkConversationTurnFinder(browser,url){
  const duplicate=first.items[39];
  first.items[40]={...first.items[40],taskId:duplicate.taskId,
   requestId:duplicate.requestId,executionId:duplicate.executionId};
+ const facetTerm="分面关键词";
+ for(const task of [...first.items.slice(2,25),first.items[27],first.items[29],first.items[39],first.items[41],first.items[42]]){
+  task.message+=" · "+facetTerm;
+ }
+ for(const task of [first.items[30],first.items[40]]){
+  task.message+=" · "+facetTerm;
+  task.result.message+=" · "+facetTerm;
+ }
+ first.items[31].result.message+=" · "+facetTerm;
  const conversations=[first,second,empty];
  const listed=conversations.map(({items,...row})=>row);
  try{
@@ -212,6 +221,53 @@ async function checkConversationTurnFinder(browser,url){
   await expect(result).toHaveCount(0);
   await expect(finder.getByRole("listitem")).toHaveText("第 40 轮 · 记录 40 · 问题 · 无法唯一定位");
   await expect(preview).toHaveCount(0);
+  const hitType=finder.getByRole("combobox",{name:"匹配类型",exact:true});
+  const counts=finder.getByText(/^仅问题 \d+ · 仅回答 \d+ · 两者 \d+ · 无法定位 \d+$/);
+  await input.fill(facetTerm);
+  const mixedCounts="仅问题 28 · 仅回答 1 · 两者 2 · 无法定位 2";
+  await expect(counts).toHaveText(mixedCounts);
+  await expect(status).toContainText("29 条可定位，2 条匹配无法唯一定位");
+  for(const control of [counts,hitType]){
+   const bounds=await control.boundingBox();
+   assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=390,JSON.stringify(bounds));
+  }
+  await next.press("Enter");
+  await expect(status).toContainText("当前显示第 26 至 31 条匹配结果");
+  await hitType.press("ArrowDown");
+  await expect(hitType).toHaveValue("question");
+  await expect(hitType).toBeFocused();
+  await expect(counts).toHaveText(mixedCounts);
+  await expect(status).toContainText("27 条可定位，1 条匹配无法唯一定位");
+  await expect(status).toContainText("当前显示第 1 至 25 条匹配结果");
+  await expect(result.last()).toHaveText("第 30 轮 · 记录 30 · 问题");
+  await result.last().press("ArrowDown");
+  await expect(result.first()).toHaveText("第 42 轮 · 记录 42 · 问题");
+  await expect(result.first()).toBeFocused();
+  await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
+  await expect(matches.getByRole("listitem").first()).toHaveText("第 40 轮 · 记录 40 · 问题 · 无法唯一定位");
+  await result.first().press("ArrowUp");
+  await expect(result.last()).toHaveText("第 30 轮 · 记录 30 · 问题");
+  await expect(result.last()).toBeFocused();
+  await hitType.press("ArrowDown");
+  await expect(hitType).toHaveValue("answer");
+  await expect(result).toHaveText(["第 32 轮 · 记录 32 · 回答"]);
+  await expect(status).toContainText("已加载内容中 1 条可定位");
+  await expect(navigation).toHaveCount(0);
+  await hitType.press("End");
+  await expect(hitType).toHaveValue("both");
+  await expect(result).toHaveText(["第 31 轮 · 记录 31 · 问题与回答"]);
+  await expect(matches.getByRole("listitem").last()).toHaveText("第 41 轮 · 记录 41 · 问题与回答 · 无法唯一定位");
+  await expect(status).toContainText("1 条可定位，1 条匹配无法唯一定位");
+  await expect(counts).toHaveText(mixedCounts);
+  await input.fill("合成问题 40");
+  await expect(status).toHaveText("当前匹配类型没有结果。");
+  await expect(matches).toHaveCount(0);
+  await role.press("ArrowDown");
+  await expect(hitType).toHaveCount(0);
+  await expect(counts).toHaveText("仅问题 1 · 仅回答 0 · 两者 0 · 无法定位 1");
+  await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
+  await role.press("Home");
+  await expect(hitType).toHaveValue("all");
   await input.fill("不存在的关键词");
   await expect(status).toHaveText("已加载内容中没有匹配。");
   await expect(turns).toHaveCount(118);
@@ -255,6 +311,8 @@ async function checkConversationTurnFinder(browser,url){
   await expect(role).toHaveValue("both");
   assert.ok(reads.every(([, , request])=>existingReads.has(request)));
   await input.fill(" 同一条关键词 ");
+  await hitType.press("ArrowDown");
+  await expect(hitType).toHaveValue("question");
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();
   assert.deepEqual(reads.slice(0,readsBeforeSearch.length),readsBeforeSearch);
@@ -268,6 +326,7 @@ async function checkConversationTurnFinder(browser,url){
   await expect(input).toHaveValue("");
   await expect(scope).toContainText(/已加载轮次 1–2。.*已加载编号之间无间隔。/);
   await input.fill("同一条关键词");
+  await expect(hitType).toHaveValue("all");
   await expect(navigation).toHaveCount(0);
   await result.first().press("Enter");
   await expect(turns.first()).toBeFocused();

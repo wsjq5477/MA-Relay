@@ -2,7 +2,14 @@ import { useRef, useState } from "react";
 import type { TeamContext } from "./team-types";
 
 const states = new Set(["waiting", "ready", "running", "blocked", "review", "completed"]);
+type LedgerSnapshot = { key: string; text: string };
+type ReceiptProps = { text: string; ledger?: LedgerSnapshot | null };
+
 export function teamAcceptanceReceipt(context: TeamContext): string | null {
+  return teamAcceptanceReceiptData(context)?.text ?? null;
+}
+
+export function teamAcceptanceReceiptData(context: TeamContext): ReceiptProps | null {
   if (!Array.isArray(context.workItems)) return null;
   const items = context.workItems;
   const ids = new Set<string>();
@@ -11,6 +18,9 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
     review: { delivery: 0, verification: 0, unknown: 0 },
     blocked: { delivery: 0, verification: 0, unknown: 0 },
   };
+  const rows = { review: [] as string[], blocked: [] as string[], completed: [] as string[] };
+  let rowCount = 0;
+  let canShowLedger = true;
   let underway = 0;
   for (const item of items) {
     if (!item || typeof item.workItemId !== "string" || !item.workItemId.trim() || ids.has(item.workItemId) || !states.has(item.state)) return null;
@@ -18,6 +28,14 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
     if (item.state === "completed" || item.state === "review" || item.state === "blocked") {
       const kind = item.kind === "delivery" || item.kind === "verification" ? item.kind : "unknown";
       counts[item.state][kind]++;
+      if (canShowLedger) {
+        rowCount++;
+        if (rowCount > 50 || item.workItemId.length > 128 || /[^A-Za-z0-9_-]/.test(item.workItemId)) {
+          canShowLedger = false;
+        } else {
+          rows[item.state].push(`${item.workItemId}\t${kind}\t${item.state}`);
+        }
+      }
     } else if (item.state === "waiting" || item.state === "ready" || item.state === "running") {
       underway++;
     }
@@ -27,7 +45,7 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
     || typeof overall.acceptedAt !== "string" || !Number.isFinite(Date.parse(overall.acceptedAt)))) return null;
   const formatCount = ({ delivery, verification, unknown }: typeof counts.completed) =>
     `${delivery + verification + unknown}（交付任务 ${delivery}，独立复验任务 ${verification}，类型未确认 ${unknown}）`;
-  return [
+  const text = [
     "小队工作验收摘要",
     "总任务：" + items.length,
     "已验收：" + formatCount(counts.completed),
@@ -36,13 +54,17 @@ export function teamAcceptanceReceipt(context: TeamContext): string | null {
     "等待、就绪或进行中：" + underway,
     "总工作验收记录：" + (overall ? "已记录" : "未记录"),
   ].join("\n");
+  if (!canShowLedger || !context.run) return { text, ledger: null };
+  const ledgerText = rowCount === 0 ? "" :
+    ["任务 ID\t记录类型\t记录状态", ...rows.review, ...rows.blocked, ...rows.completed].join("\n");
+  return { text, ledger: { key: JSON.stringify([context.run.runId, context.run.revision, ledgerText]), text: ledgerText } };
 }
 
-export default function TeamAcceptanceReceipt({ text }: { text: string }) {
-  return <Receipt key={text} text={text} />;
+export default function TeamAcceptanceReceipt(props: ReceiptProps) {
+  return <Receipt key={props.text} {...props} />;
 }
 
-function Receipt({ text }: { text: string }) {
+function Receipt({ text, ledger }: ReceiptProps) {
   const manual = useRef<HTMLDetailsElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
@@ -65,5 +87,40 @@ function Receipt({ text }: { text: string }) {
       <textarea aria-label="小队验收摘要文本" ref={field} readOnly rows={7} value={text} />
     </details>
     {feedback && <p role="status">{feedback}</p>}
+    {ledger && <Ledger key={ledger.key} text={ledger.text} />}
   </div>;
+}
+
+function Ledger({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>查看验收条目清单</summary>
+    {open && <>
+      <p>当前工作快照，依次列出待验收、受阻和已验收任务，组内保留原顺序。未识别的类型记为 unknown。</p>
+      {text ? <LedgerContents text={text} /> : <p>当前没有符合条件的任务。</p>}
+    </>}
+  </details>;
+}
+
+function LedgerContents({ text }: { text: string }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const generation = useRef(0);
+  const [feedback, setFeedback] = useState("");
+  return <>
+    <p>清单只含任务 ID、记录类型和记录状态。可选中文本或复制到本机剪贴板。</p>
+    <button type="button" className="btn small" onClick={async event => {
+      const trigger = event.currentTarget, ticket = ++generation.current;
+      setFeedback("");
+      let ok = true;
+      try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+      if (!trigger.isConnected || ticket !== generation.current) return;
+      setFeedback(ok ? "已复制验收条目元数据。" : "剪贴板不可用，可从清单字段手动复制。");
+      if (!ok && document.activeElement === trigger) {
+        field.current?.focus();
+        field.current?.select();
+      }
+    }}>复制条目元数据</button>
+    <textarea aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={text} />
+    {feedback && <p role="status">{feedback}</p>}
+  </>;
 }

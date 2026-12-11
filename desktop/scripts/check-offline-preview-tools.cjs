@@ -667,17 +667,35 @@ async function checkWorkflowRecipePreview(browser,url){
   const scenarioDetail = scenario.getByRole("combobox", { name: "旧版输入 2 → 新版输入 1", exact: true });
   const modeRow = (oldStatus, newStatus, newOption = 1) =>
     `第 5 步 · 旧版 输入 1 的选项 1（${oldStatus}） · 新版 输入 2 的选项 ${newOption}（${newStatus}）`;
+  const changesOnly = scenario.getByRole("checkbox", { name: "仅显示预测变化", exact: true });
+  const predictionCounts = scenario.getByRole("status", { name: "分支预测统计", exact: true });
+  const deltaToggle = scenario.getByText("查看分支预测差异文本", { exact: true });
+  const deltaText = scenario.getByRole("textbox", { name: "分支预测差异（只读）", exact: true });
+  const countLine = (run, skip, unchanged, unknown, added = 0, removed = 0) =>
+    `改为预计进入 ${run} · 改为预计跳过 ${skip} · 预测未变 ${unchanged} · ` +
+    `预测待定 ${unknown} · 新增位置 ${added} · 移除位置 ${removed}`;
   await expect(scenario).toBeHidden();
   await scenarioToggle.press("Enter");
   await expect(scenario.getByRole("combobox")).toHaveCount(1);
   await expect(scenarioRows).toHaveCount(5);
   await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定"));
+  await expect(predictionCounts).toHaveText(countLine(0, 0, 4, 1));
+  await expect(changesOnly).not.toBeChecked();
+  await expect(deltaText).toHaveCount(0);
   await scenarioInput.selectOption("2");
+  // Mapped inputs with a different ordinal still have the same requirement.
   await expect(scenarioRows.nth(4)).toHaveText(modeRow("条件未满足", "条件未满足"));
+  await expect(predictionCounts).toHaveText(countLine(0, 0, 5, 0));
+  await changesOnly.press("Space");
+  await expect(scenarioRows).toHaveCount(0);
+  await expect(predictionCounts).toHaveText(countLine(0, 0, 5, 0));
   await expect(oldPicker).toHaveValue("1");
   await expect(newRehearsal.getByRole("combobox", { name: "输入 2", exact: true })).toHaveValue("");
   await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
   await expect(scenarioInput).toHaveValue("");
+  await expect(changesOnly).toBeChecked();
+  await expect(predictionCounts).toHaveText(countLine(0, 0, 4, 1));
+  await changesOnly.press("Space");
   await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定"));
   await scenarioInput.selectOption("1");
 
@@ -686,9 +704,12 @@ async function checkWorkflowRecipePreview(browser,url){
   }, [conditionInputs[1], conditionInputs[0]]));
   const withExtra = {
     ...reordered, version: "2.0.0",
-    steps: [...reordered.steps, {
-      ...conditionStep, id: "scenario-extra", when: { input: "fixture-detail", equals: "beta" },
-    }],
+    steps: [
+      ...reordered.steps.slice(0, 3),
+      { ...reordered.steps[3], when: conditionStep.when },
+      reordered.steps[4],
+      { ...conditionStep, id: "scenario-extra", when: { input: "fixture-detail", equals: "beta" } },
+    ],
   };
   await paste(JSON.stringify(withExtra), next);
   await expect(scenario.getByRole("combobox")).toHaveCount(2);
@@ -697,20 +718,85 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(scenarioRows).toHaveCount(6);
   await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定", 2));
   await expect(scenarioRows.nth(5)).toHaveText("第 6 步 · 新增位置 · 旧版 无此位置 · 新版 输入 1 的选项 2（待定）");
+  await expect(predictionCounts).toHaveText(countLine(0, 0, 3, 2, 1));
   await scenarioInput.selectOption("1");
   await scenarioDetail.selectOption("2");
-  await expect(scenarioRows.nth(4)).toHaveText(modeRow("条件符合", "条件未满足", 2));
+  const skippedFifth = `${modeRow("条件符合", "条件未满足", 2)} · 改为预计跳过`;
+  await expect(scenarioRows.nth(3)).toHaveText(
+    "第 4 步 · 旧版 无条件（条件符合） · 新版 输入 2 的选项 1（条件符合） · 记录的条件要求有变化",
+  );
+  await expect(scenarioRows.nth(4)).toHaveText(skippedFifth);
   await expect(scenarioRows.nth(5)).toHaveText("第 6 步 · 新增位置 · 旧版 无此位置 · 新版 输入 1 的选项 2（条件符合）");
   await expect(scenario).not.toContainText(/SECRET-|fictional-artifact-draft|fixture-|scenario-extra|alpha|beta|[a-f0-9]{64}/);
+
+  const firstCounts = countLine(0, 1, 4, 0, 1);
+  await expect(predictionCounts).toHaveText(firstCounts);
+  await changesOnly.press("Space");
+  await expect(scenarioRows).toHaveText([skippedFifth]);
+  await page.evaluate(() => {
+    for (const method of ["write", "writeText"]) {
+      navigator.clipboard[method] = async () => { window.workflowCompatibilityCopies.push(method); };
+    }
+  });
+  const deltaValue = (counts, mode, detail, rows) => [
+    "分支预测差异",
+    "按两版各自的步骤位置比较条件预测。未执行工作流。",
+    "仅显示预测变化",
+    counts,
+    `旧版输入 1 → 新版输入 2 · ${mode}`,
+    `旧版输入 2 → 新版输入 1 · ${detail}`,
+    ...rows,
+  ].join("\n");
+  await deltaToggle.press("Enter");
+  const initialDelta = deltaValue(firstCounts, "选项 1", "选项 2", [skippedFifth]);
+  await expect(deltaText).toHaveValue(initialDelta);
+  await expect(deltaText).toHaveJSProperty("readOnly", true);
+  await page.keyboard.press("Tab");
+  await expect(deltaText).toBeFocused();
+  await deltaText.press("Control+a");
+  assert.equal(await deltaText.evaluate(textarea =>
+    textarea.value.slice(textarea.selectionStart, textarea.selectionEnd),
+  ), initialDelta);
+  await deltaText.press("x");
+  await expect(deltaText).toHaveValue(initialDelta);
+
+  await scenarioInput.selectOption("2");
+  const changedRows = [
+    "第 4 步 · 旧版 无条件（条件符合） · 新版 输入 2 的选项 1（条件未满足） · 改为预计跳过",
+    `${modeRow("条件未满足", "条件符合", 2)} · 改为预计进入`,
+  ];
+  const secondCounts = countLine(1, 1, 3, 0, 1);
+  await expect(scenarioRows).toHaveText(changedRows);
+  await expect(predictionCounts).toHaveText(secondCounts);
+  await expect(deltaText).toHaveValue(deltaValue(secondCounts, "选项 2", "选项 2", changedRows));
+  await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
+  const resetCounts = countLine(0, 0, 3, 2, 1);
+  await expect(scenarioInput).toHaveValue("");
+  await expect(scenarioDetail).toHaveValue("");
+  await expect(changesOnly).toBeChecked();
+  await expect(scenarioRows).toHaveCount(0);
+  await expect(predictionCounts).toHaveText(resetCounts);
+  await expect(deltaText).toHaveValue(deltaValue(resetCounts, "未选择", "未选择", [
+    "当前选择下没有可判定的预测变化。",
+  ]));
+  await expect(oldPicker).toHaveValue("1");
+  await expect(input).toHaveValue("");
+  await expect(next).toHaveValue("");
+  assert.deepEqual(await page.evaluate(() => window.workflowCompatibilityCopies), [comparedSummary]);
 
   await paste(JSON.stringify({ ...reordered, steps: reordered.steps.slice(0, -1) }), next);
   await expect(scenarioRows.nth(4)).toHaveText("第 5 步 · 移除位置 · 旧版 输入 1 的选项 1（待定） · 新版 无此位置");
   await expect(scenarioDetail).toHaveCount(0);
+  await expect(predictionCounts).toHaveText(countLine(0, 0, 4, 0, 0, 1));
+  await expect(changesOnly).not.toBeChecked();
+  await expect(deltaText).toHaveCount(0);
 
   const expectRefusal = async message => {
     await expect(scenario.getByRole("status")).toHaveText(message);
     await expect(scenario.getByRole("combobox")).toHaveCount(0);
     await expect(scenarioRows).toHaveCount(0);
+    await expect(changesOnly).toHaveCount(0);
+    await expect(deltaToggle).toHaveCount(0);
   };
   for (const choices of [["gamma", "beta"], ["beta", "alpha"]]) {
     await paste(JSON.stringify({

@@ -62,8 +62,10 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const status=board.getByRole("region",{name:"总工作验收进度",exact:true});
     const copy=status.getByRole("button",{name:"复制验收摘要",exact:true});
     const refresh=team.getByRole("button",{name:"刷新工作",exact:true});
+    const openLedger=status.getByText("查看验收条目清单",{exact:true});
     await expect(status).toContainText("暂不能复制验收摘要");
     await expect(copy).toHaveCount(0);
+    await expect(openLedger).toHaveCount(0);
     await expect(status.locator(".team-acceptance-receipt")).toHaveCount(0);
     series="valid";
     await refresh.press("Enter");
@@ -80,14 +82,34 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(status).toContainText("fixture private summary only");
 
     const receipt=status.locator(".team-acceptance-receipt");
-    const receiptFeedback=receipt.getByRole("status");
-    const receiptText=receipt.locator("textarea");
+    const receiptFeedback=receipt.locator(":scope > [role=status]");
+    const receiptText=receipt.locator('textarea[aria-label="小队验收摘要文本"]');
     const preview=receipt.getByText("预览验收摘要",{exact:true});
     await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected]);
     await preview.press("Enter");
     await expect(receiptText).toBeVisible();
     await expect(receiptText).toHaveValue(expected);
+    const ledger=openLedger.locator("..");
+    const ledgerCopy=ledger.getByRole("button",{name:"复制条目元数据",exact:true});
+    const ledgerText=ledger.locator('textarea[aria-label="验收条目元数据文本"]');
+    const ledgerHeader="任务 ID\t记录类型\t记录状态";
+    const expectedLedger=[ledgerHeader,"review\tdelivery\treview","blocked\tdelivery\tblocked","accepted\tdelivery\tcompleted"].join("\n");
+    await expect(openLedger).toBeVisible();
+    await expect(ledgerCopy).toHaveCount(0);
+    await expect(ledgerText).toHaveCount(0);
+    await openLedger.press("Enter");
+    await expect(ledgerText).toBeVisible();
+    await expect(ledgerText).toHaveValue(expectedLedger);
+    await ledgerCopy.press("Enter");
+    await expect(ledger.getByRole("status")).toHaveText("已复制验收条目元数据。");
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger]);
+    await page.evaluate(()=>{window.blockTeamClipboard=true;});
+    await ledgerCopy.press("Enter");
+    await expect(ledgerText).toBeFocused();
+    assert.deepEqual(await ledgerText.evaluate(box=>[box.selectionStart,box.selectionEnd]),[0,expectedLedger.length]);
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger]);
+    await page.evaluate(()=>{window.blockTeamClipboard=false;});
     await page.evaluate(()=>{window.holdTeamClipboard=true;});
     await copy.press("Enter");
     await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
@@ -103,10 +125,21 @@ async function checkTeamAcceptanceReceipt(browser,url) {
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     });
     await expect(receiptFeedback).toHaveCount(0);
-    await expect(receipt.locator("details")).toHaveJSProperty("open",false);
+    await expect(preview.locator("..")).toHaveJSProperty("open",false);
+    await expect(ledgerText).toHaveCount(0);
     items[1].state="review";
     await refresh.press("Enter");
     await expect(receiptText).toHaveValue(expected);
+    await openLedger.press("Enter");
+    await expect(ledgerText).toHaveValue(expectedLedger);
+    items[1].workItemId="review-current";
+    const currentLedger=expectedLedger.replace("review\tdelivery\treview","review-current\tdelivery\treview");
+    await refresh.press("Enter");
+    await expect(ledgerText).toHaveCount(0);
+    await openLedger.press("Enter");
+    await expect(ledgerText).toHaveValue(currentLedger);
+    await openLedger.press("Enter");
+    await expect(ledgerText).toHaveCount(0);
 
     const materials=team.getByRole("region",{name:"公共材料阅读",exact:true});
     const indexDetails=materials.getByText("当前产物引用（未检查可达性）",{exact:true});
@@ -128,7 +161,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     const expectedReview="当前报告与所读索引一致的产物引用：1 条\n复核清单勾选：1/4";
     await reviewCopy.press("Enter");
     await expect(checklist.getByRole("status")).toHaveText("已复制复核摘要。");
-    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedReview]);
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger,expectedReview]);
 
     run.revision++;
     await refresh.press("Enter");
@@ -151,7 +184,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(criterion).not.toBeChecked();
     await page.evaluate(()=>{window.releaseTeamClipboard();window.holdTeamClipboard=false;delete window.releaseTeamClipboard;});
     const expectedResetReview="当前报告与所读索引一致的产物引用：1 条\n复核清单勾选：0/4";
-    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies)).toEqual([expected,expectedReview,expectedResetReview]);
+    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies)).toEqual([expected,expectedLedger,expectedReview,expectedResetReview]);
     await expect(checklist.getByRole("status")).toHaveCount(0);
 
     artifacts=[artifactRow(priorArtifact)];
@@ -193,10 +226,20 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await refresh.press("Enter");
     await expect(copy).toHaveCount(0);
     await expect(receipt).toHaveCount(0);
+    await expect(openLedger).toHaveCount(0);
     await expect(status).toContainText("暂不能复制验收摘要");
     series="valid";
+    items[1].workItemId="fixture/private.md";
     await refresh.press("Enter");
     await expect(copy).toBeVisible();
+    await expect(receiptText).toHaveValue(expected);
+    await expect(openLedger).toHaveCount(0);
+    await expect(ledgerText).toHaveCount(0);
+    items[1].workItemId="review-current";
+    await refresh.press("Enter");
+    await expect(openLedger).toBeVisible();
+    await openLedger.press("Enter");
+    await expect(ledgerText).toHaveValue(currentLedger);
     await page.evaluate(()=>{window.blockTeamClipboard=false;window.holdTeamClipboard=true;});
     await copy.press("Enter");
     await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
@@ -205,11 +248,14 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(status).toContainText("无法确认最新验收进度");
     await expect(copy).toHaveCount(0);
     await expect(box).toHaveCount(0);
+    await expect(openLedger).toHaveCount(0);
+    await expect(ledgerCopy).toHaveCount(0);
+    await expect(ledgerText).toHaveCount(0);
     await page.evaluate(()=>{window.releaseTeamClipboard();window.holdTeamClipboard=false;});
-    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies.length)).toBe(4);
+    await expect.poll(()=>page.evaluate(()=>window.teamReceiptCopies.length)).toBe(5);
     await expect(status).not.toContainText("已复制小队验收摘要");
     await expect(box).toHaveCount(0);
-    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedReview,expectedResetReview,expected]);
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger,expectedReview,expectedResetReview,expected]);
 
     series="valid";
     artifacts=[artifactRow(currentArtifact)];
@@ -262,6 +308,10 @@ async function checkTeamAcceptanceReceipt(browser,url) {
       "受阻：0（交付任务 0，独立复验任务 0，类型未确认 0）",
       "等待、就绪或进行中：0","总工作验收记录：未记录",
     ].join("\n"));
+    await expect(ledgerText).toHaveCount(0);
+    await openLedger.press("Enter");
+    await expect(receipt.getByText("当前没有符合条件的任务。",{exact:true})).toBeVisible();
+    await expect(ledgerCopy).toHaveCount(0);
     wrongIndexRun=true;
     await openMaterials.press("Enter");
     await expect(materials.getByRole("alert")).toContainText("后台未返回本工作的材料索引");
@@ -308,12 +358,25 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     ].join("\n");
     await refresh.press("Enter");
     await expect(receiptText).toHaveValue(expectedMixed);
+    await expect(ledgerText).toHaveCount(0);
+    await openLedger.press("Enter");
+    await expect(ledgerText).toHaveValue([
+      ledgerHeader,
+      "review-current\tdelivery\treview",
+      "verification-review\tverification\treview",
+      "unknown-kind\tunknown\treview",
+      "blocked\tdelivery\tblocked",
+      "verification-blocked\tverification\tblocked",
+      "accepted\tdelivery\tcompleted",
+      "verification-completed\tverification\tcompleted",
+      "legacy-kind\tunknown\tcompleted",
+    ].join("\n"));
     await preview.press("Enter");
     await expect(receiptText).toBeVisible();
     await copy.press("Enter");
     await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[
-      expected,expectedReview,expectedResetReview,expected,expectedMixed,
+      expected,expectedLedger,expectedReview,expectedResetReview,expected,expectedMixed,
     ]);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);

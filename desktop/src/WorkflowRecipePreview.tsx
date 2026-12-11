@@ -329,9 +329,20 @@ function displayOption(option: number | undefined) {
   return option === undefined ? "未选择" : `选项 ${option}`;
 }
 
+const scenarioChangeLabels = {
+  run: "改为预计进入",
+  skip: "改为预计跳过",
+  unchanged: "预测未变",
+  unknown: "预测待定",
+  added: "新增位置",
+  removed: "移除位置",
+};
+
 function ScenarioComparison({ before, after }: { before: Preview; after: Preview }) {
   const [alignment, setAlignment] = useState<Awaited<ReturnType<typeof alignWorkflowRecipeScenarioInputs>>>();
   const [selected, setSelected] = useState<Selection>({});
+  const [changesOnly, setChangesOnly] = useState(false);
+  const [showDeltaText, setShowDeltaText] = useState(false);
   useEffect(() => {
     let active = true;
     void alignWorkflowRecipeScenarioInputs(before, after).then(result => {
@@ -354,14 +365,49 @@ function ScenarioComparison({ before, after }: { before: Preview; after: Preview
   const nextSelected: Selection = Object.fromEntries(
     alignment.inputs.map(input => [input.after, selected[input.before]]),
   );
+  const nextInputPositions = new Map(alignment.inputs.map(input => [input.before, input.after] as const));
   function branch(condition: Preview["stepConditions"][number] | undefined, choices: Selection) {
-    if (condition === undefined) return "无此位置";
+    if (condition === undefined) return undefined;
+    const status = rehearsalStatus(condition, choices);
     const requirement = condition ? displayCondition(condition) : "无条件";
-    return `${requirement}（${branchLabels[rehearsalStatus(condition, choices)]}）`;
+    return { status, text: `${requirement}（${branchLabels[status]}）` };
   }
 
+  const counts = { run: 0, skip: 0, unchanged: 0, unknown: 0, added: 0, removed: 0 };
+  const rows = Array.from({ length: Math.max(before.stepCount, after.stepCount) }, (_, index) => {
+    const position = index + 1;
+    const oldCondition = before.stepConditions[index];
+    const newCondition = after.stepConditions[index];
+    const oldBranch = branch(oldCondition, selected);
+    const newBranch = branch(newCondition, nextSelected);
+    let change: keyof typeof counts;
+    if (!oldBranch) change = "added";
+    else if (!newBranch) change = "removed";
+    else if (oldBranch.status === "unknown" || newBranch.status === "unknown") change = "unknown";
+    else if (oldBranch.status === newBranch.status) change = "unchanged";
+    else change = newBranch.status === "matches" ? "run" : "skip";
+    counts[change]++;
+
+    const changed = change === "run" || change === "skip";
+    const structural = change === "added" || change === "removed" ? ` · ${scenarioChangeLabels[change]}` : "";
+    const text = [
+      `${displaySource(position)}${structural}`,
+      `旧版 ${oldBranch?.text ?? "无此位置"}`,
+      `新版 ${newBranch?.text ?? "无此位置"}`,
+    ];
+    if (changed) text.push(scenarioChangeLabels[change]);
+    const requirementChanged = (oldCondition ? nextInputPositions.get(oldCondition.input) : undefined) !== newCondition?.input ||
+      oldCondition?.option !== newCondition?.option;
+    if (change === "unchanged" && requirementChanged) text.push("记录的条件要求有变化");
+    return { position, changed, text: text.join(" · ") };
+  });
+  const countsText = (Object.keys(counts) as (keyof typeof counts)[])
+    .map(change => `${scenarioChangeLabels[change]} ${counts[change]}`).join(" · ");
+  const visibleRows = changesOnly ? rows.filter(row => row.changed) : rows;
+  const noChanges = "当前选择下没有可判定的预测变化。";
+  const predictionNote = "按两版各自的步骤位置比较条件预测。未执行工作流。";
   return <>
-    <p>按两版各自的步骤位置对比分支条件。未执行工作流。</p>
+    <p>{predictionNote}</p>
     {alignment.inputs.map(input => <div key={input.before}>
       <label>
         {`旧版输入 ${input.before} → 新版输入 ${input.after}`}
@@ -379,16 +425,32 @@ function ScenarioComparison({ before, after }: { before: Preview; after: Preview
       </label>
     </div>)}
     <button className="btn small" type="button" onClick={() => setSelected({})}>清空情景选择</button>
+    <label>
+      <input type="checkbox" checked={changesOnly}
+        onChange={event => setChangesOnly(event.currentTarget.checked)} />
+      仅显示预测变化
+    </label>
+    <p role="status" aria-label="分支预测统计">{countsText}</p>
+    {visibleRows.length === 0 && <p>{noChanges}</p>}
     <ul aria-label="分支位置比较" aria-live="polite">
-      {Array.from({ length: Math.max(before.stepCount, after.stepCount) }, (_, index) => {
-        const oldCondition = before.stepConditions[index];
-        const newCondition = after.stepConditions[index];
-        const change = oldCondition === undefined ? " · 新增位置" : newCondition === undefined ? " · 移除位置" : "";
-        return <li key={index}>
-          {`${displaySource(index + 1)}${change} · 旧版 ${branch(oldCondition, selected)} · 新版 ${branch(newCondition, nextSelected)}`}
-        </li>;
-      })}
+      {visibleRows.map(({ position, text }) => <li key={position}>{text}</li>)}
     </ul>
+    <details onToggle={event => setShowDeltaText(event.currentTarget.open)}>
+      <summary>查看分支预测差异文本</summary>
+      {showDeltaText && <label>分支预测差异（只读）<textarea rows={6} readOnly spellCheck={false}
+        style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }}
+        value={[
+          "分支预测差异",
+          predictionNote,
+          changesOnly ? "仅显示预测变化" : "全部位置",
+          countsText,
+          ...alignment.inputs.map(input =>
+            `旧版输入 ${input.before} → 新版输入 ${input.after} · ${displayOption(selected[input.before])}`,
+          ),
+          ...(visibleRows.length ? visibleRows.map(row => row.text) : [noChanges]),
+        ].join("\n")} />
+      </label>}
+    </details>
   </>;
 }
 
