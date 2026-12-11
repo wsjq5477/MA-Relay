@@ -608,13 +608,14 @@ async function checkWorkflowRecipePreview(browser,url){
   const missingChoices = newRehearsal.locator("div[aria-live]");
   const branchSteps = newRehearsal.getByRole("listitem");
   const detailPicker = newRehearsal.getByRole("combobox", { name: "输入 3", exact: true });
-  await expect(missingChoices).toHaveText("请为输入 1、输入 3 选择选项，以判断待定分支。");
+  const allMissingChoices = "请选择输入 1（第 6、7 步）、输入 3（第 5 步）的选项。";
+  await expect(missingChoices).toHaveText(allMissingChoices);
   await expect(branchSteps).toHaveText([
     "第 1 步 · 条件符合", "第 2 步 · 条件符合", "第 3 步 · 条件符合", "第 4 步 · 条件符合",
     "第 5 步 · 待定", "第 6 步 · 待定", "第 7 步 · 待定",
   ]);
   await newPicker.selectOption("1");
-  await expect(missingChoices).toHaveText("请为输入 3 选择选项，以判断待定分支。");
+  await expect(missingChoices).toHaveText("请选择输入 3（第 5 步）的选项。");
   await expect(branchSteps.nth(4)).toHaveText("第 5 步 · 待定");
   await expect(branchSteps.nth(5)).toHaveText("第 6 步 · 条件符合");
   await expect(branchSteps.nth(6)).toHaveText("第 7 步 · 条件未满足");
@@ -622,7 +623,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(branchSteps.nth(4)).toHaveText("第 5 步 · 条件符合");
   await expect(missingChoices).toBeEmpty();
   await newPicker.selectOption("");
-  await expect(missingChoices).toHaveText("请为输入 1 选择选项，以判断待定分支。");
+  await expect(missingChoices).toHaveText("请选择输入 1（第 6、7 步）的选项。");
   await expect(branchSteps.nth(4)).toHaveText("第 5 步 · 条件符合");
   await expect(branchSteps.nth(5)).toHaveText("第 6 步 · 待定");
   await expect(branchSteps.nth(6)).toHaveText("第 7 步 · 待定");
@@ -645,6 +646,21 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(branchSteps).toHaveText([
     "第 5 步 · 条件符合", "第 6 步 · 条件未满足", "第 7 步 · 条件符合",
   ]);
+  const resetChoices = newRehearsal.getByRole("button", { name: "清空新版预演选择", exact: true });
+  await unusedPicker.focus();
+  await page.keyboard.press("Tab");
+  await expect(resetChoices).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(resetChoices).toBeFocused();
+  await expect(decisionsOnly).toBeChecked();
+  await expect(newPicker).toHaveValue("");
+  await expect(detailPicker).toHaveValue("");
+  await expect(unusedPicker).toHaveValue("");
+  await expect(missingChoices).toHaveText(allMissingChoices);
+  await expect(branchSteps).toHaveText(["第 5 步 · 待定", "第 6 步 · 待定", "第 7 步 · 待定"]);
+  await expect(oldPicker).toHaveValue("1");
+  await expect(difference).toHaveText("3 个步骤位置有差异。");
+  await newPicker.selectOption("2");
   await expect(oldOnly.getByRole("listitem")).toHaveCount(5);
   assert.ok(await newRehearsal.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   await decisionsOnly.press("Space");

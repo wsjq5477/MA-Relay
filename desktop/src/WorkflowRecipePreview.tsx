@@ -269,17 +269,21 @@ function ArtifactContinuity({ side, preview, selected }: { side: Side; preview: 
 function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview }) {
   const [selected, setSelected] = useState<Selection>({});
   const [decisionsOnly, setDecisionsOnly] = useState(false);
-  const missingInputs = [...new Set(
-    preview.stepConditions.flatMap(condition =>
-      condition && selected[condition.input] === undefined ? [condition.input] : [],
-    ),
-  )].sort((left, right) => left - right);
+  const missingInputs = new Map<number, number[]>();
+  preview.stepConditions.forEach((condition, index) => {
+    if (!condition || selected[condition.input] !== undefined) return;
+    const steps = missingInputs.get(condition.input) ?? [];
+    steps.push(index + 1);
+    missingInputs.set(condition.input, steps);
+  });
 
   return <details><summary>预演条件分支</summary><section aria-label={`${side}条件预演`}>
 
     <p>分支决策按所选选项判断。</p>
-    <div aria-live="polite">{missingInputs.length > 0 &&
-      `请为${missingInputs.map(input => `输入 ${input}`).join("、")} 选择选项，以判断待定分支。`
+    <div aria-live="polite">{missingInputs.size > 0 &&
+      `请选择${[...missingInputs]
+        .sort(([left], [right]) => left - right)
+        .map(([input, steps]) => `输入 ${input}（第 ${steps.join("、")} 步）`).join("、")}的选项。`
     }</div>
     {preview.inputChoiceCounts.map((count, index) => {
       if (count === 0) return null;
@@ -301,6 +305,9 @@ function ConditionRehearsal({ side, preview }: { side: Side; preview: Preview })
         </label>
       </div>;
     })}
+    <button className="btn small" type="button" onClick={() => setSelected({})}>
+      {`清空${side}预演选择`}
+    </button>
     <label>
       <input type="checkbox" checked={decisionsOnly}
         onChange={event => setDecisionsOnly(event.currentTarget.checked)} />

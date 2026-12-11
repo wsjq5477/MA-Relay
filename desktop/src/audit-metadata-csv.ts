@@ -1,7 +1,8 @@
 import { formatUtcTimestamp } from "./UtcTimestamp";
 import type { Task } from "./types";
 
-const columns = ["task_id", "request_id", "execution_id", "conversation_id", "status", "updated_at_utc"];
+const identifierColumns = ["task_id", "request_id", "execution_id", "conversation_id"];
+const statusColumns = ["status", "updated_at_utc"];
 const statuses = new Set(["queued", "accepted", "running", "succeeded", "failed", "cancelled", "unknown"]);
 const rowMax = 50_000;
 const totalMax = 16 * 1024 * 1024;
@@ -18,16 +19,20 @@ function cell(value: string) {
   return "\"" + value.replaceAll("\"", "\"\"") + "\"";
 }
 
-export function downloadExecutionAuditCsv(tasks: readonly ExportFields[]) {
+export function downloadExecutionAuditCsv(tasks: readonly ExportFields[], format: "full" | "status-only" = "full") {
   if (!tasks.length || tasks.length > rowMax) return false;
+  const statusOnly = format === "status-only";
   try {
-    const header = columns.join(",") + "\r\n";
+    const header = (statusOnly ? statusColumns : [...identifierColumns, ...statusColumns]).join(",") + "\r\n";
     const parts = [header];
     const encoder = new TextEncoder();
     let size = header.length;
     for (const task of tasks) {
-      const line = [id(task.taskId), id(task.requestId), id(task.executionId), id(task.conversationId),
-        statuses.has(task.status) ? task.status : "", formatUtcTimestamp(task.updatedAt) ?? ""].map(cell).join(",") + "\r\n";
+      const fields = [statuses.has(task.status) ? task.status : "", formatUtcTimestamp(task.updatedAt) ?? ""];
+      if (!statusOnly) {
+        fields.unshift(id(task.taskId), id(task.requestId), id(task.executionId), id(task.conversationId));
+      }
+      const line = fields.map(cell).join(",") + "\r\n";
       size += encoder.encode(line).byteLength;
       if (size > totalMax) return false;
       parts.push(line);
@@ -37,7 +42,7 @@ export function downloadExecutionAuditCsv(tasks: readonly ExportFields[]) {
       const anchor = document.createElement("a");
       anchor.hidden = true;
       anchor.href = url;
-      anchor.download = "ma-relay-execution-audit.csv";
+      anchor.download = statusOnly ? "ma-relay-execution-audit-status-only.csv" : "ma-relay-execution-audit.csv";
       document.body.appendChild(anchor);
       try { anchor.click(); } finally { anchor.remove(); }
       return true;

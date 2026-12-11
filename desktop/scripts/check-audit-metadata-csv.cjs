@@ -32,14 +32,16 @@ async function checkAuditMetadataCsv(browser,url){
   await page.goto(url);
   await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).press("Enter");
   const audit=page.locator(".execution-audit");
+  const exportFormat=audit.getByRole("combobox",{name:"CSV 内容",exact:true});
   const exportButton=audit.getByRole("button",{name:"导出任务元数据 CSV",exact:true});
   await audit.locator(".machine-tabs").getByRole("button",{name:machine.name,exact:true}).click();
   await audit.getByRole("searchbox",{name:"搜索任务"}).fill("发布批次");
   await audit.getByRole("button",{name:/^已完成/}).click();
   await expect(audit.getByRole("list",{name:"原任务列表"}).getByRole("button")).toHaveCount(50);
+  await expect(exportFormat).toHaveValue("full");
   assert.deepEqual(downloads,[]);
   if(process.env.AGENTBRIDGE_AUDIT_CSV_PROOF){ for(const width of [390,1024]){await page.setViewportSize({width,height:850});await page.screenshot({path:process.env.AGENTBRIDGE_AUDIT_CSV_PROOF+"-"+width+".png"});}await page.setViewportSize({width:390,height:850}); }
-  const [file]=await Promise.all([page.waitForEvent("download"),exportButton.click()]);
+  const [file]=await Promise.all([page.waitForEvent("download"),exportButton.press("Enter")]);
   assert.equal(file.suggestedFilename(),"ma-relay-execution-audit.csv");
   const csv=await fs.readFile(await file.path(),"utf8");
   const lines=csv.split("\r\n");
@@ -56,10 +58,23 @@ async function checkAuditMetadataCsv(browser,url){
   assert.deepEqual(exportedTaskIds.sort(),matchingTaskIds);
   assert.ok(lines.some(line=>line.startsWith('"task-1",')&&line.endsWith(',""')));
   for(const value of ["禁止导出私密内容","敏感设备","invalid-time","wrong-status","not-in-machine-scope",directory])assert.ok(!csv.includes(value),value);
+  await exportFormat.press("End");
+  await expect(exportFormat).toHaveValue("status-only");
+  await expect(audit.getByText("已生成 55 条任务的 CSV。")).toHaveCount(0);
+  await exportFormat.press("Home");
+  await exportFormat.press("End");
+  await page.keyboard.press("Tab");
+  await expect(exportButton).toBeFocused();
+  const [sharedFile]=await Promise.all([page.waitForEvent("download"),page.keyboard.press("Enter")]);
+  assert.equal(sharedFile.suggestedFilename(),"ma-relay-execution-audit-status-only.csv");
+  assert.equal(new URL(sharedFile.url()).protocol,"blob:");
+  const sharedCsv=await fs.readFile(await sharedFile.path(),"utf8");
+  const statusLines=lines.slice(1,-1).map(line=>line.match(/"succeeded","[^"]*"$/)[0]);
+  assert.equal(sharedCsv,["status,updated_at_utc",...statusLines,""].join("\r\n"));
   outage=true;
   await expect(exportButton).toBeDisabled();
   await expect(audit.getByText("当前快照未验证，恢复连接后才能导出。")).toBeVisible();
-  assert.equal(downloads.length,1);
+  assert.equal(downloads.length,2);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

@@ -322,6 +322,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
   const locatorOn = canUseBookmarks && locator.directory === directory && locator.open;
   const scopeControl = useRef<HTMLDivElement>(null);
   const compareToggle = useRef<HTMLButtonElement>(null);
+  const exportFormat = useRef<HTMLSelectElement>(null);
   const [downloadNotice, setDownloadNotice] = useState("");
   const exportScope = JSON.stringify([auditControls?.compareScope, search, filter, range]);
   const [downloadScope, setDownloadScope] = useState("");
@@ -390,14 +391,19 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
           )}
         </div>
         {auditControls?.exportCurrent !== undefined && <div className="audit-metadata-download">
+          <label>CSV 内容 <select ref={exportFormat} defaultValue="full" onChange={() => setDownloadScope("")}>
+            <option value="full">完整元数据（含任务／请求／执行／会话 ID）</option>
+            <option value="status-only">分享版（仅状态和更新时间）</option>
+          </select></label>
           <button className="btn small" type="button" disabled={!auditControls.exportCurrent || filtered.length === 0}
             onClick={() => {
-              if (!auditControls.exportCurrent || !filtered.length) return;
+              const format = exportFormat.current?.value;
+              if (!auditControls.exportCurrent || !filtered.length || (format !== "full" && format !== "status-only")) return;
               setDownloadScope(exportScope);
-              const saved = downloadExecutionAuditCsv(filtered.map(row => row.task));
+              const saved = downloadExecutionAuditCsv(filtered.map(row => row.task), format);
               setDownloadNotice(saved ? `已生成 ${filtered.length} 条任务的 CSV。` : "未生成 CSV，请缩小筛选范围后重试。");
             }}>导出任务元数据 CSV</button>
-          <span className="workspace-meta">{!auditControls.exportCurrent ? "当前快照未验证，恢复连接后才能导出。" : "仅含任务 ID、状态和更新时间，不含任务内容。"}</span>
+          <span className="workspace-meta">{!auditControls.exportCurrent ? "当前快照未验证，恢复连接后才能导出。" : "本机下载当前筛选结果，时间为 UTC。"}</span>
           {auditControls.exportCurrent && downloadScope === exportScope && <span className="workspace-meta" role="status">{downloadNotice}</span>}
         </div>}
       </div>

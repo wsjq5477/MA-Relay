@@ -51,7 +51,6 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const saved = stored?.text ?? "";
   const [text, setText] = useState(saved);
   const [conflict, setConflict] = useState<DraftSnapshot | null>(null);
-  const recoverable = conflict?.text ?? saved;
   const [notice, setNotice] = useState("");
   const id = useId();
   const statusId = `${id}-status`;
@@ -95,7 +94,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
     <label htmlFor={id}>本机交接备注</label>
     <textarea id={id} aria-describedby={statusId} value={text} rows={4} maxLength={limit} readOnly={!writable}
       onChange={event => { setText(event.currentTarget.value); setNotice(""); }} />
-    {review && text === deferredText && <p>
+    {!conflict && review && text === deferredText && <p>
       {`按句或行核对：匹配 ${review.matched} 段，移除 ${review.removed} 段，新增 ${review.added} 段。`}
       {review.removed === 0 && review.added === 0 && "分段内容一致。"}
     </p>}
@@ -107,11 +106,23 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       <button type="button" className="btn small" onClick={() => resolveConflict(false)}>保留当前编辑</button>
       <button type="button" className="btn small" onClick={() => resolveConflict(true)}>载入并替换当前编辑</button>
     </div>}
-    {writable && recoverable.length > 0 && <details>
+    {writable && (conflict ? <details key="conflict">
+      <summary>比较当前编辑和检测到的草稿</summary>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 14rem), 1fr))", gap: "0.5rem" }}>
+        <label>
+          当前编辑
+          <textarea value={text} rows={4} readOnly style={{ width: "100%", boxSizing: "border-box" }} />
+        </label>
+        <label>
+          检测到的已保存备注
+          <textarea value={conflict.text} rows={4} readOnly style={{ width: "100%", boxSizing: "border-box" }} />
+        </label>
+      </div>
+    </details> : saved.length > 0 && <details key="saved">
       <summary>查看并手动复制已保存的备注</summary>
       <label htmlFor={`${id}-saved`}>已保存的交接备注</label>
-      <textarea id={`${id}-saved`} value={recoverable} rows={4} readOnly />
-    </details>}
+      <textarea id={`${id}-saved`} value={saved} rows={4} readOnly />
+    </details>)}
     <p id={statusId} role="status">{!stored ? "无法安全读取草稿，原有数据未改动。"
       : !verified ? "当前小队工作无法核验，草稿暂时只读。"
       : conflict ? "本机草稿已发生变化。请选择保留当前编辑或载入检测到的草稿。"
