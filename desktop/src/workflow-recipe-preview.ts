@@ -6,6 +6,13 @@ type DataflowRole = (typeof dataflowRoles)[number];
 type StepCondition = { input: number; option: number };
 type RoleUsage = { position: number; binding: "invoker" | "team"; unconditionalSteps: number; conditionalSteps: number };
 
+type StepRoleSummary = { position: number; rolePosition: number; binding: RoleUsage["binding"] };
+type StepRole = { roleId: string; display: StepRoleSummary };
+const stepRoleProjections = new WeakMap<object, {
+  recipeId: string;
+  steps: ReadonlyMap<string, StepRole>;
+}>();
+
 const starterArtifact = {
   id: "collect", name: "整理示例条目", role: "author",
   prompt: "汇总虚构条目，形成供核对的材料。", output: "artifact",
@@ -177,6 +184,7 @@ export function previewWorkflowRecipe(paste: string) {
   ]);
   requireValid(steps.length > 0);
 
+  const stepRoles = new Map<string, StepRole>();
   const earlier = new Map<string, { role: string; output: Output | undefined; position: number }>();
   const dataflowEdges: { from: number; to: number; role: DataflowRole }[] = [];
   const outputs = new Set<Output>();
@@ -237,6 +245,10 @@ export function previewWorkflowRecipe(paste: string) {
       condition: condition !== null,
       exclusive: exclusiveInput !== null,
     });
+    stepRoles.set(key, {
+      roleId: role,
+      display: { position, rolePosition: usage.position, binding: usage.binding },
+    });
     earlier.set(key, { role, output, position });
     if (output !== undefined) outputs.add(output);
   }
@@ -254,11 +266,29 @@ export function previewWorkflowRecipe(paste: string) {
     stepShapes,
     dataflowEdges,
   };
+  stepRoleProjections.set(preview, { recipeId, steps: stepRoles });
   choiceProjections.set(preview, projectChoices(recipeId, inputs));
   return preview;
 }
 
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
+
+export function compareWorkflowRecipeRoles(before: Preview, after: Preview) {
+  const old = stepRoleProjections.get(before);
+  const next = stepRoleProjections.get(after);
+  if (!old || !next) return { kind: "unavailable" } as const;
+  if (old.recipeId !== next.recipeId) return { kind: "different-definition" } as const;
+
+  const changes: { kind: "assignment" | "binding"; before: StepRoleSummary; after: StepRoleSummary }[] = [];
+  for (const [id, previous] of old.steps) {
+    const current = next.steps.get(id);
+    if (!current) continue;
+    const kind = previous.roleId !== current.roleId ? "assignment"
+      : previous.display.binding !== current.display.binding ? "binding" : undefined;
+    if (kind) changes.push({ kind, before: { ...previous.display }, after: { ...current.display } });
+  }
+  return { kind: "compared", changes } as const;
+}
 
 type ChoiceInput = { ordinal: number; count: number };
 type ChoiceProjection = {

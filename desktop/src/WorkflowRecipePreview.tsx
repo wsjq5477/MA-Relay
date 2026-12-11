@@ -5,6 +5,7 @@ import {
   alignWorkflowRecipeScenarioInputs,
   compareWorkflowRecipeChoices,
   compareWorkflowRecipeDataflow,
+  compareWorkflowRecipeRoles,
   workflowRecipeStarterJson,
   WorkflowRecipeValidationError,
   type WorkflowRecipeInvalidReason,
@@ -46,6 +47,24 @@ function ChoiceComparison({ before, after }: { before: Preview; after: Preview }
     {changes.length > 0 && <ul aria-label="选项列表差异">
       {changes.map(({ before, after }) => <li key={before ? `old-${before.ordinal}` : `new-${after?.ordinal}`}>
         {`${!before?.count ? "新增选项列表" : !after?.count ? "移除选项列表" : "选项列表有变化"} · ${displayInput(before)} → ${displayInput(after)}`}
+      </li>)}
+    </ul>}
+  </>;
+}
+
+function RoleComparison({ before, after }: { before: Preview; after: Preview }) {
+  const comparison = compareWorkflowRecipeRoles(before, after);
+  const changes = comparison.kind === "compared" ? comparison.changes : [];
+  return <>
+    <p role="status" aria-label="步骤角色比较">{comparison.kind === "different-definition"
+      ? "工作流定义标识不同，无法比较步骤角色。"
+      : comparison.kind === "unavailable" ? "无法比较步骤角色。"
+      : changes.length ? `${changes.length} 个步骤的角色有差异。` : "未发现匹配步骤的角色差异。"}</p>
+    {changes.length > 0 && <ul aria-label="步骤角色差异">
+      {changes.map(({ kind, before, after }) => <li key={before.position}>
+        {`旧版第 ${before.position} 步 → 新版第 ${after.position} 步 · ` +
+          `${kind === "assignment" ? "角色改派" : "同一角色的绑定变化"} · ` +
+          `旧版角色 ${before.rolePosition}（${bindingNames[before.binding]}） → 新版角色 ${after.rolePosition}（${bindingNames[after.binding]}）`}
       </li>)}
     </ul>}
   </>;
@@ -741,6 +760,7 @@ export default function WorkflowRecipePreview() {
       {!!diff?.length && <ul aria-label="步骤位置差异">
         {diff.map(change => <li key={change}>{change}</li>)}
       </ul>}
+      {old && next && <RoleComparison before={old} after={next} />}
       {old && next && <ChoiceComparison
         key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next}
       />}

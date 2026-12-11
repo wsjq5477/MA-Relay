@@ -10,6 +10,7 @@ async function checkAuditBookmarks(browser,url) {
  const one=task(a,701),two=task(b,702),replacement={...one,requestId:"req-799",executionId:"execution-799",message:"不要打开替代任务"};
  const dir1="E:\\Synthetic-Audit-Bookmark-1", dir2="E:\\Synthetic-Audit-Bookmark-2";
  let directory=dir1,outage=false,replace=false,ambiguous=false,badReply=false,snapshotTasks=null,historical=false;
+ let holdFinalTaskReply,releaseFinalTaskReply;
  const calls=[],external=[],errors=[];
  try{
   page.on("pageerror",error=>errors.push(error.message));
@@ -29,6 +30,12 @@ async function checkAuditBookmarks(browser,url) {
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
    if(method==="ipc"&&params.op==="task"){
     calls.push({machineId:params.machineId,taskId:params.taskId});
+    if(holdFinalTaskReply&&params.machineId===a.machineId&&params.taskId===one.taskId){
+     const reply=holdFinalTaskReply;
+     holdFinalTaskReply=null;
+     await reply;
+     return route.abort("aborted");
+    }
     if(params.machineId===a.machineId)result=badReply?replacement:one;
     if(params.machineId===b.machineId)result=two;
    }
@@ -219,27 +226,39 @@ async function checkAuditBookmarks(browser,url) {
   await expect(drawer).toBeHidden();
   assert.ok(await library.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(await page.evaluate(k=>localStorage.getItem(k),storageKey),stored);
-  assert.equal(calls.length,readsBeforeSearch);
   await search.fill(label);
+  await expect(saved).toBeEnabled();
+  assert.equal(calls.length,readsBeforeSearch);
+  // Keep the approved read in flight until the outgoing document unloads.
+  holdFinalTaskReply=new Promise(resolve=>{releaseFinalTaskReply=resolve;});
   await saved.press("Enter");
-  await expect(drawer.getByText(one.message,{exact:true})).toBeVisible();
-  await expect.poll(()=>calls.length).toBeGreaterThan(readsBeforeSearch);
-  assert.ok(calls.slice(readsBeforeSearch).every(call=>call.machineId===a.machineId&&call.taskId===one.taskId));
-  const readsBeforeDirectoryChange=calls.length;
+  await expect(drawer).toBeVisible();
+  await expect.poll(()=>calls.slice(readsBeforeSearch)).toEqual([{machineId:a.machineId,taskId:one.taskId}]);
+  const readsAfterOpen=readsBeforeSearch+1;
   directory=dir2;
-  await page.reload();
+  await page.reload({waitUntil:"commit"});
+  releaseFinalTaskReply();
   await enter();
+  await expect(library.getByText("尚未收藏。可在下方任务列表中收藏已核对的记录。",{exact:true})).toBeVisible();
   await expect(search).toHaveCount(0);
   await expect(library.getByRole("button",{name:/^打开收藏：/})).toHaveCount(0);
+  await expect(drawer).toBeHidden();
+  assert.equal(calls.length,readsAfterOpen,"Reload in the other directory issued a task read");
   directory=dir1;
   await page.reload();
   await enter();
   await expect(statusFilter).toHaveValue("all");
   await expect(search).toHaveValue("");
   await expect(count).toHaveText("显示 30 / 30 条收藏");
-  assert.equal(calls.length,readsBeforeDirectoryChange);
+  await expect(saved).toBeEnabled();
+  await expect(drawer).toBeHidden();
+  assert.equal(calls.length,readsAfterOpen,"Reload in the original directory issued a task read");
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
- }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
+ }finally{
+  releaseFinalTaskReply?.();
+  await page.unrouteAll({behavior:"wait"});
+  await page.close();
+ }
 }
 module.exports={checkAuditBookmarks};

@@ -1202,6 +1202,59 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste(JSON.stringify(choiceRecipe), next);
   await expect(choiceStatus).toHaveText("无法比较选项列表。");
   await expect(choiceChanges).toHaveCount(0);
+
+  const roleStatus = box.getByRole("status", { name: "步骤角色比较", exact: true });
+  const roleChanges = box.getByRole("list", { name: "步骤角色差异", exact: true });
+  const roleStep = (id, role) => ({
+    id: `role-diff-${id}`, role, name: "SECRET-STEP", prompt: "SECRET-PROMPT", output: "text",
+  });
+  const roleRecipe = {
+    ...draft, id: "role-diff-recipe", name: "SECRET-RECIPE",
+    roles: [
+      { id: "role-diff-author", name: "SECRET-AUTHOR", binding: "invoker" },
+      { id: "role-diff-reviewer", name: "SECRET-REVIEWER", binding: "invoker" },
+      { id: "role-diff-runner", name: "SECRET-RUNNER", binding: "team" },
+    ],
+    steps: [
+      roleStep("assigned", "role-diff-author"),
+      roleStep("retired", "role-diff-author"),
+      roleStep("rebound", "role-diff-runner"),
+    ],
+  };
+  const [assigned, retired, rebound] = roleRecipe.steps;
+  const [author, reviewer, runner] = roleRecipe.roles;
+  await paste(JSON.stringify(roleRecipe));
+  await paste(JSON.stringify({
+    ...roleRecipe, version: "2.0.0",
+    roles: [runner, author, reviewer].map(role => ({ ...role, name: "SECRET-RENAMED" })),
+    steps: [rebound, assigned, retired],
+  }), next);
+  await expect(roleStatus).toHaveText("未发现匹配步骤的角色差异。");
+  await expect(roleChanges).toHaveCount(0);
+
+  const changedRoles = {
+    ...roleRecipe, version: "2.0.0",
+    roles: [{ ...runner, binding: "invoker" }, author, reviewer],
+    steps: [
+      rebound,
+      roleStep("added", reviewer.id),
+      { ...assigned, role: reviewer.id },
+    ],
+  };
+  await paste(JSON.stringify(changedRoles), next);
+  await expect(roleStatus).toHaveText("2 个步骤的角色有差异。");
+  await expect(roleChanges.getByRole("listitem")).toHaveText([
+    "旧版第 1 步 → 新版第 3 步 · 角色改派 · 旧版角色 1（调用方） → 新版角色 3（调用方）",
+    "旧版第 3 步 → 新版第 1 步 · 同一角色的绑定变化 · 旧版角色 3（小队） → 新版角色 1（调用方）",
+  ]);
+  await expect(box).not.toContainText(/SECRET-|role-diff-/);
+
+  await paste(JSON.stringify({ ...changedRoles, id: "role-diff-unrelated" }), next);
+  await expect(roleStatus).toHaveText("工作流定义标识不同，无法比较步骤角色。");
+  await expect(roleChanges).toHaveCount(0);
+  await paste("not-json", next);
+  await expect(roleStatus).toHaveCount(0);
+  await expect(roleChanges).toHaveCount(0);
  });
 }
 async function checkWorkflowFilePreview(browser,url) {
