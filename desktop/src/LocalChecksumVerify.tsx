@@ -1,6 +1,8 @@
 import { useId, useRef, useState } from 'react';
 
 const maxBytes = 128 * 1024 * 1024;
+const maxBatchFiles = 8;
+const batchSelectionHint = `请选择 2–${maxBatchFiles} 个清单中的文件，总计不超过 128 MiB。`;
 const maxExpectedLength = 512;
 const maxManifestLength = 8192;
 const maxManifestEntries = 32;
@@ -38,6 +40,20 @@ function parseManifest(text: string): { entries?: Map<string, string>; error?: s
   return { entries };
 }
 
+function batchSelectionError(files: File[], entries: Map<string, string>) {
+  if (files.length < 2 || files.length > maxBatchFiles) return batchSelectionHint;
+  const names = new Set<string>();
+  let total = 0;
+  for (const selectedFile of files) {
+    if (names.has(selectedFile.name)) return '未核对：批量选择包含重复的文件名。';
+    if (!entries.has(selectedFile.name)) return '未核对：批量选择包含清单中没有的文件名。';
+    names.add(selectedFile.name);
+    total += selectedFile.size;
+    if (total > maxBytes) return '未核对：所选文件总大小超过 128 MiB。';
+  }
+  return '';
+}
+
 export default function LocalChecksumVerify() {
   const [expected, setExpected] = useState('');
   const [pasteRejected, setPasteRejected] = useState(false);
@@ -46,6 +62,8 @@ export default function LocalChecksumVerify() {
   const [manifestInputError, setManifestInputError] = useState('');
   const [coverage, setCoverage] = useState<Map<string, CoverageResult> | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchFiles, setBatchFiles] = useState<File[]>([]);
   const [message, setMessage] = useState(messages.idle);
   const [busy, setBusy] = useState(false);
   const [computed, setComputed] = useState<{ generation: number; digest: string } | null>(null);
@@ -82,9 +100,11 @@ export default function LocalChecksumVerify() {
   const activeDigest = manifestMode ? (file ? manifestEntries?.get(file.name) : undefined) : expectedDigest;
   const activeNameMismatch = !manifestMode && nameMismatch;
   const manifestError = manifestInputError || parsedManifest?.error;
-  const manifestHint = manifestError || (manifestEntries && file && !activeDigest
+  const manifestHint = manifestError || (!batchMode && manifestEntries && file && !activeDigest
     ? '未核对：清单中没有与所选文件名完全一致的条目。' : '');
   const oversized = file !== null && file.size > maxBytes;
+  const batchError = batchMode && manifestEntries
+    ? batchSelectionError(batchFiles, manifestEntries) : batchSelectionHint;
   function current(ticket: number) {
     return ticket === generation.current && panel.current?.isConnected === true && panel.current.open;
   }
@@ -98,18 +118,41 @@ export default function LocalChecksumVerify() {
     invalidate();
     setCoverage(null);
   }
-  async function operation(kind: 'compute' | 'verify') {
-    if (!file || oversized || inFlight.current || !panel.current?.open
+  async function readDigest(selectedFile: File, ticket: number) {
+    const bytes = await selectedFile.arrayBuffer();
+    if (!current(ticket)) return;
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  async function operation(kind: 'compute' | 'verify' | 'batch') {
+    if (inFlight.current || !panel.current?.open) return;
+    if (kind === 'batch') {
+      if (!batchMode || batchError) return;
+    } else if (batchMode || !file || oversized
       || (kind === 'verify' ? !activeDigest || activeNameMismatch : manifestMode || hasExpected)) return;
     const ticket = ++generation.current;
     inFlight.current = true;
     setBusy(true);setComputed(null);setCopyStatus('');setMessage(messages.checking);
     try {
-      const bytes = await file.arrayBuffer();
-      if (!current(ticket)) return;
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      if (!current(ticket)) return;
-      const actual = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      if (kind === 'batch') {
+        const outcomes = new Map<string, CoverageResult>();
+        let matches = 0;
+        for (const selectedFile of batchFiles) {
+          const actual = await readDigest(selectedFile, ticket);
+          if (actual === undefined || !current(ticket)) return;
+          const outcome = actual === manifestEntries?.get(selectedFile.name) ? 'match' : 'mismatch';
+          outcomes.set(selectedFile.name, outcome);
+          if (outcome === 'match') matches++;
+        }
+        if (coverage) {
+          setCoverage(previous => previous && new Map([...previous, ...outcomes]));
+        }
+        setMessage(`所选文件核对完成：一致 ${matches} 个，不一致 ${outcomes.size - matches} 个。`);
+        return;
+      }
+      if (!file) return;
+      const actual = await readDigest(file, ticket);
+      if (actual === undefined || !current(ticket)) return;
       if (kind === 'compute') {
         setComputed({ generation: ticket, digest: actual });
         setMessage(messages.idle);
@@ -143,7 +186,10 @@ export default function LocalChecksumVerify() {
     <section aria-label="本机文件校验">
       <p>可计算校验值给同事，或粘贴 64 位校验值或一行 SHA256SUMS 进行核对。不上传、打开或运行文件，也不验证产物来源。单个文件不超过 128 MiB。</p>
       <button type="button" className="btn small" style={{maxInlineSize: "100%", whiteSpace: "normal", overflowWrap: "anywhere"}} onClick={() => {
-        resetManifestCoverage(); setManifestMode(!manifestMode);
+        resetManifestCoverage();
+        setManifestMode(!manifestMode);
+        setBatchMode(false);
+        setBatchFiles([]);
       }}>{manifestMode ? '使用单行校验值' : '使用多行 SHA256SUMS 清单'}</button>
       <form onSubmit={event => { event.preventDefault(); void operation('verify'); }}>
         {manifestMode ? <label>SHA256SUMS 清单<textarea rows={4} style={{display: "block", width: "100%", minWidth: 0, boxSizing: "border-box"}} value={manifestText} spellCheck={false} autoCapitalize="none"
@@ -201,21 +247,44 @@ export default function LocalChecksumVerify() {
             </ul>
           </>}
         </div>}
-        <label>选择本机文件<input type="file" onChange={event => {
-          const selectedFile = event.currentTarget.files?.[0] ?? null;
+        {manifestMode && <label><input type="checkbox" checked={batchMode} onChange={event => {
           invalidate();
-          setFile(selectedFile);
-          if (selectedFile && coverage?.has(selectedFile.name)) {
-            const nextCoverage = new Map(coverage);
-            nextCoverage.delete(selectedFile.name);
-            setCoverage(nextCoverage);
-          }
-        }}/></label>
-        {oversized && <p>所选文件超过 128 MiB，没有读取文件内容。</p>}
-        <div className="team-actions">
-          <button type="submit" className="btn small" disabled={!file || oversized || !activeDigest || activeNameMismatch || busy}>核对文件</button>
-          {!manifestMode && !hasExpected && <button type="button" className="btn small" disabled={!file || oversized || busy}
-            onClick={()=>void operation('compute')}>计算 SHA-256</button>}
+          setBatchMode(event.currentTarget.checked);
+          setBatchFiles([]);
+        }}/>批量核对所选文件</label>}
+        {batchMode && <div role="group" aria-label="批量核对">
+          <label>选择一批本机文件<input type="file" multiple onChange={event => {
+            invalidate();
+            const selected = Array.from(event.currentTarget.files ?? []);
+            setBatchFiles(selected);
+            setCoverage(previous => {
+              if (!previous || !selected.some(candidate => previous.has(candidate.name))) return previous;
+              const next = new Map(previous);
+              for (const candidate of selected) next.delete(candidate.name);
+              return next;
+            });
+          }}/></label>
+          <p aria-live="polite">{batchError || batchSelectionHint}</p>
+          <button type="button" className="btn small" disabled={Boolean(batchError) || busy}
+            onClick={() => void operation('batch')}>核对所选文件</button>
+        </div>}
+        <div hidden={batchMode}>
+          <label>选择本机文件<input type="file" onChange={event => {
+            const selectedFile = event.currentTarget.files?.[0] ?? null;
+            invalidate();
+            setFile(selectedFile);
+            if (selectedFile && coverage?.has(selectedFile.name)) {
+              const nextCoverage = new Map(coverage);
+              nextCoverage.delete(selectedFile.name);
+              setCoverage(nextCoverage);
+            }
+          }}/></label>
+          {oversized && <p>所选文件超过 128 MiB，没有读取文件内容。</p>}
+          <div className="team-actions">
+            <button type="submit" className="btn small" disabled={!file || oversized || !activeDigest || activeNameMismatch || busy}>核对文件</button>
+            {!manifestMode && !hasExpected && <button type="button" className="btn small" disabled={!file || oversized || busy}
+              onClick={()=>void operation('compute')}>计算 SHA-256</button>}
+          </div>
         </div>
       </form>
       <p role="status">{activeNameMismatch ? '清单中的文件名与所选文件不一致。' : message}</p>

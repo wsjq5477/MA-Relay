@@ -4,6 +4,7 @@ const {expect}=require("../node_modules/@playwright/test");
 async function checkFileDigestHandoff(browser,url) {
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const origin=new URL(url).origin, unexpected=[], errors=[];
+ let rpcCalls=0;
  const d="E:\\Synthetic-Binary-Verify",member={agentId:"checksum-member",entryKey:"checksum-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
  const run={runId:"checksum-run",teamId:"checksum-team",name:"本机校验",goal:"合成目标",acceptance:"条件",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const truth=Buffer.from([0,255,34,3,27]),hash=createHash("sha256").update(truth).digest("hex");
@@ -24,7 +25,13 @@ async function checkFileDigestHandoff(browser,url) {
     unexpected.push("checksum fixture data in request");return route.abort();
    }
    if(u.pathname!=="/rpc")return route.continue();
-   const {method,params={}}=req.postDataJSON();let result;
+   const {method,params={}}=req.postDataJSON();
+   // Ignore only exact existing read-only background polling; retain all payload and mutation guards.
+   const keys=Object.keys(params);
+   const idle=keys.length===0&&["snapshot","graphPending","team.snapshot"].includes(method)
+    ||method==="team.refresh"&&keys.length===1&&params.runId===run.runId;
+   if(!idle)rpcCalls++;
+   let result;
    if(method==="preview.preferences")result={directory:d,platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot")result={directory:d,configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    if(method==="graphPending")result=[];
@@ -161,6 +168,50 @@ async function checkFileDigestHandoff(browser,url) {
   assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeManifest+3);
   await expect(copy).toHaveCount(0);
   assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[hash]);
+
+  const rpcBeforeBatch=rpcCalls;
+  const readsBeforeBatch=await page.evaluate(()=>window.digestFileReads);
+  const batchFile=region.getByLabel("选择一批本机文件",{exact:true});
+  const batchVerify=region.getByRole("button",{name:"核对所选文件",exact:true});
+  const coverage=region.getByRole("group",{name:"清单核对覆盖",exact:true});
+  await expect(batchFile).toHaveCount(0);
+  await region.getByRole("checkbox",{name:"批量核对所选文件",exact:true}).check();
+  await coverage.getByRole("checkbox",{name:"记录各文件名的核对结果",exact:true}).check();
+  const otherFile={...f(otherBytes),name:otherName};
+  for (const [files,hint] of [
+   [[f(truth),f(otherBytes)],"未核对：批量选择包含重复的文件名。"],
+   [[otherFile,{...f(truth),name:"Synthetic.bin"}],"未核对：批量选择包含清单中没有的文件名。"],
+  ]) {
+   await batchFile.setInputFiles(files);
+   await expect(region.getByText(hint,{exact:true})).toBeVisible();
+   await expect(batchVerify).toBeDisabled();
+   await expect(result).toBeEmpty();
+  }
+  await batchFile.setInputFiles([f(truth),otherFile]);
+  await expect(batchVerify).toBeEnabled();
+  await region.locator("form").evaluate(form=>form.requestSubmit());
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeBatch);
+  await page.evaluate(()=>{window.releaseTestDigest=undefined;window.testDigestHold=true;});
+  await batchVerify.press("Enter");
+  await expect.poll(()=>page.evaluate(()=>!!window.releaseTestDigest)).toBe(true);
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeBatch+1);
+  await batchFile.setInputFiles([]);
+  await page.evaluate(()=>{window.testDigestHold=false;window.releaseTestDigest();});
+  await batchFile.setInputFiles([f(truth),{...f(truth),name:otherName}]);
+  await expect(batchVerify).toBeEnabled();
+  await expect(result).toBeEmpty();
+  await expect(coverage).toContainText("未核对 2 / 2");
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeBatch+1);
+  await batchVerify.press("Enter");
+  await expect(result).toHaveText("所选文件核对完成：一致 1 个，不一致 1 个。");
+  await expect(coverage.getByRole("listitem").filter({hasText:"synthetic.bin"})).toHaveText("synthetic.bin · 一致");
+  await expect(coverage.getByRole("listitem").filter({hasText:otherName})).toHaveText(`${otherName} · 不一致`);
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeBatch+3);
+  await batchFile.setInputFiles([f(otherBytes),otherFile]);
+  await expect(result).toBeEmpty();
+  await expect(coverage).toContainText("未核对 2 / 2");
+  assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeBatch+3);
+  assert.equal(rpcCalls,rpcBeforeBatch);
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
