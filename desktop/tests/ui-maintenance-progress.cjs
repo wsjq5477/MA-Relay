@@ -32,7 +32,7 @@ function maintenanceControl(initial){
   return reply;
  };
 }
-async function fresh(patch={}){await collect();await context?.close();context=await browser.newContext({viewport:{width:1280,height:860},reducedMotion:'reduce'});page=await context.newPage();page.on('pageerror',e=>report.pageErrors.push(e.message));await page.addInitScript(mock,{});await page.addInitScript(maintenanceControl,patch);await page.goto('http://127.0.0.1:'+server.address().port);await expect(page.locator('.inventory-node')).toHaveCount(3);}
+async function fresh(patch={},width=1280,height=860){await collect();await context?.close();context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});page=await context.newPage();page.on('pageerror',e=>report.pageErrors.push(e.message));await page.addInitScript(mock,{});await page.addInitScript(maintenanceControl,patch);await page.goto('http://127.0.0.1:'+server.address().port);await expect(page.locator('.inventory-node')).toHaveCount(3);}
 function dialog(){return page.getByRole('dialog',{name:'后台维护',exact:true});}
 async function openMaintenance(){const group=page.locator('.inventory-machine').filter({hasText:'远端测试机器'});await group.locator('summary[aria-label="远端测试机器 的更多操作"]').click();await group.getByRole('button',{name:'后台维护',exact:true}).click();await expect(dialog()).toContainText('0.6.0-alpha.24');}
 const ledger=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('agentbridge-machine-operation:controlled-ui-state-profile')||'null'));
@@ -90,6 +90,19 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await check('Rejected terminal maintenance shows the remote failure reason while the retained version and history stay in place');
  await page.getByRole('button',{name:'关闭后台维护'}).click();
 
+ // 4) A terminal maintenance receipt is not a fresh SSH connection.
+ const id='auto-upgrade-fixture-'+ 'a'.repeat(80);
+ await fresh({machines:{remote:{daemonVersion:null,online:true,connectionState:'reconnecting',daemonMaintenance:{operationId:id,state:'confirmed',action:'replace'}}}},390,844);
+ const remote=page.locator('.inventory-machine').filter({hasText:'远端测试机器'});
+ const checkpoint=()=>remote.locator('.inventory-machine-title').getByRole('button',{name:/^(?:上次)?(?:替换|升级).* · 查看$/});
+ await expect(checkpoint()).toHaveText('替换已确认，重连未确认 · 查看');
+ await page.evaluate(()=>{window.__maintenanceControl.machines.remote.connectionState='online';});
+ await expect(checkpoint()).toHaveText('替换已确认，当前在线 · 查看',{timeout:10000});
+ await page.evaluate(()=>{const m=window.__maintenanceControl.machines.remote;m.online=false;m.connectionState='disconnected';m.daemonMaintenance={...m.daemonMaintenance,state:'rejected',error:{code:'DAEMON_BUSY',message:'原任务仍在执行'}};});
+ await expect(checkpoint()).toHaveText('上次替换因忙碌未执行 · 查看',{timeout:10000});
+ await expect(remote.getByRole("status").filter({hasText:"原任务仍在执行"})).toBeVisible();
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'390px card has no horizontal overflow');
+ await check('390px: confirmed replacement receipt is separate from current SSH online state; a busy refusal preserves its reason without a second dispatch');
  await collect();
  assert.equal(calls.filter(c=>c.method==='machine.maintainDaemon').length,1,'exactly one maintenance dispatch is allowed');
  assert.equal(calls.filter(c=>c.businessAttempt).length,0);

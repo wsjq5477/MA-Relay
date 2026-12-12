@@ -523,6 +523,27 @@ export default function MachineInventory(props: Props) {
           : machine.kind === "ssh"
             ? sshStageLabel(machine.connectionState || machine.stage)
             : "离线";
+        const maintenance = machine.daemonMaintenance;
+        const upgradeReceipt =
+          machine.kind === "ssh" &&
+          (maintenance?.action === "upgrade" || maintenance?.action === "replace")
+            ? maintenance
+            : undefined;
+        let maintenanceLabel = maintenance?.state === "unknown" ? "原操作待核对" : "";
+        if (upgradeReceipt) {
+          const action = upgradeReceipt.action === "replace" ? "替换" : "升级";
+          if (upgradeReceipt.state === "rejected") {
+            maintenanceLabel = upgradeReceipt.error?.code === "DAEMON_BUSY"
+              ? `上次${action}因忙碌未执行`
+              : `上次${action}未完成`;
+          } else if (upgradeReceipt.state === "confirmed") {
+            const online = !props.stale && machine.online &&
+              (machine.connectionState ?? machine.stage) === "online";
+            maintenanceLabel = `${action}已确认，${online ? "当前在线" : "重连未确认"}`;
+          } else {
+            maintenanceLabel = `${action}待核对`;
+          }
+        }
 
         return (
           <section
@@ -566,9 +587,14 @@ export default function MachineInventory(props: Props) {
                     </span>
                   )}
                 </div>
-                {machine.daemonMaintenance?.state === "unknown" && (
-                  <button className="text-btn" onClick={() => props.machineAction(machine, "daemon")}>
-                    原操作待核对 · 查看
+                {maintenanceLabel && (
+                  <button
+                    className="text-btn"
+                    type="button"
+                    style={{ maxWidth: "100%", whiteSpace: "normal", overflowWrap: "anywhere" }}
+                    onClick={() => props.machineAction(machine, "daemon")}
+                  >
+                    {maintenanceLabel} · 查看
                   </button>
                 )}
               </div>
