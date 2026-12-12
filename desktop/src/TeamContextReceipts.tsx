@@ -24,6 +24,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const [stage, setStage] = useState<'all' | ContextReceipt['stage']>('all');
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
+  const [reviewedPendingOnly, setReviewedPendingOnly] = useState(false);
   const [reviewed, setReviewed] = useState<ReadonlySet<string>>(() => new Set());
   const [priorities, setPriorities] = useState<ReadonlyMap<string, ReviewClassification>>(() => new Map());
   const [focusReceipt, setFocusReceipt] = useState<ContextReceipt | null>(null);
@@ -34,6 +35,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const appendButton = useRef<HTMLButtonElement>(null), coverageHeading = useRef<HTMLHeadingElement>(null);
   const traceOpener = useRef<HTMLButtonElement | null>(null);
   const reviewFilter = useRef<HTMLInputElement>(null);
+  const reviewedPendingFilter = useRef<HTMLInputElement>(null);
   const reviewControls = useRef(new Map<string, HTMLInputElement>());
   const receiptArticles = useRef(new Map<string, HTMLElement>());
   const canAppend = !!next && (coverage === 'more' || coverage === 'appendFailed');
@@ -116,10 +118,14 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const receivers = [...byReceiver.entries()];
   const repeatedNames = new Map<string, number>();
   for (const [, row] of receivers) repeatedNames.set(row.name, (repeatedNames.get(row.name) ?? 0) + 1);
+  function isReviewedPending(receipt: ContextReceipt) {
+    return reviewed.has(receipt.transferId) && receipt.stage === 'pending_receipt';
+  }
   const visible = loaded.filter(receipt =>
     (stage === 'all' || receipt.stage === stage) &&
     (!accessRemovedOnly || receipt.recipientAuthorized === false) &&
     (!unreviewedOnly || !reviewed.has(receipt.transferId)) &&
+    (!reviewedPendingOnly || isReviewedPending(receipt)) &&
     (!reference || receipt[referenceType] === reference),
   );
   function priorityFor(receipt: ContextReceipt) {
@@ -133,6 +139,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
     if (stage !== 'all' && stage !== receipt.stage) setStage('all');
     if (accessRemovedOnly && receipt.recipientAuthorized) setAccessRemovedOnly(false);
     if (unreviewedOnly && reviewed.has(receipt.transferId)) setUnreviewedOnly(false);
+    if (reviewedPendingOnly && !isReviewedPending(receipt)) setReviewedPendingOnly(false);
     if (reference && receipt[referenceType] !== reference) setReference('');
     traceOpener.current = null;
     setTraceTransferId(null);
@@ -204,8 +211,21 @@ function RunContextReceipts({ runId }: { runId: string }) {
       </label>
       <label>
         <input ref={reviewFilter} type="checkbox" checked={unreviewedOnly}
-          onChange={event => setUnreviewedOnly(event.currentTarget.checked)} />
+          onChange={event => {
+            const checked = event.currentTarget.checked;
+            setUnreviewedOnly(checked);
+            if (checked) setReviewedPendingOnly(false);
+          }} />
         仅看未复核的传递
+      </label>
+      <label>
+        <input ref={reviewedPendingFilter} type="checkbox" checked={reviewedPendingOnly}
+          onChange={event => {
+            const checked = event.currentTarget.checked;
+            setReviewedPendingOnly(checked);
+            if (checked) setUnreviewedOnly(false);
+          }} />
+        仅看已复核但待接收确认的传递
       </label>
       <label>原传递引用类型
         <select value={referenceType} onChange={event => {
@@ -232,6 +252,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
         }}><h3>{x.senderName} → {x.targetName}</h3>
         <p>{x.stage === 'acknowledged' ? '目标接入已确认原包' : '已保存原包，待接收确认'} · {time(x.createdAt)}</p>
         {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}
+        {isReviewedPending(x) && <p>本次已复核 · 尚无接收确认收据</p>}
         {!x.recipientAuthorized && <p>记录显示目标成员已无这项工作的访问权。历史记录保留。</p>}
         <p className="team-meta">文档 {x.materials.documents} · 任务 {x.materials.tasks} · 消息 {x.materials.messages} · 产物引用 {x.materials.artifacts}</p>
         <label>复核分类
@@ -258,10 +279,11 @@ function RunContextReceipts({ runId }: { runId: string }) {
             else reviewControls.current.delete(x.transferId);
           }} onChange={event => {
             const checked = event.currentTarget.checked;
-            if (checked && unreviewedOnly && document.activeElement === event.currentTarget) {
+            const willHide = checked ? unreviewedOnly : reviewedPendingOnly;
+            if (willHide && document.activeElement === event.currentTarget) {
               const neighbor = visible[index + 1] ?? visible[index - 1];
               const control = neighbor && reviewControls.current.get(neighbor.transferId);
-              (control ?? reviewFilter.current)?.focus();
+              (control ?? (checked ? reviewFilter.current : reviewedPendingFilter.current))?.focus();
             }
             setReviewed(previous => {
               const updated = new Set(previous);
@@ -272,7 +294,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
           }} />
           本次已复核
         </label>
-        <details><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p>
+        <details style={{ overflowWrap: 'anywhere' }}><summary>原传递引用</summary><p>传递 ID：<code>{x.transferId}</code></p><p>原包摘要：<code>{x.packetId}</code></p>
           <button className="btn small" onClick={event => {
             traceOpener.current = event.currentTarget;
             setTraceTransferId(x.transferId);

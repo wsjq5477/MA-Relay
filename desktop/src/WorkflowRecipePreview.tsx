@@ -6,10 +6,15 @@ import {
   compareWorkflowRecipeChoices,
   compareWorkflowRecipeDataflow,
   compareWorkflowRecipeRoles,
+  compareWorkflowRecipeScenarioRequirements,
+  deriveRehearsalEvidence,
   deriveReceiverRequirements,
+  rehearsalStatus,
+  sortedPositions,
   workflowRecipeStarterJson,
   WorkflowRecipeValidationError,
   type WorkflowRecipeInvalidReason,
+  type WorkflowRecipeScenarioRequirement,
 } from "./workflow-recipe-preview";
 
 const maxRecipeBytes = 64 * 1024;
@@ -266,16 +271,6 @@ const branchLabels = {
   unknown: "待定",
 };
 
-function rehearsalStatus(
-  condition: Preview["stepConditions"][number],
-  selected: Selection,
-) {
-  if (condition === null) return "matches";
-  const option = selected[condition.input];
-  if (option === undefined) return "unknown";
-  return option === condition.option ? "matches" : "skipped";
-}
-
 const producerLabels = {
   matches: "来源符合预演条件",
   skipped: "来源因条件跳过",
@@ -284,53 +279,12 @@ const producerLabels = {
   blocked: "来源暂缓（前序交接受阻）",
 };
 
-function sortedPositions(positions: number[]) {
-  return [...new Set(positions)].sort((left, right) => left - right);
-}
-
-function artifactEvidence(preview: Preview, branches: ReturnType<typeof rehearsalStatus>[]) {
-  const statuses: (keyof typeof producerLabels)[] = [];
-  const traces = new Map<number, { sources: number[]; origins: number[]; pending: number[] }>();
-  const pendingByStep = new Map<number, number[]>();
-  for (const [index, branch] of branches.entries()) {
-    const position = index + 1;
-    if (branch !== "matches") {
-      statuses.push(branch);
-      if (branch === "unknown") pendingByStep.set(position, [position]);
-      continue;
-    }
-    const shape = preview.stepShapes[index];
-    if (!shape) {
-      statuses.push("unknown");
-      pendingByStep.set(position, [position]);
-      continue;
-    }
-    if (shape.review) {
-      statuses.push("review");
-      continue;
-    }
-    const sources = [...new Set(preview.dataflowEdges.filter(({ to }) => to === position).map(({ from }) => from))];
-    const blockers = sources.filter(from => {
-      const status = statuses[from - 1];
-      return status === "skipped" || status === "review" || status === "blocked";
-    });
-    const pending = sortedPositions(sources.flatMap(from => pendingByStep.get(from) ?? []));
-    pendingByStep.set(position, pending);
-    statuses.push(blockers.length ? "blocked" : pending.length ? "unknown" : "matches");
-    if (blockers.length) {
-      traces.set(position, {
-        sources: blockers,
-        origins: sortedPositions(blockers.flatMap(from => traces.get(from)?.origins ?? [from])),
-        pending,
-      });
-    }
-  }
+function artifactEvidence(preview: Preview, selected: Selection) {
+  const evidence = deriveRehearsalEvidence(preview, selected);
+  const { statuses, traces } = evidence;
 
   return {
-    branches,
-    statuses,
-    pendingByStep,
-    traces,
+    ...evidence,
     blockers: [...traces].map(([position, { sources, origins, pending }]) => {
       const reason = [
         `直接受阻来源 ${sources.map(displaySource).join("、")}`,
@@ -469,6 +423,15 @@ const scenarioChangeLabels = {
   removed: "移除位置",
 };
 
+function scenarioRequirementText(fact: WorkflowRecipeScenarioRequirement) {
+  const step = displaySource(fact.step);
+  if (fact.kind === "reference") return `${edgeNames[fact.role]} · ${step}`;
+  const via = fact.via !== undefined && fact.via !== fact.step ? ` · 经${displaySource(fact.via)}传递` : "";
+  if (fact.kind === "review") return `${step}待事前审查${via}`;
+  const selection = fact.selected === undefined ? "当前未选择（待定）" : `当前选项 ${fact.selected}`;
+  return `${step}需要${displayCondition(fact)} · ${selection}${via}`;
+}
+
 function ScenarioSummary({ text }: { text: string }) {
   const [copyStatus, setCopyStatus] = useState("");
   const copyAttempt = useRef(0);
@@ -503,6 +466,7 @@ function ScenarioComparison({ before, after, open }: { before: Preview; after: P
   const [alignment, setAlignment] = useState<Awaited<ReturnType<typeof alignWorkflowRecipeScenarioInputs>>>();
   const [selected, setSelected] = useState<Selection>({});
   const [changesOnly, setChangesOnly] = useState(false);
+  const [requirementsOnly, setRequirementsOnly] = useState(false);
   const [showDeltaText, setShowDeltaText] = useState(false);
   useEffect(() => {
     let active = true;
@@ -566,6 +530,28 @@ function ScenarioComparison({ before, after, open }: { before: Preview; after: P
     .map(change => `${scenarioChangeLabels[change]} ${counts[change]}`).join(" · ");
   const visibleRows = changesOnly ? rows.filter(row => row.changed) : rows;
   const noChanges = "当前选择下没有可判定的预测变化。";
+  const hasReceivers = before.dataflowEdges.length > 0 || after.dataflowEdges.length > 0;
+  const requirements = compareWorkflowRecipeScenarioRequirements(before, after, alignment, selected);
+  const receiverRows = requirements.kind === "compared" ? requirements.rows.map(({ before: old, after: next, facts }) => {
+    const from = old ? `旧版第 ${old.position} 步` : "旧版无接收方";
+    const to = next ? `新版第 ${next.position} 步` : "新版无接收方";
+    const addedOrRemoved = !old ? "新增接收方 · " : !next ? "移除接收方 · " : "";
+    return {
+      key: old ? `old-${old.position}` : `new-${next?.position}`,
+      changed: !old || !next || facts.some(({ kind }) => kind === "added" || kind === "removed"),
+      text: `${addedOrRemoved}${from} → ${to} · ` +
+        `${old ? rehearsalStepLabels[old.status] : "无"} → ${next ? rehearsalStepLabels[next.status] : "无"}`,
+      details: facts.map(({ before, after, kind }) => {
+        const previous = before && scenarioRequirementText(before);
+        const current = after && scenarioRequirementText(after);
+        if (previous && current) return previous === current ? previous : `旧版 ${previous} → 新版 ${current}`;
+        if (kind === "unknown") return `另一版待定 · ${previous ? `旧版 ${previous}` : `新版 ${current}`}`;
+        return previous ? `移除要求 · 旧版 ${previous}` : `新增要求 · 新版 ${current}`;
+      }),
+    };
+  }) : [];
+  const visibleReceivers = requirementsOnly ? receiverRows.filter(row => row.changed) : receiverRows;
+  const noRequirementChanges = requirements.kind === "compared" ? "当前情景无接收要求变化。" : "无法核对接收要求。";
   const predictionNote = "按两版各自的步骤位置比较条件预测。未执行工作流。";
   const partialAlignment = alignment.inputs.length !== before.inputChoiceCounts.length ||
     alignment.inputs.length !== after.inputChoiceCounts.length;
@@ -609,6 +595,24 @@ function ScenarioComparison({ before, after, open }: { before: Preview; after: P
     <ul aria-label="分支位置比较" aria-live="polite">
       {visibleRows.map(({ position, text }) => <li key={position}>{text}</li>)}
     </ul>
+    {hasReceivers && <section aria-label="接收要求变化" style={{ overflowWrap: "anywhere" }}>
+      <h3>接收要求变化</h3>
+      <label>
+        <input type="checkbox" checked={requirementsOnly}
+          onChange={event => setRequirementsOnly(event.currentTarget.checked)} />
+        仅显示要求变化
+      </label>
+      <div aria-live="polite">
+        {visibleReceivers.length ? <ul aria-label="接收要求比较">
+          {visibleReceivers.map(row => <li key={row.key}>
+            {row.text}
+            {row.details.length > 0 && <ul>
+              {row.details.map((text, index) => <li key={index}>{text}</li>)}
+            </ul>}
+          </li>)}
+        </ul> : <p>{noRequirementChanges}</p>}
+      </div>
+    </section>}
     <details onToggle={event => {
       if (event.target === event.currentTarget) setShowDeltaText(event.currentTarget.open);
     }}>
@@ -630,14 +634,13 @@ function Rehearsal({ side, preview, inspectionOpen }: { side: Side; preview: Pre
   const choiceInputs = hasConditions ? preview.inputChoiceCounts.flatMap((count, index) =>
     count ? [{ input: index + 1, count }] : [],
   ) : [];
-  const branches = preview.stepConditions.map(condition => rehearsalStatus(condition, selected));
+  const evidence = artifactEvidence(preview, selected);
+  const { branches, blockers, handoffs } = evidence;
   const branchRows = hasConditions ? branches.flatMap((branch, index) => {
     if (decisionsOnly && preview.stepConditions[index] === null) return [];
     const position = index + 1;
     return [{ position, text: `${displaySource(position)} · ${branchLabels[branch]}` }];
   }) : [];
-  const evidence = artifactEvidence(preview, branches);
-  const { blockers, handoffs } = evidence;
   const missingInputs = new Map<number, number[]>();
   preview.stepConditions.forEach((condition, index) => {
     if (!condition || selected[condition.input] !== undefined) return;

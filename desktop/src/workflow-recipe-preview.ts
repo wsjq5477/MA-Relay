@@ -275,14 +275,68 @@ export function previewWorkflowRecipe(paste: string) {
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
 
 type RehearsalBranch = "matches" | "skipped" | "unknown";
+type RehearsalStatus = RehearsalBranch | "review" | "blocked";
+type ScenarioSelection = Readonly<Partial<Record<number, number>>>;
 type RehearsalEvidence = {
   branches: readonly RehearsalBranch[];
-  statuses: readonly (RehearsalBranch | "review" | "blocked")[];
+  statuses: readonly RehearsalStatus[];
   traces: ReadonlyMap<number, { origins: readonly number[] }>;
   pendingByStep: ReadonlyMap<number, readonly number[]>;
 };
 type ReceiverCondition = StepCondition & { step: number; selected: number | undefined };
 type RequirementOrigin = { kind: "review"; step: number } | (ReceiverCondition & { kind: "condition" });
+
+export function rehearsalStatus(condition: StepCondition | null, selected: ScenarioSelection): RehearsalBranch {
+  if (condition === null) return "matches";
+  const option = selected[condition.input];
+  if (option === undefined) return "unknown";
+  return option === condition.option ? "matches" : "skipped";
+}
+
+export function sortedPositions(positions: number[]) {
+  return [...new Set(positions)].sort((left, right) => left - right);
+}
+
+export function deriveRehearsalEvidence(preview: Preview, selected: ScenarioSelection) {
+  const branches = preview.stepConditions.map(condition => rehearsalStatus(condition, selected));
+  const statuses: RehearsalStatus[] = [];
+  const traces = new Map<number, { sources: number[]; origins: number[]; pending: number[] }>();
+  const pendingByStep = new Map<number, number[]>();
+  for (const [index, branch] of branches.entries()) {
+    const position = index + 1;
+    if (branch !== "matches") {
+      statuses.push(branch);
+      if (branch === "unknown") pendingByStep.set(position, [position]);
+      continue;
+    }
+    const shape = preview.stepShapes[index];
+    if (!shape) {
+      statuses.push("unknown");
+      pendingByStep.set(position, [position]);
+      continue;
+    }
+    if (shape.review) {
+      statuses.push("review");
+      continue;
+    }
+    const sources = [...new Set(preview.dataflowEdges.filter(({ to }) => to === position).map(({ from }) => from))];
+    const blockers = sources.filter(from => {
+      const status = statuses[from - 1];
+      return status === "skipped" || status === "review" || status === "blocked";
+    });
+    const pending = sortedPositions(sources.flatMap(from => pendingByStep.get(from) ?? []));
+    pendingByStep.set(position, pending);
+    statuses.push(blockers.length ? "blocked" : pending.length ? "unknown" : "matches");
+    if (blockers.length) {
+      traces.set(position, {
+        sources: blockers,
+        origins: sortedPositions(blockers.flatMap(from => traces.get(from)?.origins ?? [from])),
+        pending,
+      });
+    }
+  }
+  return { branches, statuses, traces, pendingByStep };
+}
 
 export function deriveReceiverRequirements(
   preview: Preview,
@@ -412,6 +466,100 @@ export async function alignWorkflowRecipeScenarioInputs(before: Preview, after: 
     inputs.push({ before: previous.input.ordinal, after: current.input.ordinal, count: previous.input.count });
   }
   return { kind: "aligned", inputs: inputs.sort((left, right) => left.before - right.before) } as const;
+}
+
+export type WorkflowRecipeScenarioRequirement =
+  | { kind: "reference"; step: number; role: DataflowRole }
+  | (RequirementOrigin & { via?: number });
+
+function scenarioReceivers(
+  preview: Preview,
+  steps: ReadonlyMap<string, StepRole>,
+  selected: ScenarioSelection,
+  inputKey: (input: number) => number | undefined,
+) {
+  const stepKeys = new Map(Array.from(steps, ([key, { display }]) => [display.position, key] as const));
+  const evidence = deriveRehearsalEvidence(preview, selected);
+  const receiving = new Set(preview.dataflowEdges.map(({ to }) => to));
+  const activeConditions = new Map<number, Set<number>>();
+  for (const [index, branch] of evidence.branches.entries()) {
+    if (branch !== "matches") continue;
+    const position = index + 1;
+    const conditions = new Set(preview.stepConditions[index] ? [position] : []);
+    // Follow the same propagation boundary as the rehearsal evidence.
+    if (evidence.statuses[index] !== "review") {
+      for (const { from, to } of preview.dataflowEdges) {
+        if (to !== position) continue;
+        for (const step of activeConditions.get(from) ?? []) conditions.add(step);
+      }
+    }
+    activeConditions.set(position, conditions);
+  }
+
+  type Receiver = { position: number; status: RehearsalStatus; branch: RehearsalBranch };
+  const receivers = new Map<string, { receiver: Receiver; facts: Map<string, WorkflowRecipeScenarioRequirement> }>();
+  for (const [key, { display: { position } }] of steps) {
+    if (!receiving.has(position)) continue;
+    const facts = new Map<string, WorkflowRecipeScenarioRequirement>();
+    function add(fact: WorkflowRecipeScenarioRequirement) {
+      const source = stepKeys.get(fact.step);
+      const identity = fact.kind === "reference" ? [fact.kind, source, fact.role]
+        : [fact.kind, source, fact.via === undefined ? null : stepKeys.get(fact.via),
+          ...(fact.kind === "condition" ? [inputKey(fact.input), fact.option] : [])];
+      facts.set(JSON.stringify(identity), fact);
+    }
+    function addCondition(step: number, via?: number) {
+      const condition = preview.stepConditions[step - 1];
+      if (condition) add({ kind: "condition", ...condition, step, selected: selected[condition.input], ...(via === undefined ? {} : { via }) });
+    }
+    const { branch, review, references } = deriveReceiverRequirements(preview, position, selected, evidence);
+    addCondition(position);
+    if (review) add({ kind: "review", step: position });
+    for (const { from, role, origins } of references) {
+      add({ kind: "reference", step: from, role });
+      for (const origin of origins) add({ ...origin, via: from });
+      for (const step of activeConditions.get(from) ?? []) addCondition(step, from);
+    }
+    receivers.set(key, { receiver: { position, branch, status: evidence.statuses[position - 1] ?? "unknown" }, facts });
+  }
+  return receivers;
+}
+
+export function compareWorkflowRecipeScenarioRequirements(
+  before: Preview,
+  after: Preview,
+  alignment: Awaited<ReturnType<typeof alignWorkflowRecipeScenarioInputs>>,
+  selected: ScenarioSelection,
+) {
+  if (alignment.kind !== "aligned") return alignment;
+  const old = stepRoleProjections.get(before);
+  const next = stepRoleProjections.get(after);
+  if (!old || !next) return { kind: "unavailable" } as const;
+  if (old.recipeId !== next.recipeId) return { kind: "different-definition" } as const;
+
+  const inputKeys = new Map(alignment.inputs.map(input => [input.before, input.after] as const));
+  const nextSelected: ScenarioSelection = Object.fromEntries(
+    alignment.inputs.map(input => [input.after, selected[input.before]]),
+  );
+  const oldReceivers = scenarioReceivers(before, old.steps, selected, input => inputKeys.get(input));
+  const nextReceivers = scenarioReceivers(after, next.steps, nextSelected, input => input);
+  const rows = [...new Set([...oldReceivers.keys(), ...nextReceivers.keys()])].map(key => {
+    const previous = oldReceivers.get(key);
+    const current = nextReceivers.get(key);
+    const keys = new Set([...(previous?.facts.keys() ?? []), ...(current?.facts.keys() ?? [])]);
+    const facts = [...keys].map(fact => {
+      const before = previous?.facts.get(fact);
+      const after = current?.facts.get(fact);
+      const requirement = before ?? after;
+      const other = before ? current : previous;
+      const gated = requirement?.kind !== "condition" || requirement.via !== undefined;
+      const kind = before && after ? "shared" : gated && other?.receiver.branch === "unknown"
+        ? "unknown" : before ? "removed" : "added";
+      return { before, after, kind } as const;
+    });
+    return { before: previous?.receiver, after: current?.receiver, facts };
+  });
+  return { kind: "compared", rows } as const;
 }
 
 export function compareWorkflowRecipeDataflow(before: Preview, after: Preview) {

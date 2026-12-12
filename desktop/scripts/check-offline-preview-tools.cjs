@@ -1589,6 +1589,24 @@ async function checkWorkflowRecipePreview(browser,url){
   await gate.selectOption("1");
   await expect(rows).toHaveText([checkLine("符合预演条件"), "产物引用 · 第 3 步 · 符合预演条件"]);
   await expect(old.getByRole("button")).toHaveCount(0);
+  await box.getByText("比较分支情景", { exact: true }).press("Enter");
+  const sharedScenario = box.getByRole("region", { name: "分支情景比较", exact: true });
+  const sharedA = sharedScenario.getByRole("combobox", { name: "旧版输入 1 → 新版输入 1", exact: true });
+  const sharedB = sharedScenario.getByRole("combobox", { name: "旧版输入 2 → 新版输入 2", exact: true });
+  const compared = sharedScenario.getByRole("region", { name: "接收要求变化", exact: true });
+  const changedOnly = compared.getByRole("checkbox", { name: "仅显示要求变化", exact: true });
+  const fourth = compared.getByRole("list", { name: "接收要求比较", exact: true }).locator(":scope > li")
+    .filter({ hasText: "旧版第 4 步 → 新版第 4 步" });
+  await expect(fourth).toContainText("待定 → 待定");
+  await sharedA.selectOption("2");
+  await sharedB.selectOption("1");
+  await changedOnly.press("Space");
+  await expect(fourth).toBeVisible();
+  await expect(fourth).toContainText("新增要求 · 新版 第 3 步待事前审查");
+  await expect(fourth).toContainText("前序交接受阻");
+  await expect(sharedScenario.getByRole("checkbox", { name: "仅显示预测变化", exact: true })).not.toBeChecked();
+  await expect(compared).not.toContainText(/PRIVATE-|private-[a-d]|fixture-|producer-choice/);
+  assert.ok(await compared.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   await button(pane("旧版"), "清空旧版").press("Enter");
   await expect(old).toHaveCount(0);
   await expect(receiver("新版")).toHaveValue("4");

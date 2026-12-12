@@ -12,8 +12,14 @@ async function checkTeamContextCoverage(browser,url) {
  function receipt(id,receiver,ack){
   return {schema:1,transferId:id,runId:run.runId,packetId:"a".repeat(64),senderId:member.agentId,senderName:member.name,targetAgentId:receiver,targetName:"同名成员",createdAt:stamp,stage:ack?"acknowledged":"pending_receipt",recipientAuthorized:receiver!=="receiver-b",materials:{documents:1,messages:0,tasks:0,artifacts:0},executionStarted:false,grantsAccess:false,businessAccepted:false,evidence:ack?"recipient_acknowledgement":"durable_packet",...(ack?{acknowledgedAt:stamp}:{})};
  }
+ const reviewGapReceipts=[
+  receipt("t1","receiver-a",false),receipt("t2","receiver-a",true),
+  receipt("t3","receiver-a",false),receipt("t4","receiver-a",true),
+  receipt("t5","receiver-b",false),
+ ];
+ const longTransferId="t6-"+"a".repeat(96);
  const unexpected=[], errors=[], receiptReads=[];
- let appendResponse="valid", allAcknowledged=false, appendGate, releaseAppend;
+ let appendResponse="valid", allAcknowledged=false, appendGate, releaseAppend, reviewGapFixture=false;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -26,9 +32,11 @@ async function checkTeamContextCoverage(browser,url) {
    if(method==="team.refresh"&&[run.runId,other.runId].includes(params.runId)) result={run:params.runId===run.runId?run:other,members:[member],documents:[],messages:params.runId===run.runId?messages:[],hasOlderMessages:params.runId===run.runId&&hasOlderMessages,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
    if(method==="team.contextTransfers"){
     receiptReads.push([params.runId,params.after]);
-    const expectedParams=params.after===undefined?{runId:run.runId}:{runId:run.runId,after:"x2"};
+    const expectedParams=params.after===undefined?{runId:run.runId}:{runId:run.runId,after:reviewGapFixture?"t5":"x2"};
     if(!isDeepStrictEqual(params,expectedParams)){unexpected.push("team.contextTransfers params");return route.abort();}
-    const items=params.after
+    const items=reviewGapFixture
+     ? (params.after?[receipt(longTransferId,"receiver-a",false)]:reviewGapReceipts)
+     : params.after
      ? [{...receipt(appendResponse==="duplicate"?"x1":"x3","receiver-a",true),
         ...(appendResponse==="wrong-run"?{runId:other.runId}:{})},
         ...(appendResponse==="mixed"?[{...receipt("x4","receiver-c",true),packetId:"b".repeat(64)}]:[])]
@@ -412,6 +420,107 @@ async function checkTeamContextCoverage(browser,url) {
    [run.runId,undefined],[run.runId,"x2"],[run.runId,"x2"],[run.runId,"x2"],
    [run.runId,undefined],[run.runId,"x2"],[run.runId,"x2"],
    [run.runId,undefined],
+  ]);
+
+  reviewGapFixture=true;
+  const gapReadStart=receiptReads.length;
+  const refresh=panel.getByRole("button",{name:"刷新传递审计",exact:true});
+  await refresh.press("Enter");
+  await expect(progress(0,5)).toBeVisible();
+  const reviewedPending=filtered.getByRole("checkbox",{name:"仅看已复核但待接收确认的传递",exact:true});
+  const transfer=id=>filtered.getByRole("article",{name:`传递 ${id}`,exact:true});
+  const [t1,t2,t3,t4,t5]=["t1","t2","t3","t4","t5"].map(transfer);
+  const gapLabel="本次已复核 · 尚无接收确认收据";
+  const localState=()=>page.evaluate(()=>({
+   local:{...localStorage},session:{...sessionStorage},clipboardWrites:window.coverageClipboardWrites,
+  }));
+  const before=await localState();
+  for(const article of [t1,t2,t5])await mark(article).press("Space");
+  await priority(t1).selectOption("blocked");
+  await priority(t2).selectOption("blocked");
+  await priority(t5).selectOption("informational");
+  await unreviewed.press("Space");
+  await reviewedPending.press("Space");
+  await expect(unreviewed).not.toBeChecked();
+  await expect(articles).toHaveCount(2);
+  for(const article of [t1,t5])await expect(article.getByText(gapLabel,{exact:true})).toBeVisible();
+  await expect(filtered.getByText("显示 2 / 5 条已核对记录。",{exact:true})).toBeVisible();
+  await expect(remaining).toBeVisible();
+  await expect(progress(3,5)).toBeVisible();
+  await unreviewed.press("Space");
+  await expect(reviewedPending).not.toBeChecked();
+  await expect(articles).toHaveCount(2);
+  for(const article of [t3,t4])await expect(article).toBeVisible();
+  await reviewedPending.press("Space");
+  await removed.check();
+  await expect(articles).toHaveCount(1);
+  await expect(t5).toBeVisible();
+
+  await mode.selectOption("pending_receipt");
+  await kind.selectOption("packetId");
+  await reference.fill("a".repeat(64));
+  await priority(t5).selectOption("blocked");
+  const locate=id=>blockerQueue.getByRole("button",{name:`定位原记录 ${id}`,exact:true});
+  await locate("t5").press("Enter");
+  await expect(t5).toBeFocused();
+  await expect(removed).toBeChecked();
+  await expect(reviewedPending).toBeChecked();
+  await expect(mode).toHaveValue("pending_receipt");
+  await expect(t2).toHaveCount(0);
+  await locate("t2").press("Enter");
+  await expect(t2).toBeFocused();
+  await expect(t2.getByText(gapLabel,{exact:true})).toHaveCount(0);
+  await expect(removed).not.toBeChecked();
+  await expect(reviewedPending).not.toBeChecked();
+  await expect(mode).toHaveValue("all");
+  await expect(kind).toHaveValue("packetId");
+  await expect(reference).toHaveValue("a".repeat(64));
+  await expect(pending).toBeChecked();
+  await priority(t1).selectOption("informational");
+  await reviewedPending.press("Space");
+  await expect(articles).toHaveCount(2);
+  assert.deepEqual(await localState(),before);
+  assert.deepEqual(receiptReads.slice(gapReadStart),[[run.runId,undefined]]);
+
+  await loadMore.press("Enter");
+  await expect(progress(3,6,false)).toBeVisible();
+  await expect(articles).toHaveCount(2);
+  await expect(mark(t1)).toBeChecked();
+  await expect(mark(t5)).toBeChecked();
+  await reviewedPending.press("Space");
+  const longTransfer=transfer(longTransferId);
+  await longTransfer.getByText("原传递引用",{exact:true}).press("Enter");
+  await expect(longTransfer.getByText(longTransferId,{exact:true})).toBeVisible();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+  await reviewedPending.press("Space");
+  await mark(t1).press("Space");
+  await expect(t1).toHaveCount(0);
+  await expect(mark(t5)).toBeFocused();
+  await mark(t5).press("Space");
+  await expect(articles).toHaveCount(0);
+  await expect(reviewedPending).toBeFocused();
+  await expect(progress(1,6,false)).toBeVisible();
+  assert.deepEqual(await localState(),before);
+  assert.deepEqual(receiptReads.slice(gapReadStart),[[run.runId,undefined],[run.runId,"t5"]]);
+
+  await refresh.press("Enter");
+  await expect(progress(0,5)).toBeVisible();
+  await expect(reviewedPending).toBeChecked();
+  await expect(articles).toHaveCount(0);
+  await reviewedPending.press("Space");
+  await mark(t1).press("Space");
+  await reviewedPending.press("Space");
+  await expect(t1).toBeVisible();
+  await selected.selectOption(other.runId);
+  await expect(reviewedPending).toHaveCount(0);
+  await selected.selectOption(run.runId);
+  await panel.locator("summary").first().press("Enter");
+  await panel.getByRole("button",{name:"读取传递审计",exact:true}).press("Enter");
+  await expect(progress(0,5)).toBeVisible();
+  await expect(reviewedPending).not.toBeChecked();
+  await expect(mark(t1)).not.toBeChecked();
+  assert.deepEqual(receiptReads.slice(gapReadStart),[
+   [run.runId,undefined],[run.runId,"t5"],[run.runId,undefined],[run.runId,undefined],
   ]);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{releaseAppend?.();await page.unrouteAll({behavior:"wait"});await page.close();}
