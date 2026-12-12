@@ -264,6 +264,28 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await expect(live.getByText(id,{exact:true})).toBeVisible();
  await check('Reconnect requires a fresh preview and transport failure invalidates equality while retaining the receipt');
 
+ // 6a) A fresh equal preview invalidates an already-open upgrade confirmation.
+ const available={...equal,daemonVersion:older,previewId:'fixture-upgradable'};
+ await fresh({machines:{remote:{...online,daemonMaintenance:prior}},preview:{result:available}});
+ await checkpoint().click();
+ await upgrade().click();
+ const confirmUpgrade=dialog().getByRole('button',{name:'确认升级',exact:true});
+ await expect(confirmUpgrade).toBeEnabled();
+ await recheck({result:equal});
+ await expectEqual();
+ await expect(confirmUpgrade).toBeVisible();
+ await expect(confirmUpgrade).toBeDisabled();
+ await confirmUpgrade.evaluate(button=>button.click());
+ await expect(receiptDetails().getByText(id,{exact:true})).toBeVisible();
+ await expect(receiptDetails().getByText('替换已确认，重连状态另行核对',{exact:true})).toBeVisible();
+ assert.equal(await previewCalls(),2,'one initial preview and one explicit recheck');
+ assert.deepEqual(await operationCalls(),[],'no maintenance operation queries');
+ assert.equal(await page.evaluate(()=>window.__maintenanceControl.pendingAt),0,'disabled confirmation must not dispatch');
+ await check('Fresh equality disables the open upgrade confirmation and preserves the unrelated replacement receipt');
+ await dialog().getByRole('button',{name:'返回',exact:true}).click();
+ await dialog().getByRole('button',{name:'停止后台',exact:true}).click();
+ await expect(dialog().getByRole('button',{name:'确认停止',exact:true})).toBeEnabled();
+
  // 7) Opening an unknown operation deliberately skips preview loading.
  await fresh({machines:{remote:{...online,daemonMaintenance:{...prior,state:'unknown'}}},preview:{result:equal}});
  await checkpoint().click();
