@@ -78,8 +78,13 @@ async function checkAuditBookmarks(browser,url) {
   const needsReview="需要复核（基线：原记录已核对） · 当前：同一机器和任务编号下有记录，原引用无法核对";
   const refreshVerified=async()=>{
    const [response]=await Promise.all([
-    page.waitForResponse(response=>response.url()===origin+"/rpc"&&response.request().method()==="POST"
-     &&response.request().postDataJSON()?.method==="snapshot"),
+    page.waitForResponse(async response=>{
+     if(response.url()!==origin+"/rpc"||response.request().method()!=="POST"||
+        response.request().postDataJSON()?.method!=="snapshot")return false;
+     const reply=await response.json().catch(()=>null);
+     return reply?.ok===true&&reply.result.directory===dir1&&reply.result.tasks.length===2&&
+      reply.result.tasks[0].requestId===replacement.requestId&&reply.result.tasks[1].requestId===two.requestId;
+    }),
     refresh(),
    ]);
    const {ok,result}=await response.json();

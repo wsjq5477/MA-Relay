@@ -57,6 +57,78 @@ function batchSelectionError(files: File[], entries: Map<string, string>) {
   return '';
 }
 
+function manifestPasteError(input: HTMLTextAreaElement, pasted: string) {
+  const selectionLength = input.selectionEnd - input.selectionStart;
+  const tooLong = pasted.length > 2 * maxManifestLength
+    || input.value.length - selectionLength + pasted.replace(/\r\n/g, '\n').length > maxManifestLength;
+  if (tooLong) return manifestLimitHint;
+  return manifestControl.test(pasted) ? manifestFormatHint : '';
+}
+
+const comparisonLabels = { added: '新增', removed: '移除', changed: '变更', same: '相同' };
+type ComparisonInput = { text: string; error?: string };
+
+function ManifestComparison() {
+  const [original, setOriginal] = useState<ComparisonInput>({ text: '' });
+  const [updated, setUpdated] = useState<ComparisonInput>({ text: '' });
+  const [differencesOnly, setDifferencesOnly] = useState(false);
+  const hintId = useId();
+  const fields = [
+    { label: '原 SHA256SUMS 清单', input: original, setInput: setOriginal },
+    { label: '新 SHA256SUMS 清单', input: updated, setInput: setUpdated },
+  ].map(field => {
+    const { text, error } = field.input;
+    const parsed: ReturnType<typeof parseManifest> = error ? { error } : text ? parseManifest(text) : {};
+    return { ...field, ...parsed };
+  });
+  const baseEntries = fields[0]?.entries;
+  const newEntries = fields[1]?.entries;
+  const rows: { name: string; change: keyof typeof comparisonLabels }[] = [];
+  if (baseEntries && newEntries) {
+    for (const [name, oldDigest] of baseEntries) {
+      const newDigest = newEntries.get(name);
+      const change = newDigest === undefined ? 'removed' : newDigest === oldDigest ? 'same' : 'changed';
+      rows.push({ name, change });
+    }
+    for (const name of newEntries.keys()) {
+      if (!baseEntries.has(name)) rows.push({ name, change: 'added' });
+    }
+  }
+  const visibleRows = differencesOnly ? rows.filter(row => row.change !== 'same') : rows;
+
+  return <details>
+    <summary>比较 SHA256SUMS 清单</summary>
+    <div role="group" aria-label="清单声明比较">
+      {fields.map(({ label, input, setInput, error }, index) => <div key={label}>
+        <label>{label}<textarea rows={4} style={{display: 'block', width: '100%', minWidth: 0, boxSizing: 'border-box'}}
+          value={input.text} spellCheck={false} autoCapitalize="none"
+          aria-invalid={Boolean(error) || undefined} aria-describedby={`${hintId}-${index}`}
+          onPaste={event => {
+            const error = manifestPasteError(event.currentTarget, event.clipboardData.getData('text/plain'));
+            if (!error) return;
+            event.preventDefault();
+            setInput(previous => ({ ...previous, error }));
+          }}
+          onChange={event => {
+            const text = event.currentTarget.value;
+            if (text.length > maxManifestLength) setInput(previous => ({ ...previous, error: manifestLimitHint }));
+            else setInput({ text });
+          }}/></label>
+        <div id={`${hintId}-${index}`} aria-live="polite">{error}</div>
+      </div>)}
+      {baseEntries && newEntries && <div role="group" aria-label="清单声明比较结果">
+        <label><input type="checkbox" checked={differencesOnly}
+          onChange={event => setDifferencesOnly(event.currentTarget.checked)}/>仅显示差异</label>
+        {visibleRows.length ? <ul style={{overflowWrap: 'anywhere'}}>
+          {visibleRows.map(({ name, change }) => <li key={name}>
+            <bdi style={{whiteSpace: 'pre-wrap'}}>{name}</bdi> · {comparisonLabels[change]}
+          </li>)}
+        </ul> : <p>没有声明差异。</p>}
+      </div>}
+    </div>
+  </details>;
+}
+
 export default function LocalChecksumVerify() {
   const [expected, setExpected] = useState('');
   const [pasteRejected, setPasteRejected] = useState(false);
@@ -234,15 +306,11 @@ export default function LocalChecksumVerify() {
         {manifestMode ? <label>SHA256SUMS 清单<textarea rows={4} style={{display: "block", width: "100%", minWidth: 0, boxSizing: "border-box"}} value={manifestText} spellCheck={false} autoCapitalize="none"
           aria-invalid={Boolean(manifestError) || undefined} aria-describedby={formatHintId}
           onPaste={event => {
-            const input = event.currentTarget;
-            const pasted = event.clipboardData.getData('text/plain');
-            const selectionLength = input.selectionEnd - input.selectionStart;
-            const tooLong = pasted.length > 2 * maxManifestLength
-              || input.value.length - selectionLength + pasted.replace(/\r\n/g, '\n').length > maxManifestLength;
-            if (!tooLong && !manifestControl.test(pasted)) return;
+            const error = manifestPasteError(event.currentTarget, event.clipboardData.getData('text/plain'));
+            if (!error) return;
             event.preventDefault();
             resetManifestCoverage();
-            setManifestInputError(tooLong ? manifestLimitHint : manifestFormatHint);
+            setManifestInputError(error);
           }}
           onChange={event => {
             const text = event.currentTarget.value;
@@ -349,6 +417,7 @@ export default function LocalChecksumVerify() {
         }}>复制 SHA-256</button>
         {copyStatus && <p role="status">{copyStatus}</p>}
       </div>}
+      <ManifestComparison/>
     </section>
   </details>;
 }

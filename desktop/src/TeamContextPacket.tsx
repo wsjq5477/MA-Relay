@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { call, time } from './api';
 import type { TeamContext, TeamMessage } from './team-types';
 import { downloadMarkdown, materialFilename } from './team-material-transfer';
 import { emptySelections, packetScope, staleTaskSelection, verifyContextPacket } from './team-context-transfer';
 import type { ContextPacket, ContextSelections } from './team-context-transfer';
+
+function serializePacketJson(packet: ContextPacket) {
+  return JSON.stringify(packet, null, 2) + '\n';
+}
 
 function selectionCoverage<Item>(
   selections: Item[],
@@ -49,6 +53,9 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
   const [selected, setSelected] = useState(emptySelections), [revisions, setRevisions] = useState<Record<string, number>>({});
   const [result, setResult] = useState<{packet: ContextPacket; scope: string; readAt: string} | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [pin, setPin] = useState<{digest: string; bytes: number; count: number; stale: boolean} | null>(null);
+  const [pinning, setPinning] = useState(false), [digestFeedback, setDigestFeedback] = useState('');
+  const receiverDigest = useRef<HTMLInputElement>(null);
   const [older, setOlder] = useState<TeamMessage[]>([]), [cursor, setCursor] = useState(0), [more, setMore] = useState(true), [reading, setReading] = useState(false);
   const alive = useRef(true), generation = useRef(0);
   const scope = packetScope(context, selected), currentScope = useRef(scope); currentScope.current = scope;
@@ -58,13 +65,21 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
   const total = Object.values(selected).reduce((n, items) => n + items.length, 0);
   const targetMember = context.members.find(m => m.agentId === target);
   const validTarget = !!targetMember, stale = staleTaskSelection(context, selected);
-  useEffect(() => {alive.current = true; return () => {alive.current = false; generation.current++;};}, []);
-  useEffect(() => {generation.current++; setResult(null); setBusy(false); setError(''); setNotice('');}, [scope]);
-  function invalidate() {generation.current++; setResult(null); setBusy(false); setError(''); setNotice('');}
+  useLayoutEffect(() => {alive.current = true; return () => {alive.current = false; generation.current++;};}, []);
+  useLayoutEffect(() => {invalidate(true);}, [runId, context.run.runId, context.run.teamId]);
+  useLayoutEffect(() => {invalidate();}, [scope]);
+  function invalidate(clearPin = false) {
+    generation.current++;
+    setResult(null); setBusy(false); setError(''); setNotice('');
+    setPinning(false); setDigestFeedback('');
+    if (receiverDigest.current) receiverDigest.current.value = '';
+    setPin(previous => previous && !clearPin ? {...previous, stale: true} : null);
+  }
   function change(next: ContextSelections) {invalidate(); setSelected(next);}
   async function generate() {
-    const seq = ++generation.current, originalScope = scope;
-    setResult(null); setBusy(true); setError(''); setNotice('');
+    invalidate();
+    const seq = generation.current, originalScope = scope;
+    setBusy(true);
     try {
       const value = await call<unknown>('team.contextPacket', {runId, targetAgentId: target, selections: selected});
       const packet = await verifyContextPacket(value, context, target, selected, pool);
@@ -90,9 +105,38 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
     try {await navigator.clipboard.writeText(ready.packet.markdown); if (alive.current && seq === generation.current) setNotice('已复制选定材料包，尚未发送给目标。');}
     catch {if (alive.current && seq === generation.current) setNotice('复制失败，请手动复制下方已核对的材料包文本。');}
   }
+  async function pinDigest() {
+    if (!ready || pin || pinning) return;
+    const seq = generation.current;
+    setPinning(true); setDigestFeedback('');
+    try {
+      const bytes = new TextEncoder().encode(serializePacketJson(ready.packet));
+      const byteLength = bytes.byteLength;
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      if (alive.current && generation.current === seq) {
+        const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+        setPin({digest, bytes: byteLength, count: total, stale: false});
+      }
+    } catch {
+      if (alive.current && generation.current === seq) setDigestFeedback('无法计算本机 JSON 的 SHA-256。');
+    } finally {
+      if (alive.current && generation.current === seq) setPinning(false);
+    }
+  }
+  function compareDigest() {
+    const field = receiverDigest.current;
+    if (!pin || pin.stale || !field) return;
+    const entered = field.value.trim().toLowerCase();
+    field.value = '';
+    if (!/^[0-9a-f]{64}$/.test(entered)) {
+      setDigestFeedback('请输入 64 位十六进制 SHA-256 摘要。');
+      return;
+    }
+    setDigestFeedback(entered === pin.digest ? 'SHA-256 匹配。' : 'SHA-256 不匹配。');
+  }
   function download(format: 'md' | 'json') {
     if (!ready) return;
-    const p = ready.packet, content = format === 'md' ? p.markdown : JSON.stringify(p, null, 2) + '\n';
+    const p = ready.packet, content = format === 'md' ? p.markdown : serializePacketJson(p);
     const filename = materialFilename(p.source.name + '-' + p.target.name, '上下文包').replace(/\.md$/, '.' + format);
     try {
       if (format === 'md') downloadMarkdown(content, filename);
@@ -208,10 +252,24 @@ export default function TeamContextPacket({runId, context}: {runId: string; cont
       {(total > 0 || rehearsal) && renderSelectionCoverage()}
       <div className="team-actions"><span>已明确选择 {total} 项材料</span><button className="btn primary" disabled={busy || !validTarget || !total || stale} onClick={() => void generate()}>{busy ? '正在核对材料包…' : '生成只读材料包'}</button><button className="btn small" onClick={() => {change(emptySelections()); setRevisions({});}}>清空材料选择</button></div>
       {error && <p className="notice-banner" role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+      {(ready || pin) && <section aria-label="材料包 JSON 摘要核对">
+        {pin ? <>
+          <p>SHA-256 <output aria-label="固定的 JSON SHA-256" style={{overflowWrap: 'anywhere'}}>{pin.digest}</output></p>
+          <p>{pin.bytes} 字节 · {pin.count} 项材料{pin.stale ? ' · 已过期' : ''}</p>
+          <label>接收方 SHA-256<input ref={receiverDigest} autoComplete="off" spellCheck={false}
+            disabled={pin.stale} onChange={() => setDigestFeedback('')}/></label>
+          <button type="button" className="btn small" disabled={pin.stale} onClick={compareDigest}>比较接收方 SHA-256</button>
+          <button type="button" className="btn small" onClick={() => {setPin(null); setDigestFeedback('');}}>清除固定摘要</button>
+          <p className="team-meta">匹配仅核对 JSON 字节，无法确认送达、接收方身份、权限或验收。</p>
+        </> : <button type="button" className="btn small" disabled={pinning} onClick={() => void pinDigest()}>
+          {pinning ? '正在计算 JSON SHA-256…' : '固定材料包 JSON 的 SHA-256'}
+        </button>}
+        {digestFeedback && <p role="status">{digestFeedback}</p>}
+      </section>}
       {ready && <article className="team-context-preview" aria-label="已核对上下文包"><h3>材料包预览 · {ready.packet.target.name}</h3><p className="team-meta">读取于 {time(ready.readAt)} · 仅为本机副本，未通过此入口发送给目标。</p>
         <div className="team-actions"><button className="btn small" onClick={() => void copy()}>复制材料包 Markdown</button><button className="btn small" onClick={() => download('md')}>下载材料包 MD</button><button className="btn small" onClick={() => download('json')}>下载材料包 JSON</button></div>
         <label>已核对材料包 Markdown<textarea aria-label="已核对材料包 Markdown" readOnly rows={16} value={ready.packet.markdown}/></label>
-        <details><summary>已核对材料包 JSON</summary><textarea aria-label="已核对材料包 JSON" readOnly rows={12} value={JSON.stringify(ready.packet, null, 2)}/></details>
+        <details><summary>已核对材料包 JSON</summary><textarea aria-label="已核对材料包 JSON" readOnly rows={12} value={serializePacketJson(ready.packet)}/></details>
       </article>}
     </>}
   </section>;

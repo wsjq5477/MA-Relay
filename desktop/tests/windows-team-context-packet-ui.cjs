@@ -1,5 +1,6 @@
 // Production renderer/Coordinator/SQLite. Controlled machines, no native/model execution.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const {chromium,expect}=require('../node_modules/@playwright/test');
 const {graphFixture}=require('./i06b-ui-fixture.cjs');
 async function main(){
@@ -44,7 +45,7 @@ async function main(){
    return r;
   });
   await page.addInitScript(({directory,pending})=>{localStorage.setItem('agentbridge.team.pending.'+directory,JSON.stringify(pending));Object.defineProperty(navigator,'clipboard',{value:{writeText:v=>window.abCopy(v)},configurable:true});window.agentbridge={call:(m,p={})=>window.abCall(m,p),preferences:async()=>({theme:'light',platform:'win32',version:'CT05 controlled UI',directory,distribution:''}),runtimes:async()=>({platform:'win32',distributions:[]}),pending:async()=>[],savePreferences:async p=>p,closeWindow:async()=>{},stop:async()=>{},machines:async()=>[]};},{directory:f.directory,pending});
-  await page.goto('http://127.0.0.1:'+server.address().port);await page.getByRole('button',{name:'小队协作',exact:true}).click();await page.getByLabel('当前工作',{exact:true}).selectOption(run.runId);
+  await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('.sidebar').getByRole('button',{name:'小队设置',exact:true}).click();await page.locator('.team-workspace').getByRole('combobox',{name:'当前工作',exact:true}).selectOption(run.runId);
   const panel=page.getByRole('region',{name:'选定上下文包',exact:true}),generate=panel.getByRole('button',{name:'生成只读材料包',exact:true});
   await panel.getByRole('button',{name:'打开上下文选材'}).click();await expect(generate).toBeDisabled();assert.equal(calls.filter(x=>x.method==='team.contextPacket').length,0);
   await expect(page.getByRole('button',{name:'查询原小队操作',exact:true})).toBeVisible();
@@ -58,6 +59,30 @@ async function main(){
   assert.equal(await page.evaluate(()=>window.packetExecuted),undefined);assert.equal(await panel.locator('img').count(),0);
   await panel.getByRole('button',{name:'复制材料包 Markdown'}).click();await expect(panel).toContainText('已复制选定材料包');assert.equal(copied,markdown);
   for(const format of ['MD','JSON']){const pendingDownload=page.waitForEvent('download');await panel.getByRole('button',{name:'下载材料包 '+format,exact:true}).click();const download=await pendingDownload;assert(!/[<>:"/\\|?*]/.test(download.suggestedFilename()));const file=path.join(out,'selected-context.'+format.toLowerCase());await download.saveAs(file);if(format==='MD')assert.equal(fs.readFileSync(file,'utf8'),markdown);else{const p=JSON.parse(fs.readFileSync(file,'utf8'));assert.equal(p.documents[0].revision,1);assert.equal(p.tasks[0].round,2);assert.equal(p.artifacts[0].version,'X');assert.equal(p.boundaries.grantsAccess,false);}}
+  const jsonBytes=fs.readFileSync(path.join(out,'selected-context.json'));
+  const previewJson=await panel.getByLabel('已核对材料包 JSON',{exact:true}).inputValue();
+  assert.deepEqual(jsonBytes,Buffer.from(JSON.stringify(JSON.parse(previewJson),null,2)+'\n','utf8'));
+  assert(jsonBytes.includes(Buffer.from('OLD_BODY_中文 😀','utf8')));
+  const digestExpected=createHash('sha256').update(jsonBytes).digest('hex');
+  const digestPanel=panel.getByRole('region',{name:'材料包 JSON 摘要核对',exact:true});
+  const pin=digestPanel.getByRole('button',{name:'固定材料包 JSON 的 SHA-256',exact:true});
+  const digest=digestPanel.getByLabel('固定的 JSON SHA-256',{exact:true});
+  const receiverDigest=digestPanel.getByLabel('接收方 SHA-256',{exact:true});
+  const compare=digestPanel.getByRole('button',{name:'比较接收方 SHA-256',exact:true});
+  const packetReads=calls.filter(x=>x.method==='team.contextPacket').length;
+  await expect(digest).toHaveCount(0);await pin.click();await expect(digest).toHaveText(digestExpected);
+  await expect(digestPanel).toContainText(`${jsonBytes.length} 字节 · 4 项材料`);
+  for(const [entered,feedback] of [
+   [digestExpected.toUpperCase(),'SHA-256 匹配。'],
+   [(digestExpected[0]==='0'?'1':'0')+digestExpected.slice(1),'SHA-256 不匹配。'],
+   [digestExpected+'0','请输入 64 位十六进制 SHA-256 摘要。'],
+  ]){
+   await receiverDigest.fill(entered);await compare.click();
+   await expect(digestPanel.getByRole('status').filter({hasText:feedback})).toBeVisible();
+   await expect(receiverDigest).toHaveValue('');
+  }
+  assert.equal(calls.filter(x=>x.method==='team.contextPacket').length,packetReads);
+  report.checks.push('The explicitly pinned SHA-256 matches the exact UTF-8 JSON download with two-space indentation and terminal LF. Receiver comparison handles a match, mismatch and invalid length locally.');
   assert.deepEqual(await setup('context',{runId:run.runId}),baseline);report.checks.push('Verified preview and real browser MD/JSON downloads match selected old UTF-8 body; HTML remains literal, no unselected bodies and complete public state unchanged.');
   for(const row of await panel.locator('.team-context-choices > details').all())if(await row.getAttribute('open')!==null)await row.locator('summary').click();
   await panel.getByRole('heading',{name:'选定上下文包',exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'selected-context.png')});report.screenshots.push('selected-context.png');
@@ -65,6 +90,30 @@ async function main(){
   clipboardDenied=true;await panel.getByRole('button',{name:'复制材料包 Markdown'}).click();await expect(panel).toContainText('复制失败');assert.equal(await panel.getByLabel('已核对材料包 Markdown').inputValue(),markdown);clipboardDenied=false;
   await panel.getByLabel('上下文目标成员').selectOption(a.agentId);await expect(preview).toHaveCount(0);await generate.click();await expect(preview).toBeVisible();
   report.checks.push('Clipboard rejection keeps verified manual text; changing the target immediately removes previous preview/export controls and requires regeneration.');
+  await expect(digestPanel).toContainText('已过期');await expect(compare).toBeDisabled();
+  await expect(digest).toHaveText(digestExpected);await expect(pin).toHaveCount(0);
+  await digestPanel.getByRole('button',{name:'清除固定摘要',exact:true}).click();
+  await page.evaluate(()=>{
+   const original=crypto.subtle.digest;
+   crypto.subtle.digest=async function(...args){
+    crypto.subtle.digest=original;
+    const value=await original.apply(this,args);
+    await new Promise(resolve=>{window.releasePacketPin=resolve;});
+    return value;
+   };
+  });
+  await pin.click();await expect.poll(()=>page.evaluate(()=>typeof window.releasePacketPin)).toBe('function');
+  await panel.getByLabel('材料修订：'+title,{exact:true}).selectOption('2');await expect(preview).toHaveCount(0);
+  await page.evaluate(async()=>{
+   window.releasePacketPin();delete window.releasePacketPin;
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  await generate.click();await expect(preview).toBeVisible();
+  await expect(digest).toHaveCount(0);await expect(pin).toBeEnabled();
+  await pin.click();await expect(digest).toHaveText(/^[0-9a-f]{64}$/);
+  await panel.getByLabel('材料修订：'+title,{exact:true}).selectOption('1');
+  await expect(digestPanel).toContainText('已过期');await expect(compare).toBeDisabled();
+  report.checks.push('Changing the target or selection makes the pin stale. Regeneration preserves the stale pin until explicit clear. A hash that finishes after a selection change is discarded.');
   corrupt=true;await generate.click();await expect(panel.getByRole('alert')).toContainText('摘要');await expect(preview).toHaveCount(0);corrupt=false;
   oldServer=true;await generate.click();await expect(panel.getByRole('alert')).toContainText('旧后台');await expect(preview).toHaveCount(0);oldServer=false;
   report.checks.push('Corrupted response and unsupported old backend clear export controls; neither falls back to a latest document or previous packet.');
@@ -83,10 +132,12 @@ async function main(){
   await setup('revokeMember',{runId:run.runId,agentId:b.agentId,expectedRevision:(await setup('context',{runId:run.runId})).run.revision});await page.getByRole('button',{name:'刷新工作',exact:true}).click();await expect(panel).toContainText('原目标已不在当前有效成员');await expect(preview).toHaveCount(0);await expect(generate).toBeDisabled();
   report.checks.push('Revoking the chosen target removes preview/export controls on current work refresh and blocks generation without changing original pending operation.');
   await panel.getByLabel('上下文目标成员').selectOption(a.agentId);delayNext=true;await generate.click();await expect.poll(()=>!!releaseDelay).toBe(true);
-  await page.getByLabel('当前工作',{exact:true}).selectOption(other.runId);const bpanel=page.getByRole('region',{name:'选定上下文包',exact:true});await bpanel.getByRole('button',{name:'打开上下文选材'}).click();releaseDelay();releaseDelay=null;
+  await page.locator('.team-workspace').getByRole('combobox',{name:'当前工作',exact:true}).selectOption(other.runId);const bpanel=page.getByRole('region',{name:'选定上下文包',exact:true});await bpanel.getByRole('button',{name:'打开上下文选材'}).click();releaseDelay();releaseDelay=null;
   await expect(bpanel.getByRole('article',{name:'已核对上下文包'})).toHaveCount(0);await expect(bpanel).not.toContainText('OLD_BODY');
+  await expect(digest).toHaveCount(0);
   await bpanel.getByLabel('上下文目标成员').selectOption(a.agentId);await bpanel.getByLabel('选择文档：B文档',{exact:true}).check();await bpanel.getByRole('button',{name:'生成只读材料包',exact:true}).click();await expect(bpanel.getByRole('article',{name:'已核对上下文包'})).toBeVisible();assert((await bpanel.getByLabel('已核对材料包 Markdown').inputValue()).includes('ONLY_B'));
-  report.checks.push('Late A response is discarded after switching work; B starts with empty explicit selection and exports only its own selected materials.');
+  await expect(digest).toHaveCount(0);await pin.click();await expect(digest).toHaveText(/^[0-9a-f]{64}$/);
+  report.checks.push('Switching work clears the previous pin and discards the late A response. B starts with empty selection and supports its own explicit pin.');
   await page.setViewportSize({width:760,height:920});await expect(bpanel.getByRole('button',{name:'下载材料包 JSON'})).toBeVisible();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await bpanel.getByRole('heading',{name:'选定上下文包',exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'narrow-context.png')});report.screenshots.push('narrow-context.png');
   const allowed=new Set(['team.snapshot','team.refresh','team.messages','team.contextPacket']);assert(calls.filter(x=>x.method.startsWith('team.')).every(x=>allowed.has(x.method)));assert.equal(f.calls.filter(x=>x.method==='nodeRequest').length,0);
   assert.deepEqual(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),'agentbridge.team.pending.'+f.directory),pending);assert.deepEqual(report.pageErrors,[]);

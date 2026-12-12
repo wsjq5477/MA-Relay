@@ -13,7 +13,8 @@ async function checkFileDigestHandoff(browser,url) {
  const otherName="unselected-fixture.bin",otherBytes=Buffer.from([0,1,2]);
  const otherHash=createHash("sha256").update(otherBytes).digest("hex");
  const middleName="middle-fixture.bin";
- const localValues=[hash,mismatchHash,malformed,"synthetic.bin",otherName,middleName,otherHash,truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
+ const addedName="z-added-fixture.bin";
+ const localValues=[hash,mismatchHash,malformed,"synthetic.bin",otherName,middleName,addedName,otherHash,truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
  const f=(buffer)=>({name:"synthetic.bin",mimeType:"application/octet-stream",buffer});
  try{
   page.on("pageerror",err=>errors.push(err.message));
@@ -59,8 +60,18 @@ async function checkFileDigestHandoff(browser,url) {
     return arrayBuffer.call(this);
    };
    window.testDigestHold=false;window.digestClipboard=[];window.digestClipboardFail=false;
-   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{if(window.digestClipboardFail)throw Error("fixture");window.digestClipboard.push(text);}}});
+   window.digestClipboardAccesses=0;
+   window.digestCalls=0;
+   Object.defineProperty(navigator,"clipboard",{configurable:true,get:()=>{
+    window.digestClipboardAccesses++;
+    return {writeText:async text=>{
+     window.digestClipboardAccesses++;
+     if(window.digestClipboardFail)throw Error("fixture");
+     window.digestClipboard.push(text);
+    }};
+   }});
    Object.defineProperty(subtle,"digest",{configurable:true,value:async (...args)=>{
+    window.digestCalls++;
     if(window.testDigestHold){await new Promise(resolve=>{window.releaseTestDigest=resolve;});}
     if(window.failDigest)throw Error("fixture hash failure");
     return digest(...args);
@@ -296,6 +307,72 @@ async function checkFileDigestHandoff(browser,url) {
    const files=window.digestReadFiles.slice(start);
    return files[4]===files[1]&&files[8]===files[6]&&files[6]!==files[1];
   },readsBeforeTriage));
+
+  const requestsBeforeCompare=requestCalls;
+  const comparisonIO=()=>page.evaluate(()=>[window.digestFileReads,window.digestCalls,window.digestClipboardAccesses]);
+  const beforeCompare=await comparisonIO();
+  const compareToggle=region.getByText("比较 SHA256SUMS 清单",{exact:true});
+  await compareToggle.press("Enter");
+  const comparison=region.getByRole("group",{name:"清单声明比较",exact:true});
+  const original=comparison.getByRole("textbox",{name:"原 SHA256SUMS 清单",exact:true});
+  const updated=comparison.getByRole("textbox",{name:"新 SHA256SUMS 清单",exact:true});
+  const comparisonResults=comparison.getByRole("group",{name:"清单声明比较结果",exact:true});
+  const compareRows=comparisonResults.getByRole("listitem");
+  const base=`${otherEntry}\r\n${selectedEntry}\r\n${hash}  ${middleName}\r\n`;
+  const revised=`${hash}  ${addedName}\n${hash.toUpperCase()} *${middleName}\n${mismatchHash}  ${otherName}\n${hash}  Synthetic.bin`;
+  const differences=[`${otherName} · 变更`,"synthetic.bin · 移除",`${addedName} · 新增`,"Synthetic.bin · 新增"];
+  const allRows=[differences[0],differences[1],`${middleName} · 相同`,differences[2],differences[3]];
+  const pasteOriginal=text=>original.evaluate((input,text)=>{
+   const data=new DataTransfer();
+   data.setData("text/plain",text);
+   return input.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
+  },text);
+  assert.equal(await pasteOriginal(base),true);
+  await original.fill(base);
+  await expect(comparisonResults).toHaveCount(0);
+  await updated.fill(revised);
+  await expect(compareRows).toHaveText(allRows);
+  await expect(comparisonResults).not.toContainText(/[0-9a-f]{64}/i);
+  const differenceFilter=comparisonResults.getByRole("checkbox",{name:"仅显示差异",exact:true});
+  await differenceFilter.check();
+  await expect(compareRows).toHaveText(differences);
+  await updated.fill(base);
+  await expect(compareRows).toHaveCount(0);
+  await expect(comparisonResults).toContainText("没有声明差异。");
+  await updated.fill(revised);
+  await differenceFilter.uncheck();
+  for (const [field,bad,restored,hint] of [
+   [original,`${base}${hash}  synthetic.bin`,base,duplicate],
+   [updated,`${revised}\n${mismatchHash}  Synthetic.bin`,revised,duplicate],
+   [updated,`${revised}\n${malformed}  ${middleName}`,revised,invalid],
+   [original,Array.from({length:33},(_,index)=>`${hash}  fixture-${index}.bin`).join("\n"),base,"未核对：清单最多 32 条。"],
+   [updated,"x".repeat(8193),revised,"未核对：清单最多 8192 个字符。"],
+  ]) {
+   await field.fill(bad);
+   await expect(field).toHaveAttribute("aria-invalid","true");
+   await expect(comparison.getByText(hint,{exact:true})).toBeVisible();
+   await expect(comparisonResults).toHaveCount(0);
+   await field.fill("");
+   await field.fill(restored);
+   await expect(compareRows).toHaveText(allRows);
+  }
+  assert.equal(await pasteOriginal(`${selectedEntry}\r${otherEntry}`),false);
+  await expect(original).toHaveAttribute("aria-invalid","true");
+  await expect(comparison.getByText(invalid,{exact:true})).toBeVisible();
+  await expect(comparisonResults).toHaveCount(0);
+  await original.fill("");
+  await original.fill(base);
+  await expect(compareRows).toHaveText(allRows);
+  await compareToggle.press("Enter");
+  await expect(comparison).toBeHidden();
+  await expect(manifest).toHaveValue(`${otherEntry}\n${selectedEntry}\n${hash}  ${middleName}`);
+  const finalCoverage=[`${otherName} · 不一致`,"synthetic.bin · 不一致",`${middleName} · 一致`];
+  await expect(coverage.getByRole("listitem")).toHaveText(finalCoverage);
+  await expect(batchRows).toHaveText(finalCoverage.map((row,index)=>`第 ${index+1} 行 · ${row}`));
+  await expect(batchVerify).toBeDisabled();
+  assert.deepEqual(await batchFile.evaluate(input=>Array.from(input.files,file=>file.name)),names);
+  assert.deepEqual(await comparisonIO(),beforeCompare);
+  assert.equal(requestCalls,requestsBeforeCompare);
 
   const summary=page.getByText("核对本机文件 SHA-256",{exact:true});
   await summary.press("Enter");

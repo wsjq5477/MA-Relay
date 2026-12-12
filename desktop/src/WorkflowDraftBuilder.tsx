@@ -35,10 +35,12 @@ const issueGroups: { label: string; keys: NameKey[] }[] = [
 ];
 
 type RoleBinding = "invoker" | "team";
+type PromptKey = (typeof promptFields)[number]["key"];
+type CustomPrompt = { text: string; handoff: boolean | null };
 
 type Draft = {
   names: Record<NameKey, string>;
-  prompts: Record<(typeof promptFields)[number]["key"], string | null>;
+  prompts: Record<PromptKey, CustomPrompt | null>;
   binding: RoleBinding;
   reviewer: { name: string; binding: RoleBinding | "" } | null;
   handoff: boolean;
@@ -64,8 +66,13 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
   const { reviewer } = draft;
   const missingNames = nameFields.filter(({ key }) => !draft.names[key].trim());
   const invalidPrompts = promptFields.filter(({ key }) => {
+    const text = draft.prompts[key]?.text;
+    return text !== undefined && (!text.trim() || text.length > maxPromptLength);
+  });
+  const promptsNeedingReview = promptFields.filter(({ key }) => {
     const prompt = draft.prompts[key];
-    return prompt !== null && (!prompt.trim() || prompt.length > maxPromptLength);
+    return prompt !== null && prompt.handoff !== null && prompt.handoff !== draft.handoff
+      && Boolean(prompt.text.trim());
   });
   const issues = [
     ...missingNames.map(({ key, label }) => ({
@@ -73,6 +80,9 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
     })),
     ...invalidPrompts.map(({ key, label }) => ({
       key, target: `${draftId}-prompt-${key}`, label: `填写${label}（非空白，最多 ${maxPromptLength} 个字符）`,
+    })),
+    ...promptsNeedingReview.map(({ key, label }) => ({
+      key, target: `${draftId}-prompt-${key}`, label: `核对${label}的交接方式`,
     })),
   ];
   if (reviewer) {
@@ -94,6 +104,10 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
   function edit(update: Partial<Draft>) {
     setDraft(current => ({ ...current, ...update }));
     onResultChange(null);
+  }
+
+  function editPrompt(key: PromptKey, prompt: CustomPrompt | null) {
+    edit({ prompts: { ...draft.prompts, [key]: prompt } });
   }
 
   function showJson() {
@@ -118,14 +132,14 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           id: firstStep,
           name: names.first.trim(),
           role: owner,
-          prompt: prompts.first ?? (handoff ? "整理已有材料，形成供核对的产物。" : "整理已有材料的要点。"),
+          prompt: prompts.first?.text ?? (handoff ? "整理已有材料，形成供核对的产物。" : "整理已有材料的要点。"),
           output: handoff ? "artifact" : "text",
         },
         {
           id: "follow-up",
           name: names.second.trim(),
           role: reviewer ? reviewerRole : owner,
-          prompt: prompts.second ?? (handoff ? "核对前一步的产物并记录结果。" : "概括已整理的要点。"),
+          prompt: prompts.second?.text ?? (handoff ? "核对前一步的产物并记录结果。" : "概括已整理的要点。"),
           ...(handoff
             ? { output: "artifact-check", artifactSource: firstStep }
             : { output: "text" }),
@@ -221,22 +235,43 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
       <p id={`${draftId}-condition-note`}>由调用方在运行前选择「{followUpDecision.name}」输入选项。这不是第一步的输出。</p>
       {promptFields.map(({ key, label }) => {
         const prompt = draft.prompts[key];
+        const promptId = `${draftId}-prompt-${key}`;
+        const needsReview = promptsNeedingReview.some(field => field.key === key);
         return <div key={key}>
           <label>
-            <input type="checkbox" checked={prompt !== null}
-              onChange={event => edit({
-                prompts: { ...draft.prompts, [key]: event.currentTarget.checked ? "" : null },
-              })} />
+            <input id={`${promptId}-custom`} type="checkbox" checked={prompt !== null}
+              onChange={event => editPrompt(
+                key,
+                event.currentTarget.checked ? { text: "", handoff: null } : null,
+              )} />
             自定义{label}
           </label>
           {prompt !== null && <label style={{ display: "block" }}>
             {label}
-            <textarea id={`${draftId}-prompt-${key}`} value={prompt} required maxLength={maxPromptLength} rows={3}
+            <textarea id={promptId} value={prompt.text} required maxLength={maxPromptLength} rows={3}
+              aria-describedby={needsReview ? `${promptId}-handoff-note` : undefined}
               autoComplete="off" spellCheck={false} style={fieldStyle}
-              onChange={event => edit({
-                prompts: { ...draft.prompts, [key]: event.currentTarget.value },
-              })} />
+              onChange={event => {
+                const text = event.currentTarget.value;
+                editPrompt(key, {
+                  text,
+                  handoff: prompt.handoff ?? (text.trim() ? draft.handoff : null),
+                });
+              }} />
           </label>}
+          {needsReview && prompt !== null && <div>
+            <p id={`${promptId}-handoff-note`}>
+              交接方式已切换为{draft.handoff ? "产物交接" : "纯文本"}。请核对此提示词。
+            </p>
+            <button type="button" aria-label={`确认保留${label}`} onClick={() => {
+              editPrompt(key, { ...prompt, handoff: draft.handoff });
+              document.getElementById(promptId)?.focus();
+            }}>确认保留</button>
+            <button type="button" aria-label={`恢复默认提示词（${label}）`} onClick={() => {
+              editPrompt(key, null);
+              document.getElementById(`${promptId}-custom`)?.focus();
+            }}>恢复默认提示词</button>
+          </div>}
         </div>;
       })}
       {issues.length > 0 && <ul aria-label="草稿待处理项">
@@ -246,7 +281,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
           return <li key={label}>
             <span>{label}</span>
             <ul>
-              {group.map(issue => <li key={issue.target}>
+              {group.map(issue => <li key={issue.label}>
                 <button type="button" onClick={() => document.getElementById(issue.target)?.focus()}>
                   {issue.label}
                 </button>

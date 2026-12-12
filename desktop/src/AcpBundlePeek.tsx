@@ -15,7 +15,7 @@ type ParsedBundle = {
   overview: Overview;
   contents: readonly Uint8Array[];
 };
-type DigestBundle = { overview: Overview; digests: readonly string[] | null; fileDigest: string | null };
+type DigestBundle = { overview: Overview; digests: readonly (string | null)[]; fileDigest: string | null };
 const compatibilityStatus = {
   "bundle-schema": "源码包格式版本不受支持。请向提供方索取 schemaVersion 为 1 的 ACP 源码包。",
   "manifest-schema": "清单格式版本不受支持。请向提供方索取 manifest.schemaVersion 为 1 的 ACP 源码包。",
@@ -152,7 +152,7 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
           return;
         }
         const [digests, fileDigest] = await Promise.all([
-          Promise.all(bundle.contents.map(entry => sha256(new Uint8Array(entry)))).catch(() => null),
+          Promise.all(bundle.contents.map(entry => sha256(new Uint8Array(entry)).catch(() => null))),
           sha256(source).catch(() => null),
         ]);
         if (!isCurrent()) return;
@@ -197,30 +197,38 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
   </div>;
 }
 
-type FileComparison = "unavailable" | {
-  versionChange: { before: string; after: string } | null;
-  changed: readonly { before: ArtifactOverview; after: ArtifactOverview }[];
+type FileComparison = {
+  before: ArtifactOverview;
+  after: ArtifactOverview;
+  status: "match" | "differ" | "unknown";
 };
-type Comparison = "different-id" | { rawMatch: boolean | null; versionMatch: boolean; files: FileComparison } | null;
+type BundleComparison = {
+  rawMatch: boolean | null;
+  versionChange: { before: string; after: string } | null;
+  files: readonly FileComparison[];
+};
+type Comparison = "different-id" | BundleComparison | null;
 
-function comparisonSummary(comparison: "different-id" | FileComparison, differencesOnly: boolean): string {
+function comparisonSummary(comparison: "different-id" | BundleComparison, differencesOnly: boolean): string {
   if (comparison === "different-id") return "插件标识不同，无法比较文件内容。";
-  if (comparison === "unavailable") return "当前环境无法计算内容摘要，仍可查看两份包的声明。";
 
-  const { versionChange, changed } = comparison;
-  const files = changed.length
-    ? `文件内容有差异：${changed.map(({ before }) => before.name).join("、")}。`
-    : "";
+  const { versionChange, files } = comparison;
+  const changed = files.filter(({ status }) => status === "differ");
+  const unknown = files.filter(({ status }) => status === "unknown");
+  const content = [
+    changed.length ? `文件内容有差异：${changed.map(({ before }) => before.name).join("、")}。` : "",
+    unknown.length ? `文件内容比较未知：${unknown.map(({ before }) => before.name).join("、")}。` : "",
+  ].join("");
   if (differencesOnly) {
     const version = versionChange ? `声明版本 ${versionChange.before} → ${versionChange.after}。` : "";
-    return (version + files) || "所比较的声明版本和四个文件内容一致。";
+    return (version + content) || "所比较的声明版本和四个文件内容一致。";
   }
-  return `${versionChange ? "声明版本不同。" : "声明版本相同。"}${files || "四个声明文件的内容一致。"}`;
+  return `${versionChange ? "声明版本不同。" : "声明版本相同。"}${content || "四个声明文件的内容一致。"}`;
 }
 
 export default function AcpBundlePeek() {
   const packages = useRef<[DigestBundle | null, DigestBundle | null]>([null, null]);
-  const [packageComparison, setComparison] = useState<Comparison>(null);
+  const [comparison, setComparison] = useState<Comparison>(null);
   const [differencesOnly, setDifferencesOnly] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"copying" | "copied" | "failed" | null>(null);
   const copyGeneration = useRef(0);
@@ -242,31 +250,24 @@ export default function AcpBundlePeek() {
     const rawMatch = first.fileDigest === null || second.fileDigest === null
       ? null : first.fileDigest === second.fileDigest;
     const beforeVersion = first.overview.version, afterVersion = second.overview.version;
-    const versionMatch = beforeVersion === afterVersion;
-    const before = first.digests, after = second.digests;
-    if (!before || !after) { setComparison({ rawMatch, versionMatch, files: "unavailable" }); return; }
-    const changed = first.overview.files.flatMap((file, index) =>
-      before[index] === after[index] ? [] : [{ before: file, after: second.overview.files[index]! }],
-    );
-    const versionChange = versionMatch ? null : { before: beforeVersion, after: afterVersion };
-    setComparison({ rawMatch, versionMatch, files: { versionChange, changed } });
+    const versionChange = beforeVersion === afterVersion ? null : { before: beforeVersion, after: afterVersion };
+    const files = first.overview.files.map((before, index): FileComparison => {
+      const left = first.digests[index] ?? null;
+      const right = second.digests[index] ?? null;
+      const status = left === null || right === null ? "unknown" : left === right ? "match" : "differ";
+      return { before, after: second.overview.files[index]!, status };
+    });
+    setComparison({ rawMatch, versionChange, files });
   }
 
-  const comparison = typeof packageComparison === "object" ? packageComparison?.files ?? null : packageComparison;
-
   async function copyComparison(button: HTMLButtonElement) {
-    if (!packageComparison || packageComparison === "different-id" || copyStatus === "copying") return;
+    if (!comparison || comparison === "different-id" || copyStatus === "copying") return;
     const generation = ++copyGeneration.current;
-    const { rawMatch, versionMatch, files } = packageComparison;
-    const fileStatuses = expectedFiles.map(name => {
-      if (files === "unavailable") return `${name} unknown`;
-      const differs = files.changed.some(({ before }) => before.name === name);
-      return `${name} ${differs ? "differ" : "match"}`;
-    });
+    const { rawMatch, versionChange, files } = comparison;
     const text = [
       `package-bytes ${rawMatch === null ? "unknown" : rawMatch ? "match" : "differ"}`,
-      `declared-version ${versionMatch ? "match" : "differ"}`,
-      ...fileStatuses,
+      `declared-version ${versionChange ? "differ" : "match"}`,
+      ...files.map(({ before, status }) => `${before.name} ${status}`),
       "仅比较所选包的原始字节、声明版本和文件内容，不验证来源或安装。",
     ].join("\n");
 
@@ -281,8 +282,11 @@ export default function AcpBundlePeek() {
     if (button.isConnected && generation === copyGeneration.current) setCopyStatus(result);
   }
 
-  const canFilter = comparison !== null && typeof comparison === "object";
+  const canFilter = comparison !== null && comparison !== "different-id";
   const showDifferences = canFilter && differencesOnly;
+  const visibleFiles = canFilter
+    ? comparison.files.filter(({ status }) => !showDifferences || status !== "match")
+    : [];
 
   return <details className="settings-local-inspection">
     <summary>预览 ACP 源码包</summary>
@@ -297,37 +301,35 @@ export default function AcpBundlePeek() {
           onChange={event => setDifferencesOnly(event.currentTarget.checked)} />
         仅显示差异
       </label>}
-      {comparison && <>
-        <p role="status" aria-label="文件内容比较">
-          {comparisonSummary(comparison, showDifferences)}
-        </p>
-        {packageComparison && typeof packageComparison === "object" && <details>
+      {comparison && <p role="status" aria-label="文件内容比较">
+        {comparisonSummary(comparison, showDifferences)}
+      </p>}
+      {canFilter && <>
+        <details>
           <summary>核对交付包</summary>
           <ul aria-label="交付包核对结果">
-            <li>{packageComparison.rawMatch === null ? "所选包原始字节 SHA-256 比较未知"
-              : packageComparison.rawMatch ? "所选包原始字节 SHA-256 一致" : "所选包原始字节 SHA-256 不同"}</li>
-            <li>{packageComparison.files === "unavailable" ? "声明文件 SHA-256 比较未知"
-              : packageComparison.files.changed.length ? "声明文件 SHA-256 有差异"
-              : packageComparison.files.versionChange ? "声明文件 SHA-256 一致，声明版本不同"
-              : "声明文件 SHA-256 一致，声明版本相同"}</li>
+            <li>{comparison.rawMatch === null ? "所选包原始字节 SHA-256 比较未知"
+              : comparison.rawMatch ? "所选包原始字节 SHA-256 一致" : "所选包原始字节 SHA-256 不同"}</li>
+            <li>{comparison.versionChange ? "声明版本不同" : "声明版本相同"}</li>
           </ul>
-        </details>}
-        {typeof comparison === "object" && comparison.changed.length > 0 &&
-          <ul aria-label="变更文件核对">
-            {comparison.changed.map(({ before, after }) =>
+        </details>
+        {comparison.files.some(({ before, after }) => before.missingContent || after.missingContent) &&
+          <p>至少一个声明文件缺少内容，请向提供方索取完整文件。</p>}
+        {visibleFiles.length > 0 &&
+          <ul aria-label="文件内容核对">
+            {visibleFiles.map(({ before, after, status }) =>
               <li key={before.name}>
-                {before.name} · 原包 {before.bytes} 字节{before.missingContent ? "（缺少内容）" : ""}
+                {before.name} · {status === "match" ? "内容一致" : status === "differ" ? "内容有差异" : "比较未知"}
+                {" · 原包 "}{before.bytes} 字节{before.missingContent ? "（缺少内容）" : ""}
                 {" → 对比包 "}{after.bytes} 字节{after.missingContent ? "（缺少内容）" : ""}
               </li>)}
           </ul>}
-        {comparison !== "different-id" && <>
-          <button type="button" className="btn small" disabled={copyStatus === "copying"} onClick={event => void copyComparison(event.currentTarget)}>
-            复制文件比较摘要
-          </button>
-          <span role="status">
-            {copyStatus === "copied" ? "已复制摘要。" : copyStatus === "failed" ? "无法写入剪贴板。" : ""}
-          </span>
-        </>}
+        <button type="button" className="btn small" disabled={copyStatus === "copying"} onClick={event => void copyComparison(event.currentTarget)}>
+          复制文件比较摘要
+        </button>
+        <span role="status">
+          {copyStatus === "copied" ? "已复制摘要。" : copyStatus === "failed" ? "无法写入剪贴板。" : ""}
+        </span>
       </>}
     </section>
   </details>;
