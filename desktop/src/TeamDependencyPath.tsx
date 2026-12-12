@@ -122,8 +122,14 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
           <h4>本地记录中的共同阻塞</h4>
           <ul>{sharedBlockers.map(({target, branches})=><li key={target.workItemId}>
             <strong>{target.title} · {target.workItemId}</strong>
-            <span> · {branches.size} 项直接依赖（{[...branches.values()]
-              .map(branch=>`${branch.title} · ${branch.workItemId}`).join("、")}）</span>
+            <span> · {branches.size} 项直接依赖（{[...branches.values()].map((branch,index)=>
+              <span key={branch.workItemId}>
+                {index>0&&"、"}
+                <button type="button" className="text-btn"
+                  aria-label={`定位直接依赖任务：${branch.title} · ${branch.workItemId}`}
+                  onClick={()=>onLocate(branch)}>{branch.title} · {branch.workItemId}</button>
+              </span>
+            )}）</span>
             <button type="button" className="text-btn"
               aria-label={`定位共同阻塞任务：${target.title} · ${target.workItemId}`}
               onClick={onLocate.bind(null, target)}>定位任务</button>

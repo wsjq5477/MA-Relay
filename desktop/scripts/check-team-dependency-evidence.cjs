@@ -17,6 +17,8 @@ async function checkTeamDependencyEvidence(browser,url){
    const {method,params={}}=req.postDataJSON();let result;
    if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
    if(method==="preview.preferences")result={directory:"",platform:"win32",theme:"dark",distribution:""};
+   if(method==="graphPending")result=[];
+   if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run,triageRun]};
    if(method==="team.refresh"&&(params.runId===run.runId||params.runId===triageRun.runId)){
     const currentRun=params.runId===triageRun.runId?triageRun:run;

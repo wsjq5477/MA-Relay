@@ -16,7 +16,8 @@ async function checkTeamDependencyPath(browser,url){
   item("prepare","准备阶段","waiting",["compile"]),
   {...item("secondary","准备阶段","waiting",["compile"]),description:"secondary 的合成记录"},
   item("separate","独立准备","waiting",["other-compile"]),
-  item("compile","编译产物","blocked"),item("other-compile","编译产物","blocked"),
+  {...item("compile","编译产物","blocked"),description:"主编译的合成记录"},
+  item("other-compile","编译产物","blocked"),
   item("shared-downstream","汇合任务","waiting",["prepare","secondary"]),
   item("both-paths","直接与间接","waiting",["compile","prepare"]),
   item("cycle-a","循环甲","waiting",["cycle-b"]),item("cycle-b","循环乙","waiting",["cycle-a"]),
@@ -24,7 +25,7 @@ async function checkTeamDependencyPath(browser,url){
  const refreshedTitle="刷新后的编译产物";
  const refreshMarker={...member,agentId:"dependency-path-refresh-marker",entryKey:"path-refresh-marker",name:"等价刷新标记",role:"member"};
  const d="E:\\Synthetic-Dependency-Path",unexpected=[],errors=[];let outage=false,showRefreshMarker=false,renameTargetOnRefresh=false,showSharedBlocker=false;
- let impactOverride;
+ let impactOverride,refreshes=0;
  try{
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",async route=>{
@@ -37,6 +38,7 @@ async function checkTeamDependencyPath(browser,url){
    if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
    if(method==="team.snapshot")result={stage:"I07C1",automaticCoordination:false,agents:[member],teams:[],runs:[run]};
    if(method==="team.refresh"&&params.runId===run.runId){
+    refreshes++;
     if(outage)return route.fulfill({json:{ok:false,error:{code:"FIXTURE_OFFLINE",message:"fixture unavailable"}}});
     const source=impactOverride??(showSharedBlocker?sharedBase:base);
     const workItems=renameTargetOnRefresh
@@ -49,10 +51,14 @@ async function checkTeamDependencyPath(browser,url){
   });
   await page.goto(url);
   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
-  await page.getByRole("combobox",{name:"当前工作",exact:true}).selectOption(run.runId);
+  const currentWork=page.getByRole("combobox",{name:"当前工作",exact:true});
+  await currentWork.selectOption(run.runId);
   await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
   const pathToggle=page.getByLabel("任务：交付目标",{exact:true}).getByText("追踪未完成的依赖路径",{exact:true});
-  await pathToggle.press("Enter");
+  const ensureOpen=async summary=>{
+   if(!await summary.evaluate(el=>el.closest("details").open))await summary.press("Enter");
+  };
+  await ensureOpen(pathToggle);
   const view=page.getByRole("region",{name:"依赖路径",exact:true});
   const filter=view.getByRole("combobox",{name:"筛选依赖证据",exact:true});
   await expect(filter).toHaveValue("all");
@@ -139,10 +145,33 @@ async function checkTeamDependencyPath(browser,url){
   await expect(sharedRow).toHaveCount(1);
   await expect(firstUnresolved).toBeVisible();
   await expect(distinctPath).toHaveCount(0);
-  await filter.selectOption("all");
   const search=page.getByRole("searchbox",{name:"搜索小队任务",exact:true});
-  await search.fill("compile");
-  const compileCard=page.getByRole("article",{name:"任务：编译产物",exact:true});
+  const secondaryCard=page.getByRole("article",{name:"任务：准备阶段",exact:true})
+   .filter({hasText:"secondary 的合成记录"});
+  const secondaryHeading=secondaryCard.getByRole("heading",{name:"准备阶段",exact:true});
+  const confirmSecondary=async query=>{
+   await expect(clear).toBeFocused();
+   await expect(search).toHaveValue(query);
+   await expect(secondaryCard).toHaveCount(0);
+   await clear.press("Enter");
+   await expect(search).toHaveValue("");
+   await expect(secondaryHeading).toBeVisible();
+   await expect(secondaryHeading).not.toBeFocused();
+   await jump.getByRole("button",{name:"定位依赖任务",exact:true}).press("Enter");
+   await expect(secondaryHeading).toBeFocused();
+   await expect(jump).toHaveCount(0);
+   await expect(currentWork).toHaveValue(run.runId);
+  };
+  const beforeBranch=refreshes;
+  await expect(sharedRow.getByRole("button",{name:/^定位直接依赖任务：/})).toHaveCount(2);
+  await expect(sharedRow.getByRole("button",{name:"定位直接依赖任务：准备阶段 · prepare",exact:true})).toBeVisible();
+  await sharedRow.getByRole("button",{name:"定位直接依赖任务：准备阶段 · secondary",exact:true}).press("Enter");
+  await expect(filter).toHaveValue("gaps");
+  await confirmSecondary("交付目标");
+  assert.equal(refreshes,beforeBranch);
+  await search.fill("编译产物");
+  const compileCard=page.getByRole("article",{name:"任务：编译产物",exact:true})
+   .filter({hasText:"主编译的合成记录"});
   const toggle=compileCard.getByText("查看下游影响",{exact:true});
   const impact=page.getByRole("region",{name:"下游影响",exact:true});
   await expect(impact).toHaveCount(0);
@@ -156,14 +185,7 @@ async function checkTeamDependencyPath(browser,url){
   await expect(impactRows.filter({hasText:"直接与间接 · both-paths"})).toContainText("直接依赖");
   await expect(impact).not.toContainText(/循环甲|循环乙|other-compile/);
   await impact.getByRole("button",{name:"定位下游任务：准备阶段 · secondary",exact:true}).press("Enter");
-  await expect(clear).toBeFocused();
-  await expect(search).toHaveValue("compile");
-  await clear.press("Enter");
-  await jump.getByRole("button",{name:"定位依赖任务",exact:true}).press("Enter");
-  const secondaryCard=page.getByRole("article",{name:"任务：准备阶段",exact:true})
-   .filter({hasText:"secondary 的合成记录"});
-  await expect(secondaryCard.getByRole("heading",{name:"准备阶段",exact:true})).toBeFocused();
-  await expect(jump).toHaveCount(0);
+  await confirmSecondary("编译产物");
   for(const invalid of [
    [...sharedBase,item("shared-downstream","重复下游","waiting",["compile"])],
    sharedBase.map(row=>row.workItemId==="compile"?{...row,dependsOn:["shared-downstream"]}:row),
@@ -178,6 +200,7 @@ async function checkTeamDependencyPath(browser,url){
    await expect(impactRows).toHaveCount(5);
   }
   await search.fill("交付目标");
+  await ensureOpen(pathToggle);
   const sharedLocate=sharedRow.getByRole("button",{name:"定位共同阻塞任务：编译产物 · compile",exact:true});
   await sharedLocate.press("Enter");
   await expect(clear).toBeFocused();
@@ -191,12 +214,14 @@ async function checkTeamDependencyPath(browser,url){
   await expect(overview).toContainText("暂不显示依赖总览");
   await expect(view).not.toContainText("编译产物");
   await search.fill("");
+  await ensureOpen(toggle);
   await expect(impact.getByRole("status")).toContainText("暂不显示下游影响");
   await expect(impact.getByRole("button")).toHaveCount(0);
   await expect(impactRows).toHaveCount(0);
   outage=false;
   await search.fill("交付目标");
   await refresh.evaluate(button=>button.click());
+  await ensureOpen(pathToggle);
   await expect(filter).toHaveValue("all");
   impactOverride=base.map(row=>row===root?{...row,dependsOn:["done"]}:row);
   await refresh.evaluate(button=>button.click());

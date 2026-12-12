@@ -16,8 +16,18 @@ async function check(label){await collect();assert.equal(calls.filter(c=>c.busin
 // fixture has no installProgress/daemonMaintenance/upload-warning and no controllable receipt.
 function maintenanceControl(initial){
  const control=window.__maintenanceControl={machines:{...(initial.machines||{})},graphPending:initial.graphPending||[],operations:{...(initial.operations||{})},pendingAt:0,operationCalls:[]};
+ control.preview=initial.preview;
+ control.previewCalls=0;
  const original=window.agentbridge.call;
  window.agentbridge.call=async(method,params={})=>{
+  if(method==='machine.daemonPreview'&&params.machineId==='remote'&&control.preview){
+   const {result,hold,error,transport}=control.preview;
+   control.previewCalls++;
+   if(hold)await new Promise(resolve=>{control.releasePreview=resolve;});
+   if(transport)throw new Error(transport);
+   if(error)return {ok:false,error:{code:'PREVIEW_FAILED',message:error}};
+   return {ok:true,result:structuredClone(result)};
+  }
   if(method==='graphPending')return {ok:true,result:structuredClone(control.graphPending)};
   if(method==='machine.operation'){
    control.operationCalls.push({operationId:params.operationId,at:Date.now()});
@@ -63,6 +73,8 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await dialog().getByRole('button',{name:'升级后台',exact:true}).click();
  await dialog().getByRole('button',{name:'确认升级',exact:true}).click();
  await expect(dialog().getByText('已发送维护指令，等待远端切换（原操作已保留，不会重做）')).toBeVisible();
+ const noUpgrade=()=>dialog().getByText(/无需升级/);
+ await expect(noUpgrade()).toHaveCount(0);
  await expect(dialog().getByRole('button',{name:'升级后台',exact:true})).toBeDisabled();
  await expect(dialog().getByRole('button',{name:'确认升级',exact:true})).toBeDisabled();
  const stored=await ledger();assert.equal(stored.length,1);assert.equal(stored[0].action,'maintainDaemon');assert.equal(stored[0].connectionId,'fixture-ssh');const originalId=stored[0].operationId;
@@ -107,7 +119,7 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await fresh({machines:{remote:{daemonVersion:null,online:true,connectionState:'reconnecting',daemonMaintenance:{operationId:id,state:'confirmed',action:'replace',data:receiptPayload}}}},390,844);
  const case4Start=calls.length;
  const remote=page.locator('.inventory-machine').filter({hasText:'远端测试机器'});
- const checkpoint=()=>remote.locator('.inventory-machine-title').getByRole('button',{name:/^(?:上次)?(?:替换|升级).* · 查看$/});
+ const checkpoint=()=>page.locator('.inventory-machine').filter({hasText:'远端测试机器'}).locator('.inventory-machine-title').getByRole('button',{name:/^(?:上次)?(?:替换|升级).* · 查看$/});
  await expect(checkpoint()).toHaveText('替换已确认，重连未确认 · 查看');
  await checkpoint().click();
  const confirmed=receiptDetails();
@@ -171,6 +183,118 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await check('390px: confirmed maintenance details follow live connection snapshots and retain a selectable original ID, with neutral history for a busy rejection');
  await collect();
  assert.equal(calls.slice(case4Start).filter(c=>c.method==='machine.maintainDaemon').length,0,'receipt views and snapshot changes must not dispatch maintenance');
+
+ // 5) A successful, current preview is required even without maintenance history.
+ const version='0.6.0-alpha.24',older='0.6.0-alpha.23',comparisonStart=calls.length;
+ const equal={daemonVersion:version,targetVersion:version,previewId:'fixture-equal',installPath:'/fixture',stateDirectory:'/fixture/state'};
+ const online={online:true,connectionState:'online',daemonVersion:version};
+ const row=()=>dialog().getByText(/^实际版本：/);
+ const upgrade=()=>dialog().getByRole('button',{name:'升级后台',exact:true});
+ const previewCalls=()=>page.evaluate(()=>window.__maintenanceControl.previewCalls);
+ const expectEqual=async()=>{
+  await expect(row()).toHaveText('实际版本：'+version+' · 本程序版本：'+version);
+  await expect(noUpgrade()).toHaveCount(1);
+  await expect(noUpgrade()).toHaveText('当前预览中，后台版本与本程序配套版本一致，无需升级。');
+  await expect(noUpgrade()).toBeVisible();
+  await expect(upgrade()).toBeDisabled();
+ };
+ const recheck=async preview=>{
+  await page.evaluate(p=>{const c=window.__maintenanceControl;c.preview=p;if(p.hold)delete c.releasePreview;},preview);
+  await dialog().getByRole('button',{name:'重新检查维护状态',exact:true}).click();
+  if(preview.hold)await page.waitForFunction(()=>typeof window.__maintenanceControl.releasePreview==='function');
+ };
+ await fresh({machines:{remote:{...online,daemonMaintenance:null}},preview:{result:equal}});
+ await openMaintenance();
+ await expectEqual();
+ await expect(dialog().locator('[aria-label="上次维护结果"]')).toHaveCount(0);
+ await expect(dialog()).not.toContainText('以上只是历史记录');
+ await recheck({hold:true,error:'预览失败'});
+ await expect(noUpgrade()).toHaveCount(0);
+ await page.evaluate(()=>window.__maintenanceControl.releasePreview());
+ await expect(dialog().getByRole('alert')).toContainText('预览失败');
+ await expect(noUpgrade()).toHaveCount(0);
+ await recheck({result:equal});
+ await expectEqual();
+ await recheck({result:equal,hold:true});
+ await expect(noUpgrade()).toHaveCount(0);
+ await recheck({result:{...equal,daemonVersion:older,previewId:'fixture-different'}});
+ await expect(row()).toHaveText('实际版本：'+older+' · 本程序版本：'+version);
+ await page.evaluate(async()=>{window.__maintenanceControl.releasePreview();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+ await expect(row()).toHaveText('实际版本：'+older+' · 本程序版本：'+version);
+ await expect(upgrade()).toBeEnabled();
+ await expect(noUpgrade()).toHaveCount(0);
+ assert.equal(await previewCalls(),5,'one initial preview and four explicit rechecks');
+ await check('Fresh equality without history disappears during reload, after a failed IPC response and after a late superseded response');
+
+ // 6) Preserve historical evidence separately from the current comparison.
+ const refusal={operationId:id,state:'rejected',action:'upgrade',error:{code:'DAEMON_STAGE_REJECTED',message:'原版本与历史保留。'}};
+ await fresh({machines:{remote:{...online,daemonMaintenance:refusal}},preview:{result:equal}},390,844);
+ await checkpoint().click();
+ await expectEqual();
+ const history=receiptDetails();
+ for(const text of [id,'升级已拒绝',refusal.error.code,refusal.error.message])
+  await expect(history.getByText(text,{exact:true})).toBeVisible();
+ await expect(history).toContainText('以上只是历史记录，不代表当前失败。');
+ await expect(history).not.toContainText(/无需升级|已受管|运行正常|安装已验证/);
+ await history.getByText(id,{exact:true}).selectText();
+ assert.equal(await page.evaluate(()=>window.getSelection().toString()),id);
+ assert.ok(await dialog().evaluate(modal=>[document.documentElement,modal,modal.querySelector('.modal-body')].every(e=>e.scrollWidth<=e.clientWidth+1)),'390px comparison must not overflow');
+ await check('390px equality preserves selectable rejection ID, exact reason and code outside the comparison');
+
+ const prior={operationId:id,state:'confirmed',action:'replace'};
+ await fresh({machines:{remote:{...online,daemonMaintenance:prior}},preview:{result:equal}});
+ await checkpoint().click();
+ await expectEqual();
+ const live=receiptDetails();
+ await expect(live.getByText(id,{exact:true})).toBeVisible();
+ await expect(live.getByText('替换已确认，重连状态另行核对',{exact:true})).toBeVisible();
+ await expect(live).toContainText('当前连接：在线');
+ await expect(live).not.toContainText('无需升级');
+ for(const [connectionState,label] of [['reconnecting','重连中'],['online','在线']]){
+  await page.evaluate(state=>{window.__maintenanceControl.machines.remote.connectionState=state;},connectionState);
+  await expect(live).toContainText('当前连接：'+label,{timeout:10000});
+  await expect(noUpgrade()).toHaveCount(0);
+ }
+ assert.equal(await previewCalls(),1,'snapshot changes must not request a preview');
+ await recheck({result:equal});
+ await expectEqual();
+ await recheck({transport:'预览通道失败'});
+ await expect(dialog().getByRole('alert')).toContainText('预览通道失败');
+ await expect(noUpgrade()).toHaveCount(0);
+ await expect(live.getByText(id,{exact:true})).toBeVisible();
+ await check('Reconnect requires a fresh preview and transport failure invalidates equality while retaining the receipt');
+
+ // 7) Opening an unknown operation deliberately skips preview loading.
+ await fresh({machines:{remote:{...online,daemonMaintenance:{...prior,state:'unknown'}}},preview:{result:equal}});
+ await checkpoint().click();
+ await expect(receiptDetails().getByText(id,{exact:true})).toBeVisible();
+ await expect(receiptDetails().getByText('替换尚未确认',{exact:true})).toBeVisible();
+ await expect(dialog().getByRole('button',{name:'查询原维护操作',exact:true})).toBeVisible();
+ await expect(dialog().getByText('已发送维护指令，等待远端切换（原操作已保留，不会重做）')).toBeVisible();
+ await expect(row()).toHaveCount(0);
+ assert.equal(await previewCalls(),0,'pending original operation must suppress preview requests');
+ await expect(noUpgrade()).toHaveCount(0);
+ await check('Unknown replacement retains its original ID and query action without requesting or displaying a preview');
+
+ // 8) All remaining negative cases must load their controlled preview first.
+ for(const [patch,change] of [
+  [{daemonVersion:null},{}],[{daemonVersion:older},{}],
+  [{connectionState:'reconnecting'},{}],[{online:false,connectionState:'disconnected'},{}],
+  [{online:false},{}],[{connectionState:'disconnected'},{}],
+  [{daemonVersion:''},{daemonVersion:'',targetVersion:''}],[{daemonVersion:' '},{daemonVersion:' ',targetVersion:' '}],
+  [{daemonVersion:'unknown'},{daemonVersion:'unknown',targetVersion:'unknown'}],
+  [{},{replacementRequired:true}],
+ ]){
+  await fresh({machines:{remote:{...online,daemonMaintenance:prior,...patch}},preview:{result:{...equal,...change}}});
+  await checkpoint().click();
+  await expect(row()).toBeVisible();
+  assert.equal(await previewCalls(),1,'each non-pending case must load its controlled preview');
+  await expect(noUpgrade()).toHaveCount(0);
+  if(change.replacementRequired)await expect(dialog().getByRole('button',{name:'替换后台为 '+version})).toBeDisabled();
+ }
+ await check('Loaded previews suppress equality for inconsistent connections, missing or conflicting versions, blank or unknown versions and replacement');
+ await collect();
+ assert.equal(calls.slice(comparisonStart).filter(c=>c.method==='machine.maintainDaemon').length,0,'comparison cases are read-only');
  assert.equal(calls.filter(c=>c.method==='machine.maintainDaemon').length,1,'exactly one maintenance dispatch is allowed');
  assert.equal(calls.filter(c=>c.businessAttempt).length,0);
  report.status='passed';
