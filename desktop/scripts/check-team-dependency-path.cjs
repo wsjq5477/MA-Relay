@@ -227,6 +227,27 @@ async function checkTeamDependencyPath(browser,url){
   await refresh.evaluate(button=>button.click());
   await expect(view).toContainText("已记录的前置任务均已验收");
   await expect(view.getByRole("status")).toHaveCount(0);
+  impactOverride=[
+   {...root,dependsOn:["entry","depth-1"]},
+   item("entry","核对入口","waiting",["prepare"]),
+   item("prepare","准备阶段","waiting",["secondary"]),
+   ...sharedBase.filter(row=>["secondary","compile"].includes(row.workItemId)),
+   ...deepBranch,
+  ];
+  await refresh.evaluate(button=>button.click());
+  const middle=view.getByRole("button",{name:/^定位第 \d+ 级依赖：/});
+  await expect(middle).toHaveCount(2);
+  const beforeMiddle=refreshes;
+  await filter.selectOption("gaps");
+  await expect(view).toContainText("已达到路径深度上限");
+  await expect(middle).toHaveCount(0);
+  await filter.selectOption("unresolved");
+  const chain=view.getByRole("listitem").filter({hasText:"核对入口 → 准备阶段 → 准备阶段 → 编译产物"});
+  await expect(chain.getByRole("button",{name:"定位第 2 级依赖：准备阶段",exact:true})).toBeVisible();
+  await chain.getByRole("button",{name:"定位第 3 级依赖：准备阶段",exact:true}).press("Enter");
+  await expect(filter).toHaveValue("unresolved");
+  await confirmSecondary("交付目标");
+  assert.equal(refreshes,beforeMiddle);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

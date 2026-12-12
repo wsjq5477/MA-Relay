@@ -202,7 +202,28 @@ async function checkAcpBundlePeek(browser,url){
   await expect(copied).toHaveCount(0);
   await expect(fileRows).toHaveCount(0);
   await expectCopy(`package-bytes differ\ndeclared-version differ\n${allFilesMatch}\n${copyFooter}`);
-  await useSecond(value);
+
+  await review.selectOption("package:declared-version");
+  const versionJump = box.getByRole("button", { name: "定位 交付包 · 声明版本 · 不同", exact: true });
+  await versionJump.press("Enter");
+  await expect(labels.filter({ hasText: differentVersion })).toBeFocused();
+  await chooseSecond(JSON.stringify({ ...value, files: { ...value.files, "README.md": "other change" } }, null, 2));
+  await expect(review).toHaveCount(0);
+  await expect(versionJump).toHaveCount(0);
+  await expect(compare).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(difference).toHaveText("文件内容有差异：README.md。");
+  await expect(compare).toBeFocused();
+  await expect(differencesOnly).toBeChecked();
+  await expect(review).toHaveValue("package:bytes");
+  assert.deepEqual(await review.evaluate(select => Array.from(select.options, option => option.value)),
+    ["package:bytes", "file:README.md"]);
+  await expect(box.locator('[id$="-package:declared-version"]')).toHaveCount(0);
+
+  await go.focus();
+  await chooseSecond(valid);
+  await expect(go).toBeFocused();
+  await compare.press("Enter");
   await expect(difference).toHaveText("声明版本、名称、描述和四个文件内容一致。");
   await expect(review).toHaveCount(0);
   await expectIdentity(rawSame, sameVersion);

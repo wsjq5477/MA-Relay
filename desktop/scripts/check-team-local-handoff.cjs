@@ -369,6 +369,40 @@ async function checkTeamLocalHandoff(browser,url){
    assert.equal(JSON.parse(await readDraft()).text,exact+suffix);
    await undo.press("Enter");
    assert.equal(await readDraft(),reordered);
+
+   // A peer saves after merge confirmation but before explicit save.
+   const note="补充交接",merged=note+"\n\n"+JSON.parse(newerAgain).text;
+   await field.fill(note);
+   await compete(newerAgain);
+   await save.press("Enter");
+   await compare.press("Enter");
+   await expect(preview).toHaveValue(merged);
+   await acknowledge();
+   await merge.press("Enter");
+   await expect(field).toHaveValue(merged);
+   await expect(save).toBeEnabled();
+   assert.equal(await readDraft(),newerAgain);
+
+   await compete(newest);
+   await save.press("Enter");
+   await expect(save).toBeDisabled();
+   await expect(clear).toBeDisabled();
+   await expect(undo).toHaveCount(0);
+   await expect(field).toHaveValue(merged);
+   assert.equal(await readDraft(),newest);
+   await compare.press("Enter");
+   const latest=JSON.parse(newest).text,combined=merged+"\n\n"+latest;
+   await expect(edited).toHaveValue(merged);
+   await expect(detected).toHaveValue(latest);
+   await expect(preview).toHaveValue(combined);
+   await acknowledge();
+   await merge.press("Enter");
+   await expect(field).toHaveValue(combined);
+   assert.equal(await readDraft(),newest);
+   await save.press("Enter");
+   assert.equal(JSON.parse(await readDraft()).text,combined);
+   await undo.press("Enter");
+   assert.equal(await readDraft(),newest);
    assert.deepEqual(requests,[]);
   }finally{
    page.off("request",recordRequest);

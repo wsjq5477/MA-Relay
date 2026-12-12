@@ -181,7 +181,7 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
       <button type="button" className="btn small" onClick={() => picker.current?.click()}>
         {label}
       </button>
-      <button type="submit" className="btn small" disabled={!file || busy}>
+      <button type="submit" className="btn small" disabled={!file} aria-disabled={busy || undefined}>
         {action}
       </button>
       {file && <button type="button" className="btn small" onClick={() => {
@@ -358,7 +358,14 @@ export default function AcpBundlePeek() {
 
   return <details className="settings-local-inspection">
     <summary>预览 ACP 源码包</summary>
-    <section aria-label="ACP 源码包离线预览">
+    <section aria-label="ACP 源码包离线预览" onChangeCapture={event => {
+      const input = event.target;
+      if (!selected || !(input instanceof HTMLInputElement) || input.type !== "file" || !input.files?.length) return;
+      const active = input.ownerDocument.activeElement;
+      if (active?.id === reviewId || active?.id === selected.id || active?.getAttribute("aria-controls") === selected.id) {
+        input.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+      }
+    }}>
       <p>选择由 AgentBridge 导出的规范格式 JSON。可选第二个包，核对同一插件的清单声明和四个文件内容。不联网、不安装、不运行代码，也不验证发布者。</p>
       <BundlePicker label="选择 ACP 源码包" action="预览源码包" clearLabel="清空源码包"
         hideOverview={showDifferences} onResult={bundle => updatePackage(0, bundle)} />

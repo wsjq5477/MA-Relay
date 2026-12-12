@@ -6,7 +6,7 @@ type Evidence = {
   path: readonly string[];
   label: string;
 } & (
-  | { kind: "leaf"; target: TeamWorkItem; branch: TeamWorkItem }
+  | { kind: "leaf"; target: TeamWorkItem; branch: TeamWorkItem; via: readonly TeamWorkItem[] }
   | { kind: IncompleteKind; target?: never }
 );
 type SharedBlocker = {
@@ -29,7 +29,8 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
     return { rows: [{path:[],kind:"duplicate",label:"当前任务的标识不能唯一核对。"}] };
   }
 
-  function walk(id: unknown, parents: readonly string[], path: readonly string[], branch?: TeamWorkItem): boolean {
+  function walk(id: unknown, parents: readonly string[], trail: readonly TeamWorkItem[]): boolean {
+    const path = trail.map(step => step.title);
     if (budget===0) {
       rows.push({path,kind:"limit",label:"已达到查看上限，剩余路径未核对。"});
       exhausted=true;
@@ -54,19 +55,25 @@ function trace(root: TeamWorkItem, items: ReadonlyMap<string,TeamWorkItem[]>): T
       rows.push({path:[...path,id],kind:"duplicate",label:"依赖记录重复，不能选定其中一项。"});return false;
     }
     const row=same[0];
+    if (row.workItemId !== id) {
+      rows.push({path,kind:"unknown",label:"依赖引用无效。"});return false;
+    }
     if (row.state==="completed") return true;
     const next=[...path,row.title];
     if (!Object.hasOwn(states,row.state) || !Array.isArray(row.dependsOn)) {
       rows.push({path:next,kind:"unknown",label:"依赖状态或路径尚未核对。"});return false;
     }
-    const topLevel = branch ?? row;
+    const nextTrail = [...trail, row];
     let allDone=true;
     for (const child of row.dependsOn) {
-      if (!walk(child,[...parents,id],next,topLevel)) allDone=false;
+      if (!walk(child,[...parents,id],nextTrail)) allDone=false;
       if (exhausted) break;
     }
     if (allDone) {
-      rows.push({ path: next, kind: "leaf", label: states[row.state] ?? "状态未确认", target: row, branch: topLevel });
+      rows.push({
+        path: next, kind: "leaf", label: states[row.state] ?? "状态未确认",
+        target: row, branch: trail[0] ?? row, via: trail.slice(1),
+      });
     }
     return false;
   }
@@ -165,7 +172,15 @@ function DependencyEvidenceRows({ evidence, onLocate }: {
       </select>
     </label>
     {visibleRows.length ? <ul>{visibleRows.map((row,i)=><li key={JSON.stringify([row.kind,row.path,i])}>
-      {row.path.length>0&&<span>{row.path.join(" → ")} · </span>}<strong>{row.label}</strong>
+      {row.path.length>0&&<span>{row.kind === "leaf" && row.via.length > 0 ? <>
+        {row.branch.title}
+        {row.via.map((step, index) => <span key={step.workItemId}>
+          {" → "}<button type="button" className="text-btn"
+            aria-label={`定位第 ${index + 2} 级依赖：${step.title}`}
+            onClick={() => onLocate(step)}>{step.title}</button>
+        </span>)}
+        {" → "}{row.target.title}
+      </> : row.path.join(" → ")} · </span>}<strong>{row.label}</strong>
       {row.target && <button type="button" className="text-btn"
         aria-label={`定位依赖任务：${row.target.title} · ${row.target.workItemId}`}
         onClick={onLocate.bind(null, row.target)}>定位任务</button>}
