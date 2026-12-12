@@ -39,6 +39,7 @@ const basisOptions=[
  ['','未记录'],
  ['installed','仅确认安装'],
  ['readback','已实际观察原会话读回'],
+ ['readback-disconnected','曾验证读回，现已断开'],
  ['unknown','能力待核实'],
 ] as const;
 type BasisField=typeof basisFields[number];

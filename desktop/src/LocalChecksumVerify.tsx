@@ -148,6 +148,7 @@ export default function LocalChecksumVerify() {
   const [batchMode, setBatchMode] = useState(false);
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
   const [batchResults, setBatchResults] = useState<Map<File, BatchResult> | null>(null);
+  const [batchNeedsRecheck, setBatchNeedsRecheck] = useState(false);
   const [hideMatches, setHideMatches] = useState(false);
   const [message, setMessage] = useState(messages.idle);
   const [busy, setBusy] = useState(false);
@@ -157,7 +158,7 @@ export default function LocalChecksumVerify() {
   const panel = useRef<HTMLDetailsElement>(null);
   const digestField = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
-  const inFlight = useRef(false);
+  const inFlight = useRef<'batch' | 'single' | null>(null);
   const normalized = expected.trim();
   const withinInputLimit = !pasteRejected && expected.length <= maxExpectedLength && !lineBreak.test(expected);
   const manifest = withinInputLimit ? manifestLine.exec(expected) : null;
@@ -207,13 +208,14 @@ export default function LocalChecksumVerify() {
     setComputed(null);
     setCopyStatus('');
   }
-  function resetBatchResults() {
+  function resetBatchResults(inputChanged = false) {
     invalidate();
+    setBatchNeedsRecheck(inputChanged && batchMode && inFlight.current === 'batch');
     setBatchResults(null);
     setHideMatches(false);
   }
-  function resetManifestCoverage() {
-    resetBatchResults();
+  function resetManifestCoverage(inputChanged = false) {
+    resetBatchResults(inputChanged);
     setCoverage(null);
   }
   async function readDigest(selectedFile: File, ticket: number, subtle: SubtleCrypto) {
@@ -230,7 +232,8 @@ export default function LocalChecksumVerify() {
     } else if (batchMode || !file || oversized
       || (kind === 'verify' ? !activeDigest || activeNameMismatch : manifestMode || hasExpected)) return;
     const ticket = ++generation.current;
-    inFlight.current = true;
+    inFlight.current = checkingBatch ? 'batch' : 'single';
+    setBatchNeedsRecheck(false);
     setBusy(true);setComputed(null);setCopyStatus('');setMessage(messages.checking);
     try {
       const subtle = globalThis.crypto?.subtle;
@@ -301,10 +304,15 @@ export default function LocalChecksumVerify() {
     } catch {
       if (current(ticket)) setMessage(messages.failed);
     } finally {
-      inFlight.current = false;
+      inFlight.current = null;
       if (panel.current?.isConnected) setBusy(false);
     }
   }
+
+  const batchRecovery = busy
+    ? '所选文件或清单已更改。请等待上次核对结束，旧结果将被忽略。'
+    : batchError ? '上次核对已失效。请先检查清单和所选文件。'
+      : '已忽略上次核对结果。请点击“核对所选文件”重新核对。';
 
   return <details ref={panel} className="team-local-checksum" onToggle={event => {
     if (!event.currentTarget.open) resetManifestCoverage();
@@ -330,7 +338,7 @@ export default function LocalChecksumVerify() {
           }}
           onChange={event => {
             const text = event.currentTarget.value;
-            resetManifestCoverage();
+            resetManifestCoverage(true);
             setManifestInputError(text.length > maxManifestLength ? manifestLimitHint : '');
             if (text.length <= maxManifestLength) setManifestText(text);
           }}/></label> : <label>预期 SHA-256<input type="text" value={expected} spellCheck={false} autoComplete="off" autoCapitalize="none" maxLength={maxExpectedLength}
@@ -377,7 +385,7 @@ export default function LocalChecksumVerify() {
         }}/>批量核对所选文件</label>}
         {batchMode && <div role="group" aria-label="批量核对">
           <label>选择一批本机文件<input type="file" multiple onChange={event => {
-            resetBatchResults();
+            resetBatchResults(true);
             const selected = Array.from(event.currentTarget.files ?? []);
             setBatchFiles(selected);
             setCoverage(previous => {
@@ -422,7 +430,8 @@ export default function LocalChecksumVerify() {
           </div>
         </div>
       </form>
-      <p role="status">{activeNameMismatch ? '清单中的文件名与所选文件不一致。' : message}</p>
+      <p role="status">{activeNameMismatch ? '清单中的文件名与所选文件不一致。'
+        : batchNeedsRecheck ? batchRecovery : message}</p>
       {computed && <div>
         <label>计算得到的 SHA-256<input ref={digestField} readOnly value={computed.digest}/></label>
         <button type="button" className="btn small" onClick={async event => {

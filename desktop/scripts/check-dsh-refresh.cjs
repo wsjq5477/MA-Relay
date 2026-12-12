@@ -320,10 +320,11 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expectReadOnly();
     await openReadbackChecklist();
     await expectReadbackReset(false);
+    const disconnected = "曾验证读回，现已断开";
     for (const choice of [nextBasis, acpBasis]) {
       await expect(choice).toBeVisible();
       await expect(choice.locator("option")).toHaveText([
-        "未记录", "仅确认安装", "已实际观察原会话读回", "能力待核实",
+        "未记录", "仅确认安装", "已实际观察原会话读回", disconnected, "能力待核实",
       ]);
     }
 
@@ -472,12 +473,17 @@ async function checkDshRefresh(browser, previewOrigin) {
     ].join("\n");
     await nextBasis.selectOption("installed");
     await expect(acpBasis).toHaveValue("");
+    await acpBasis.selectOption("readback-disconnected");
+    await expect(readbackRecord).toHaveValue(recordWithBasis("仅确认安装（读回能力未知）", disconnected));
     await acpBasis.selectOption("readback");
     await expect(nextBasis).toHaveValue("installed");
     await expect(readbackRecord).toHaveValue(recordWithBasis("仅确认安装（读回能力未知）", observed));
     await nextBasis.selectOption("unknown");
     await expect(acpBasis).toHaveValue("readback");
-    const currentRecord = recordWithBasis("能力待核实", observed);
+    await expect(readbackRecord).toHaveValue(recordWithBasis("能力待核实", observed));
+    await acpBasis.selectOption("unknown");
+    await nextBasis.selectOption("readback-disconnected");
+    const currentRecord = recordWithBasis(disconnected, "能力待核实");
     await expect(readbackRecord).toHaveValue(currentRecord);
     await readbackRecord.selectText();
     await expect(readbackRecord).toHaveJSProperty("selectionStart", 0);

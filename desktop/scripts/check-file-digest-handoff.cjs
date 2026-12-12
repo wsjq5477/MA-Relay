@@ -288,7 +288,7 @@ async function checkFileDigestHandoff(browser,url) {
    window.rejectTestFileRead();
   },middleName);
   await expect(batchVerify).toBeEnabled();
-  await expect(result).toBeEmpty();
+  await expect(result).toHaveText("已忽略上次核对结果。请点击“核对所选文件”重新核对。");
   await expect(coverage).toContainText("未核对 3 / 3");
   assert.deepEqual(await recentReads(),[...names,middleName,middleName]);
 

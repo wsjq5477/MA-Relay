@@ -30,11 +30,19 @@ async function checkLocalChecksumVerify(browser,url) {
    File.prototype.arrayBuffer=function(){
     window.testFileReads++;
     if(this.name===window.testUnreadableName)return Promise.reject(new Error("fixture read failure"));
+    if(window.testHoldNextRead){
+     window.testHoldNextRead=false;
+     return readFile.call(this).then(bytes=>new Promise((resolve,reject)=>{
+      window.finishTestRead=fail=>fail?reject(new Error("fixture read failure")):resolve(bytes);
+     }));
+    }
     return readFile.call(this);
    };
    const digest=crypto.subtle.digest.bind(crypto.subtle);
    window.testDigestHold=false;
+   window.testDigestCalls=0;
    Object.defineProperty(crypto.subtle,"digest",{configurable:true,value:async (...args)=>{
+    window.testDigestCalls++;
     if(window.testDigestHold){await new Promise(resolve=>{window.releaseTestDigest=resolve;});}
     return digest(...args);
    }});
@@ -233,13 +241,57 @@ async function checkLocalChecksumVerify(browser,url) {
   await expect(region.getByRole("status")).toHaveText(mixed);
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+13);
   await page.evaluate(()=>{delete window.testUnreadableName;});
-  await batch.getByRole("button",{name:"重试未能读取或计算的文件",exact:true}).press("Enter");
+  const retryBatch=batch.getByRole("button",{name:"重试未能读取或计算的文件",exact:true});
+  await retryBatch.press("Enter");
   await expect(items).toHaveText([mismatched]);
   await expect(region.getByRole("status")).toHaveText("所选文件核对完成：一致 2 个，不一致 1 个。");
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+14);
   await hideMatches.uncheck();
   await expect(items).toHaveText([matched,mismatched,"第 4 行 · retry.bin · 一致"]);
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+14);
+
+  const status=region.getByRole("status");
+  const counts=()=>page.evaluate(()=>[window.testFileReads,window.testDigestCalls]);
+  async function replaceDuringRead(button,replace,fail){
+   const [before,digests]=await counts();
+   await page.evaluate(()=>{window.testHoldNextRead=true;delete window.finishTestRead;});
+   await button.press("Enter");
+   await expect.poll(()=>page.evaluate(()=>typeof window.finishTestRead)).toBe("function");
+   await replace();
+   await expect(status).toHaveText("所选文件或清单已更改。请等待上次核对结束，旧结果将被忽略。");
+   await expect(checkBatch).toBeDisabled();
+   await expect(retryBatch).toHaveCount(0);
+   await expect(items).toHaveCount(0);
+   await expect(hideMatches).toHaveCount(0);
+   await page.evaluate(failed=>window.finishTestRead(failed),fail);
+   await expect(checkBatch).toBeEnabled();
+   await expect(status).toHaveText("已忽略上次核对结果。请点击“核对所选文件”重新核对。");
+   await expect(items).toHaveCount(0);
+   await expect(coverage).toContainText("未核对 2 / 2");
+   assert.deepEqual(await counts(),[before+1,digests]);
+  }
+
+  await manifestInput.fill(`${manifest}\n${hash}  second.bin`);
+  await batchInput.setInputFiles([f(bad),other("second.bin")]);
+  await track.check();
+  await replaceDuringRead(checkBatch,()=>batchInput.setInputFiles([f(truth),other("second.bin")]),false);
+
+  await page.evaluate(()=>{window.testUnreadableName="second.bin";});
+  await checkBatch.press("Enter");
+  await expect(items).toHaveText([matched,"第 2 行 · second.bin · 未能读取或计算"]);
+  await hideMatches.check();
+  await page.evaluate(()=>{delete window.testUnreadableName;});
+  await replaceDuringRead(retryBatch,async()=>{
+   await manifestInput.fill(`${"0".repeat(64)}  second.bin\n${manifest}`);
+   await expect(track).not.toBeChecked();
+   await track.check();
+  },true);
+
+  await checkBatch.press("Enter");
+  await expect(items).toHaveText(["第 1 行 · second.bin · 不一致","第 2 行 · synthetic.bin · 一致"]);
+  await expect(hideMatches).not.toBeChecked();
+  await expect(status).toHaveText("所选文件核对完成：一致 1 个，不一致 1 个。");
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+20);
 
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
