@@ -540,4 +540,119 @@ async function checkMemoryManifestPreview(browser,url){
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }
-module.exports={checkMemoryManifestPreview};
+async function checkMemoryManifestGapSummary(browser, url) {
+  const fixture = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  const origin = new URL(url).origin;
+  const unexpected = [], errors = [];
+  fixture.on("pageerror", error => errors.push(error.message));
+  try {
+    await fixture.route("**/*", route => {
+      const request = route.request();
+      const target = new URL(request.url());
+      if (target.origin === origin) {
+        if (target.pathname !== "/rpc") return route.continue();
+        const { method } = request.postDataJSON();
+        if (["snapshot", "preview.preferences", "graphPending", "graphLayout", "preview.settings", "browser.status"].includes(method)) {
+          return route.continue();
+        }
+        unexpected.push(method);
+      } else {
+        unexpected.push(target.origin);
+      }
+      return route.abort();
+    });
+    await fixture.addInitScript(() => {
+      window.manifestClipboardWrites = 0;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        writeText: async () => { window.manifestClipboardWrites++; },
+      } });
+    });
+    await fixture.goto(url);
+    await fixture.locator(".sidebar").getByRole("button", { name: "设置", exact: true }).click();
+    const panel = fixture.getByText("预览记忆提供方清单", { exact: true });
+    await panel.press("Enter");
+    const region = fixture.getByRole("region", { name: "记忆提供方清单离线预览" });
+    const disclosure = region.getByRole("button", { name: "查看映射问题摘要", exact: true });
+    const box = region.getByRole("textbox", { name: "映射问题摘要文本", exact: true });
+    const select = region.getByRole("button", { name: "选中映射问题摘要", exact: true });
+    async function paste(raw) {
+      await region.getByRole("textbox", { name: "粘贴清单 JSON" }).fill(raw);
+      await region.getByRole("button", { name: "预览粘贴内容" }).click();
+    }
+    const base = {
+      schemaVersion: 1, kind: "memory", id: "fixture-private-provider",
+      name: "X:/fixture-private-title", version: "9.8.7", protocol: "basic-memory-v1",
+    };
+    const basic = JSON.stringify({
+      ...base, toolMapping: { search: "bm_search", read: "bm_search", delete: "bm_delete" },
+    });
+    const portable = JSON.stringify({
+      ...base, protocol: "agentbridge-memory-v1",
+      toolMapping: { read: "fixture-private-tool", write: "note_write", delete: "note_delete" },
+    });
+    const expected = [
+      "search｜同一工具映射到多个操作",
+      "read｜同一工具映射到多个操作",
+      "write｜缺少映射",
+    ].join("\n");
+    await expect(disclosure).toHaveCount(0);
+    await paste(basic);
+    await disclosure.press("Enter");
+    await expect(box).toHaveValue(expected);
+    await expect(box).toHaveAttribute("readonly", "");
+    await select.press("Enter");
+    await expect(box).toBeFocused();
+    assert.deepEqual(await box.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, expected.length]);
+    await region.getByText("对照接入准备与最少工具", { exact: true }).press("Enter");
+    await region.getByRole("checkbox", { name: "仅显示映射问题" }).check();
+    await region.getByText("查看示例清单", { exact: true }).press("Enter");
+    await region.getByRole("combobox", { name: "示例协议" }).selectOption("agentbridge-memory-v1");
+    await region.getByRole("button", { name: "将当前清单设为基线" }).click();
+    await expect(box).toHaveValue(expected);
+    await panel.press("Enter");
+    await panel.press("Enter");
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expect(box).toHaveCount(0);
+    await disclosure.press("Enter");
+    const picker = fixture.getByLabel("本地记忆清单文件", { exact: true });
+    await picker.evaluate((input, raw) => {
+      const file = new File([raw], "fixture-private-file.json");
+      Object.defineProperty(file, "arrayBuffer", { value: () => new Promise(resolve => {
+        window.finishManifestRead = () => resolve(new TextEncoder().encode(raw).buffer);
+      }) });
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, basic);
+    await expect(region.locator(':scope > [role="status"]')).toHaveText("正在读取本地清单。");
+    await expect(disclosure).toHaveCount(0);
+    await expect(box).toHaveCount(0);
+    await paste(portable);
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await disclosure.press("Enter");
+    const portableExpected = "search｜缺少映射\nread｜映射与声明协议不符";
+    await expect(box).toHaveValue(portableExpected);
+    await fixture.evaluate(async () => {
+      window.finishManifestRead();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await expect(box).toHaveValue(portableExpected);
+    const healthy = JSON.stringify({ ...base, toolMapping: {
+      search: "bm_search", read: "bm_read", write: "bm_write", delete: "bm_delete",
+    } });
+    for (const raw of [healthy, "{", " ".repeat(4097)]) {
+      await paste(raw);
+      await expect(disclosure).toHaveCount(0);
+      await expect(box).toHaveCount(0);
+      await expect(select).toHaveCount(0);
+    }
+    assert.equal(await fixture.evaluate(() => window.manifestClipboardWrites), 0);
+    assert.deepEqual(unexpected, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    await fixture.close();
+  }
+}
+
+module.exports={checkMemoryManifestPreview:async(browser,url)=>{await checkMemoryManifestPreview(browser,url);await checkMemoryManifestGapSummary(browser,url);}};

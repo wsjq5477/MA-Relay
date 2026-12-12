@@ -279,7 +279,7 @@ test('installed DSH NEXT and DSH ACP are verified separately without launching',
   const archive = path.join(app, 'resources', 'app.asar');
   const acp = JSON.stringify({name:'@deepseek-ai/dsh-acp', version:'2.0.23'});
   const acpApp = JSON.stringify({name:'@deepseek-ai/dsh-acp-app', version:'2.0.23'});
-  function writeArchive(appManifest = acpApp, acpManifest = acp, entry = ' ') {
+  function writeArchive(appManifest = acpApp, acpManifest = acp, entry = ' ', packageName = 'dsh-desktop-next') {
     const payload = [];
     let offset = 0;
     const pack = value => {
@@ -292,8 +292,8 @@ test('installed DSH NEXT and DSH ACP are verified separately without launching',
     };
     const packageFiles = value => value === null ? {} : {'package.json':pack(value)};
     const files = {
-      ...packageFiles(JSON.stringify({name:'dsh-desktop-next', version:'2.0.23-next'})),
-      lib:{files:{'desktop-cli.js':pack(entry)}},
+      ...packageFiles(JSON.stringify({name:packageName, version:'2.0.23-next'})),
+      lib:{files:entry === null ? {} : {'desktop-cli.js':pack(entry)}},
       node_modules:{files:{'@deepseek-ai':{files:{
         'dsh-acp':{files:packageFiles(acpManifest)},
         'dsh-acp-app':{files:packageFiles(appManifest)},
@@ -311,8 +311,13 @@ test('installed DSH NEXT and DSH ACP are verified separately without launching',
   const {launch} = require('../electron/dsh-next-runtime.cjs');
   const next = {adapter:'dsh-next', name:'DSH NEXT', version:'2.0.23-next', executable:fs.realpathSync(executable), healthy:true};
   const acpRow = {...next, adapter:'dsh-acp', name:'DSH ACP'};
-  const unavailable = {...acpRow, healthy:false, executionSupported:false, errorCode:'DSH_ACP_UNAVAILABLE',
-    error:'无法验证 DSH ACP 的原生组件，请核对 DSH NEXT 安装后重新扫描。'};
+  const unavailable = error => ({
+    ...acpRow, healthy:false, executionSupported:false, errorCode:'DSH_ACP_UNAVAILABLE', error,
+  });
+  const entryError = '未能验证原生执行入口，请核对 DSH NEXT 安装后重新扫描。';
+  const coreError = '未能验证 DSH ACP 核心组件，请核对安装后重新扫描。';
+  const appError = '未能验证 DSH ACP 应用组件，请核对安装后重新扫描。';
+  const bothError = '未能验证两个 DSH ACP 组件，请核对安装后重新扫描。';
   const unavailableNext = {...next, healthy:false, executionSupported:false, errorCode:'DSH_NEXT_INSTALLATION',
     error:'无法验证 DSH NEXT 的原生执行入口，请核对安装后重新扫描。'};
   const headlessArgs = ['--profile', 'headless'], acpArgs = ['--profile', 'acp'];
@@ -324,12 +329,21 @@ test('installed DSH NEXT and DSH ACP are verified separately without launching',
   assert.deepEqual(launch(executable, acpArgs, home, {}).args, [entry, ...acpArgs]);
 
   const unpacked = {unpacked:true, size:Buffer.byteLength(acpApp)};
-  for (const [appManifest, acpManifest] of [
-    [null, acp], [unpacked, acp], [acp, acp], [acpApp, acpApp], ['{', acp],
-    [{link:'node_modules/@deepseek-ai/dsh-acp/package.json'}, acp],
+  for (const [appManifest, acpManifest, error] of [
+    [acpApp, null, coreError],
+    [acpApp, acpApp, coreError],
+    [null, acp, appError],
+    [unpacked, acp, appError],
+    [acp, acp, appError],
+    ['{', acp, appError],
+    [acpApp.padEnd(65537), acp, appError],
+    [{size:1, offset:'4294967296'}, acp, appError],
+    [{link:'node_modules/@deepseek-ai/dsh-acp/package.json'}, acp, appError],
+    ['{', acpApp, bothError],
   ]) {
     writeArchive(appManifest, acpManifest);
-    assert.deepEqual(await scanTools(options), [unavailable, next]);
+    assert.deepEqual(await scanTools(options), [unavailable(error), next]);
+    assert.deepEqual(launch(executable, headlessArgs, home, {}).args, [entry, ...headlessArgs]);
     assert.throws(() => launch(executable, acpArgs, home, {}), {code:'TOOL_LAUNCHER'});
   }
 
@@ -341,17 +355,27 @@ test('installed DSH NEXT and DSH ACP are verified separately without launching',
   assert.deepEqual(launch(executable, acpArgs, home, {}).args, [entry, ...acpArgs]);
   fs.renameSync(folder, folder + '-alias');
   fs.symlinkSync(folder + '-alias', folder, 'junction');
-  assert.deepEqual(await scanTools(options), [unavailable, next]);
+  assert.deepEqual(await scanTools(options), [unavailable(appError), next]);
   assert.throws(() => launch(executable, acpArgs, home, {}), {code:'TOOL_LAUNCHER'});
 
-  writeArchive(acpApp, acp, {unpacked:true, size:1});
-  assert.deepEqual(await scanTools(options), [unavailable, unavailableNext]);
-  assert.throws(() => launch(executable, headlessArgs, home, {}), {code:'TOOL_LAUNCHER'});
+  const unpackedEntry = {unpacked:true, size:1};
+  for (const [appManifest, acpManifest, cliEntry] of [
+    [acpApp, acp, null], [null, null, null], [acpApp, acp, unpackedEntry],
+  ]) {
+    writeArchive(appManifest, acpManifest, cliEntry);
+    assert.deepEqual(await scanTools(options), [unavailable(entryError), unavailableNext]);
+    assert.throws(() => launch(executable, headlessArgs, home, {}), {code:'TOOL_LAUNCHER'});
+    assert.throws(() => launch(executable, acpArgs, home, {}), {code:'TOOL_LAUNCHER'});
+  }
   const physicalEntry = path.join(archive + '.unpacked', 'lib', 'desktop-cli.js');
   fs.mkdirSync(path.dirname(physicalEntry), {recursive:true});
   fs.writeFileSync(physicalEntry, ' ');
   assert.deepEqual(await scanTools(options), [acpRow, next]);
   assert.deepEqual(launch(executable, acpArgs, home, {}).args, [entry, ...acpArgs]);
+
+  writeArchive(acpApp, acp, ' ', 'unrelated');
+  assert.deepEqual(await scanTools(options), []);
+  assert.throws(() => launch(executable, acpArgs, home, {}), {code:'TOOL_LAUNCHER'});
   assert.deepEqual(status(options).items, []);
 });
 

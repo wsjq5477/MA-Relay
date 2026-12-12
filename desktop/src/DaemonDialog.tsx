@@ -57,6 +57,9 @@ export default function DaemonDialog({machine,pending,blockedReason,onClose,onOp
  async function confirm(){if(!preview||!action||mutationBlocked)return;setWorking(true);try{const ok=await run({action,previewId:preview.previewId,expectedVersion:preview.daemonVersion,...(['upgrade','rollback'].includes(action)?{targetVersion:action==='rollback'?preview.rollbackVersion:preview.targetVersion}:{})});if(ok)onClose();}finally{setWorking(false);}}
  async function overrideUpgrade(){if(!preview||!allowUnresolved||mutationBlocked)return;setWorking(true);try{const ok=await run({action:'upgrade',previewId:preview.previewId,expectedVersion:preview.daemonVersion,targetVersion:preview.targetVersion,allowUnresolved:true});if(ok)onClose();}finally{setWorking(false);}}
  const progress=machine.installProgress,percent=progress?Math.min(100,Math.round(progress.completedBytes/Math.max(1,progress.totalBytes)*100)):0,terminal=terminalText(machine);
+ const maintenance=machine.daemonMaintenance;
+ const receipt=(maintenance?.action==='upgrade'||maintenance?.action==='replace')&&['confirmed','rejected','unknown'].includes(maintenance.state)?maintenance:null;
+ const receiptAction=receipt?.action==='replace'?'替换':'升级';
  // types.ts is outside this change's write scope: read `details` structurally and ask
  // the Lead to add `details?:MaintenanceGateDetails` to Machine['daemonMaintenance'].
  const gateDetails=(machine.daemonMaintenance?.error as unknown as {details?:MaintenanceGateDetails}|undefined)?.details;
@@ -89,7 +92,16 @@ export default function DaemonDialog({machine,pending,blockedReason,onClose,onOp
  {machine.daemonMaintenance?.state==='unknown'&&machine.daemonMaintenance.error?.code==='DAEMON_MAINTENANCE_NOT_FOUND'&&confirmNotRun&&<section className="ssh-note" aria-label="确认维护未执行"><p>远端未找到原维护记录。请确认本次维护未执行；系统会再次核对原版本和安装身份。</p><label className="daemon-replacement-confirm"><input type="checkbox" checked={confirmedNotRun} onChange={event=>setConfirmedNotRun(event.target.checked)}/> 我确认本次维护未执行</label><p><button className="btn" disabled={!confirmedNotRun||working} onClick={()=>{setWorking(true);setError('');void confirmNotRun().catch(reason=>setError((reason as Error).message||'核对失败，原操作保留。')).finally(()=>setWorking(false));}}>确认并解除占用</button></p></section>}
  {progress&&<div className="ssh-upload"><div className="ssh-progress" role="progressbar" aria-label="后台维护进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={{width:percent+'%'}}/></div><p>{phaseNames[progress.phase]||'正在上传'} {sshTransferSize(progress.completedBytes)} / {sshTransferSize(progress.totalBytes)}</p></div>}
  {machine.progressWarning&&<p className="ssh-note" role="status">提示：{machine.progressWarning.message}上传仍在继续，不影响后续核对。</p>}
- {terminal&&<section className="ssh-note" aria-label="上次维护结果" role={historyAlert?'alert':'status'}><p>上次维护结果：{terminal}</p>{upToDate&&<p>当前实际版本 {preview?.daemonVersion} 已与本程序版本一致，无需升级；以上只是历史记录，不代表当前失败。</p>}{!upToDate&&gateRefusal&&<p>这是上一次维护留下的结果：远端门禁在停止后台之前就拒绝了这次维护，后台没有被停止、版本也没有变化，不代表现在又失败了；实时阻塞项见下一节。</p>}{gateDetails&&<p>远端门禁原话：{terminal}（{gateText(gateDetails)}）</p>}</section>}
+ {receipt&&<section className="ssh-note" aria-label="上次维护结果" role={historyAlert?'alert':'status'} style={{minWidth:0,overflowWrap:'anywhere',userSelect:'text'}}>
+ <p>上次维护结果：<span>{receiptAction}{receipt.state==='confirmed'?'已确认，重连状态另行核对':receipt.state==='rejected'?'已拒绝':'尚未确认'}</span></p>
+ <p>原维护操作 ID：<code style={{whiteSpace:'normal'}}>{receipt.operationId}</code></p>
+ {receipt.error?.code&&<p>原因代码：<code>{receipt.error.code}</code></p>}
+ {receipt.error?.message&&<p>原因：<span style={{whiteSpace:'pre-wrap'}}>{receipt.error.message}</span></p>}
+ {upToDate&&<p>当前实际版本 {preview?.daemonVersion} 已与本程序版本一致，无需升级；以上只是历史记录，不代表当前失败。</p>}
+ {!upToDate&&gateRefusal&&<p>这是上一次维护留下的结果：远端门禁在停止后台之前就拒绝了这次维护，后台没有被停止、版本也没有变化，不代表现在又失败了；实时阻塞项见下一节。</p>}
+ {gateDetails&&<p>远端门禁原话：{terminal}（{gateText(gateDetails)}）</p>}
+ </section>}
+ {!receipt&&terminal&&<section className="ssh-note" aria-label="上次维护结果" role={historyAlert?'alert':'status'}><p>上次维护结果：{terminal}</p>{upToDate&&<p>当前实际版本 {preview?.daemonVersion} 已与本程序版本一致，无需升级；以上只是历史记录，不代表当前失败。</p>}{!upToDate&&gateRefusal&&<p>这是上一次维护留下的结果：远端门禁在停止后台之前就拒绝了这次维护，后台没有被停止、版本也没有变化，不代表现在又失败了；实时阻塞项见下一节。</p>}{gateDetails&&<p>远端门禁原话：{terminal}（{gateText(gateDetails)}）</p>}</section>}
  {(blockedTasks.length>0||blockedAgents.length>0||blockedReceipts.length>0)&&<section className="ssh-note" aria-label="维护前置门禁"><p>当前阻塞项（实时只读）：以下原操作仍在运行或尚未确认，维护不会越过它们。</p>
  {blockedTasks.map((task,index)=><p key={'task-'+index}>任务：{task.status||'状态未知'}{task.taskId?' · '+task.taskId:''}{task.requestId?' · '+task.requestId:''}{task.adapter?' · '+task.adapter:''}</p>)}
  {blockedAgents.map((agent,index)=><p key={'agent-'+index}>Agent：{agent.busy?'正在工作':agent.currentTask?.status||'状态未知'}{agent.nodeId?' · '+agent.nodeId:''}{agent.agentId?' · '+agent.agentId:''}{agent.adapter?' · '+agent.adapter:''}{agent.currentTask?.taskId?' · '+agent.currentTask.taskId:''}</p>)}

@@ -34,6 +34,7 @@ function maintenanceControl(initial){
 }
 async function fresh(patch={},width=1280,height=860){await collect();await context?.close();context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});page=await context.newPage();page.on('pageerror',e=>report.pageErrors.push(e.message));await page.addInitScript(mock,{});await page.addInitScript(maintenanceControl,patch);await page.goto('http://127.0.0.1:'+server.address().port);await expect(page.locator('.inventory-node')).toHaveCount(3);}
 function dialog(){return page.getByRole('dialog',{name:'后台维护',exact:true});}
+function receiptDetails(role='status'){return dialog().getByRole(role,{name:'上次维护结果',exact:true});}
 async function openMaintenance(){const group=page.locator('.inventory-machine').filter({hasText:'远端测试机器'});await group.locator('summary[aria-label="远端测试机器 的更多操作"]').click();await group.getByRole('button',{name:'后台维护',exact:true}).click();await expect(dialog()).toContainText('0.6.0-alpha.24');}
 const ledger=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('agentbridge-machine-operation:controlled-ui-state-profile')||'null'));
 const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operationCalls.map(c=>({operationId:c.operationId,delay:c.at-window.__maintenanceControl.pendingAt})));
@@ -65,6 +66,8 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await expect(dialog().getByRole('button',{name:'升级后台',exact:true})).toBeDisabled();
  await expect(dialog().getByRole('button',{name:'确认升级',exact:true})).toBeDisabled();
  const stored=await ledger();assert.equal(stored.length,1);assert.equal(stored[0].action,'maintainDaemon');assert.equal(stored[0].connectionId,'fixture-ssh');const originalId=stored[0].operationId;
+ await page.evaluate(id=>{const c=window.__maintenanceControl;c.machines.remote={...(c.machines.remote||{}),daemonMaintenance:{operationId:id,state:'unknown',action:'upgrade'}};},originalId);
+ await expect(receiptDetails().getByText(originalId,{exact:true})).toBeVisible();
  await expect.poll(async()=>(await operationCalls()).filter(c=>c.delay>500).length,{timeout:8000}).toBeGreaterThanOrEqual(2);
  const timed=await operationCalls();report.observations.pollDelays=timed.map(c=>c.delay);
  const polls=timed.filter(c=>c.delay>500);
@@ -72,37 +75,75 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  assert.ok(polls[1].delay>=2400&&polls[1].delay<=6500,'second auto-query must back off to about 2s, got '+polls[1].delay);
  assert.ok(timed.filter(c=>c.delay<=500).length<=1,'the dialog must not add unbounded immediate queries to the operation lane');
  assert.ok(timed.every(c=>c.operationId===originalId),'every automatic query must target the retained original operationId');
+ await dialog().getByRole('button',{name:'查询原维护操作',exact:true}).click();
+ await expect.poll(async()=>(await operationCalls()).length).toBeGreaterThan(timed.length);
  await page.evaluate(id=>{const c=window.__maintenanceControl;c.operations[id]={operationId:id,state:'confirmed',data:{action:'upgrade',machineId:'remote',connectionId:'fixture-ssh',version:'0.6.0-alpha.32'}};c.machines.remote={...(c.machines.remote||{}),daemonMaintenance:{operationId:id,state:'confirmed',action:'upgrade'}};},originalId);
  await expect(dialog().getByText('已发送维护指令，等待远端切换（原操作已保留，不会重做）')).toHaveCount(0,{timeout:15000});
  await expect(dialog().getByRole('button',{name:'升级后台',exact:true})).toBeEnabled();
  await expect(dialog().getByRole('button',{name:'确认升级',exact:true})).toBeEnabled();
- await expect(dialog().getByText('后台维护已完成，远端已切换。')).toBeVisible();
+ await expect(receiptDetails().getByText('升级已确认，重连状态另行核对',{exact:true})).toBeVisible();
+ await expect(receiptDetails().getByText(originalId,{exact:true})).toBeVisible();
  assert.equal(await ledger(),null,'the settled original intent must be removed from the local ledger');
  const settled=await page.evaluate(()=>window.__maintenanceControl.operationCalls.length);
  await page.waitForTimeout(4500);
  assert.equal(await page.evaluate(()=>window.__maintenanceControl.operationCalls.length),settled,'auto-query must stop once the original operation is settled');
- await check('Unconfirmed maintenance disables every action, shows the waiting text, auto-queries only the retained original operationId with 1s/2s backoff, and stops after the original receipt is confirmed');
+ assert.ok((await operationCalls()).every(c=>c.operationId===originalId),'manual and automatic queries must retain the original operationId');
+ await check('Unconfirmed maintenance retains the original operation ID in the dialog, backs off automatic queries, and stops polling after confirmation');
 
  // 3) Terminal rejection reason is visible in the dialog.
- await fresh({machines:{remote:{daemonMaintenance:{operationId:'rejected-maintenance',state:'rejected',action:'upgrade',error:{code:'DAEMON_STAGE_REJECTED',message:'后台维护未执行或未完成（DAEMON_STAGE_REJECTED）；原版本与历史保留。'}}}}});
+ await fresh({machines:{remote:{daemonMaintenance:{operationId:'rejected-maintenance',state:'rejected',action:'upgrade',error:{code:'DAEMON_STAGE_REJECTED',message:'后台维护未执行或未完成；原版本与历史保留。'}}}}});
  await openMaintenance();
- await expect(dialog().getByRole('alert')).toContainText('后台维护未执行或未完成（DAEMON_STAGE_REJECTED）');
- await check('Rejected terminal maintenance shows the remote failure reason while the retained version and history stay in place');
+ const rejected=receiptDetails('alert');
+ await expect(rejected.getByText('rejected-maintenance',{exact:true})).toBeVisible();
+ await expect(rejected.getByText('升级已拒绝',{exact:true})).toBeVisible();
+ await expect(rejected.getByText('DAEMON_STAGE_REJECTED',{exact:true})).toBeVisible();
+ await expect(rejected.getByText('后台维护未执行或未完成；原版本与历史保留。',{exact:true})).toBeVisible();
+ await check('Rejected upgrade receipt shows the original ID, exact code and recorded reason as an alert');
  await page.getByRole('button',{name:'关闭后台维护'}).click();
 
  // 4) A terminal maintenance receipt is not a fresh SSH connection.
  const id='auto-upgrade-fixture-'+ 'a'.repeat(80);
- await fresh({machines:{remote:{daemonVersion:null,online:true,connectionState:'reconnecting',daemonMaintenance:{operationId:id,state:'confirmed',action:'replace'}}}},390,844);
+ const receiptPayload={installPath:'/fixture/private/daemon',password:'fixture-private-password',version:'0.6.0-alpha.32'};
+ await fresh({machines:{remote:{daemonVersion:null,online:true,connectionState:'reconnecting',daemonMaintenance:{operationId:id,state:'confirmed',action:'replace',data:receiptPayload}}}},390,844);
  const remote=page.locator('.inventory-machine').filter({hasText:'远端测试机器'});
  const checkpoint=()=>remote.locator('.inventory-machine-title').getByRole('button',{name:/^(?:上次)?(?:替换|升级).* · 查看$/});
  await expect(checkpoint()).toHaveText('替换已确认，重连未确认 · 查看');
+ await checkpoint().click();
+ const confirmed=receiptDetails();
+ await expect(confirmed.getByText('替换已确认，重连状态另行核对',{exact:true})).toBeVisible();
+ const displayedId=confirmed.getByText(id,{exact:true});
+ await expect(displayedId).toBeVisible();
+ await expect(confirmed).toHaveCSS('user-select','text');
+ assert.equal(await displayedId.evaluate(element=>{
+  const range=document.createRange();
+  range.selectNodeContents(element);
+  const selection=window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  const selected=selection.toString();
+  selection.removeAllRanges();
+  return selected;
+ }),id,'the full original ID must be selectable');
+ await expect(confirmed).not.toContainText(/在线|健康|实际版本|已安装/);
+ for(const sentinel of Object.values(receiptPayload))await expect(confirmed).not.toContainText(sentinel);
+ assert.ok(await dialog().evaluate(modal=>[document.documentElement,modal,modal.querySelector('.modal-body')].every(element=>element.scrollWidth<=element.clientWidth+1)),'390px receipt dialog and document must not overflow horizontally');
+ await page.getByRole('button',{name:'关闭后台维护'}).click();
+ await expect(dialog()).toHaveCount(0);
  await page.evaluate(()=>{window.__maintenanceControl.machines.remote.connectionState='online';});
  await expect(checkpoint()).toHaveText('替换已确认，当前在线 · 查看',{timeout:10000});
  await page.evaluate(()=>{const m=window.__maintenanceControl.machines.remote;m.online=false;m.connectionState='disconnected';m.daemonMaintenance={...m.daemonMaintenance,state:'rejected',error:{code:'DAEMON_BUSY',message:'原任务仍在执行'}};});
  await expect(checkpoint()).toHaveText('上次替换因忙碌未执行 · 查看',{timeout:10000});
  await expect(remote.getByRole("status").filter({hasText:"原任务仍在执行"})).toBeVisible();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'390px card has no horizontal overflow');
- await check('390px: confirmed replacement receipt is separate from current SSH online state; a busy refusal preserves its reason without a second dispatch');
+ await checkpoint().click();
+ const busy=receiptDetails();
+ await expect(busy.getByText(id,{exact:true})).toBeVisible();
+ await expect(busy.getByText('替换已拒绝',{exact:true})).toBeVisible();
+ await expect(busy.getByText('DAEMON_BUSY',{exact:true})).toBeVisible();
+ await expect(busy.getByText('原任务仍在执行',{exact:true})).toBeVisible();
+ await expect(receiptDetails('alert')).toHaveCount(0);
+ assert.equal((await operationCalls()).length,0,'opening and reopening completed details must not query maintenance operations');
+ await check('390px: completed replacement details show a selectable original ID and the recorded result, with neutral history for a busy rejection');
  await collect();
  assert.equal(calls.filter(c=>c.method==='machine.maintainDaemon').length,1,'exactly one maintenance dispatch is allowed');
  assert.equal(calls.filter(c=>c.businessAttempt).length,0);

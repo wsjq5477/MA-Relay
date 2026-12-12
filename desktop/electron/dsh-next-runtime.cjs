@@ -10,6 +10,12 @@ const acpUnavailable = {
   healthy:false, executionSupported:false, errorCode:'DSH_ACP_UNAVAILABLE',
   error:'无法验证 DSH ACP 的原生组件，请核对 DSH NEXT 安装后重新扫描。',
 };
+const acpVerificationErrors = {
+  ENTRY_UNVERIFIED:'未能验证原生执行入口，请核对 DSH NEXT 安装后重新扫描。',
+  ACP_PACKAGE_UNVERIFIED:'未能验证 DSH ACP 核心组件，请核对安装后重新扫描。',
+  ACP_APP_PACKAGE_UNVERIFIED:'未能验证 DSH ACP 应用组件，请核对安装后重新扫描。',
+  ACP_PACKAGES_UNVERIFIED:'未能验证两个 DSH ACP 组件，请核对安装后重新扫描。',
+};
 
 function localFile(root, parts) {
   let file = root;
@@ -79,9 +85,15 @@ function installation(executable) {
     const {name: packageName, version} = readManifest(['package.json']) || {};
     if (packageName !== 'dsh-desktop-next' || typeof version !== 'string' || !/^\d+\.\d+\.\d+-next(?:[.-][\w.-]+)?$/.test(version)) return null;
     const entry = locate(['lib', cli]) && path.join(archive, 'lib', cli);
-    const acp = !!entry && ['dsh-acp', 'dsh-acp-app'].every(pkg =>
-      readManifest(['node_modules', '@deepseek-ai', pkg, 'package.json'])?.name === '@deepseek-ai/' + pkg);
-    return {name, version, executable:resolved, entry, acp};
+    const acpPackageVerified = !!entry && readManifest(['node_modules', '@deepseek-ai', 'dsh-acp', 'package.json'])?.name === '@deepseek-ai/dsh-acp';
+    const acpAppPackageVerified = !!entry && readManifest(['node_modules', '@deepseek-ai', 'dsh-acp-app', 'package.json'])?.name === '@deepseek-ai/dsh-acp-app';
+
+    let acpVerificationReason;
+    if (!entry) acpVerificationReason = 'ENTRY_UNVERIFIED';
+    else if (!acpPackageVerified && !acpAppPackageVerified) acpVerificationReason = 'ACP_PACKAGES_UNVERIFIED';
+    else if (!acpPackageVerified) acpVerificationReason = 'ACP_PACKAGE_UNVERIFIED';
+    else if (!acpAppPackageVerified) acpVerificationReason = 'ACP_APP_PACKAGE_UNVERIFIED';
+    return {name, version, executable:resolved, entry, acpVerificationReason};
   } catch { return null; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
@@ -114,18 +126,20 @@ async function discover(options = {}) {
   const detected = candidates.map(installation).filter(Boolean);
   if (!detected.some(row => row.entry) && !options.candidates?.['dsh-next']) detected.push(...(await shortcutTargets(env)).map(installation).filter(Boolean));
   return [...new Map(detected.map(row => [row.executable.toLowerCase(), row])).values()]
-    .flatMap(({entry, acp, ...row}) => [
+    .flatMap(({entry, acpVerificationReason, ...row}) => [
       {...row, adapter:'dsh-next', ...(entry ? {healthy:true} : {
         healthy:false, executionSupported:false, errorCode:'DSH_NEXT_INSTALLATION',
         error:'无法验证 DSH NEXT 的原生执行入口，请核对安装后重新扫描。',
       })},
-      {...row, adapter:'dsh-acp', name:'DSH ACP', ...(acp ? {healthy:true} : acpUnavailable)},
+      {...row, adapter:'dsh-acp', name:'DSH ACP', ...(acpVerificationReason ? {
+        ...acpUnavailable, error:acpVerificationErrors[acpVerificationReason],
+      } : {healthy:true})},
     ]);
 }
 
 function launch(executable, args, home, env = process.env) {
   const target = installation(executable);
-  if (!target?.entry || (args[0] === '--profile' && args[1] === 'acp' && !target.acp) || !path.isAbsolute(home || '')) throw Object.assign(new Error('DSH NEXT 的原生安装或数据目录不可用，请重新扫描。'), {code:'TOOL_LAUNCHER'});
+  if (!target?.entry || (args[0] === '--profile' && args[1] === 'acp' && target.acpVerificationReason) || !path.isAbsolute(home || '')) throw Object.assign(new Error('DSH NEXT 的原生安装或数据目录不可用，请重新扫描。'), {code:'TOOL_LAUNCHER'});
   return {executable:target.executable, args:[target.entry, ...args], env:{...env, ELECTRON_RUN_AS_NODE:'1', DSH_HOME:home}};
 }
 

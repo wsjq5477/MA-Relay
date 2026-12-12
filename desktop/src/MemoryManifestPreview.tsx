@@ -153,12 +153,14 @@ export default function MemoryManifestPreview() {
   const picker = useRef<HTMLInputElement>(null);
   const example = useRef<HTMLTextAreaElement>(null);
   const repair = useRef<HTMLTextAreaElement>(null);
+  const gapSummaryText = useRef<HTMLTextAreaElement>(null);
   const paste = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const integrityGeneration = useRef(0);
   const [state, setState] = useState<State>(null);
   const [baseline, setBaseline] = useState<Baseline | null>(null);
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [gapSummaryOpen, setGapSummaryOpen] = useState(false);
   const [repairOpen, setRepairOpen] = useState(false);
   const [expected, setExpected] = useState("");
   const [integrity, setIntegrity] = useState<Integrity>(null);
@@ -177,6 +179,7 @@ export default function MemoryManifestPreview() {
       if (records.some(record => record.oldValue !== null)) {
         resetIntegrity();
         setBaseline(null);
+        setGapSummaryOpen(false);
       }
     });
     observer.observe(panel, { attributeFilter: ["open"], attributeOldValue: true });
@@ -220,6 +223,12 @@ export default function MemoryManifestPreview() {
     ? preparation[exampleProtocol]
     : null;
   const gapRows = preview?.review.filter(({ status }) => status !== "可立即审阅") ?? [];
+  const gapSummary = gapSummaryOpen && preview
+    ? preview.review.flatMap(({ mappings }) => mappings
+      .filter(({ status }) => status !== "可立即审阅")
+      .map(({ role, status }) => `${role}｜${status}`))
+      .join("\n")
+    : "";
   const repairJson = repairOpen && preview && requirements && gapRows.length > 0
     ? JSON.stringify({
       schemaVersion: 1,
@@ -313,6 +322,7 @@ export default function MemoryManifestPreview() {
             ? "oversize"
             : parseManifest(new TextEncoder().encode(raw));
           setGapsOnly(false);
+          setGapSummaryOpen(false);
           setRepairOpen(false);
           setState(typeof next === "object" ? { ...next, selection: ticket } : next);
         }}>
@@ -333,6 +343,7 @@ export default function MemoryManifestPreview() {
             const ticket = ++generation.current;
             resetIntegrity();
             setGapsOnly(false);
+            setGapSummaryOpen(false);
             setRepairOpen(false);
             if (file.size > maxBytes) {
               setState("oversize");
@@ -450,6 +461,33 @@ export default function MemoryManifestPreview() {
         )}
         {preview && requirements && gapRows.length > 0 && (
           <>
+            <button
+              type="button"
+              className="btn small"
+              aria-expanded={gapSummaryOpen}
+              onClick={() => setGapSummaryOpen(open => !open)}
+            >
+              {gapSummaryOpen ? "收起映射问题摘要" : "查看映射问题摘要"}
+            </button>
+            {gapSummaryOpen && (
+              <section aria-label="映射问题摘要">
+                <textarea
+                  ref={gapSummaryText}
+                  aria-label="映射问题摘要文本"
+                  readOnly
+                  spellCheck={false}
+                  rows={4}
+                  value={gapSummary}
+                  style={{ display: "block", width: "100%", boxSizing: "border-box" }}
+                />
+                <button type="button" className="btn small" onClick={() => {
+                  gapSummaryText.current?.focus();
+                  gapSummaryText.current?.select();
+                }}>
+                  选中映射问题摘要
+                </button>
+              </section>
+            )}
             <button
               type="button"
               className="btn small"
