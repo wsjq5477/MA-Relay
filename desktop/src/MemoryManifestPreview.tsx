@@ -40,6 +40,7 @@ type Integrity =
 type Baseline = Pick<Preview, "id" | "version" | "protocol"> & {
   selection: number;
   statuses: ReadonlyMap<ToolRole, MappingStatus>;
+  fromFile: boolean; fileDigest: string | null;
 };
 
 const preparation = {
@@ -173,7 +174,10 @@ export default function MemoryManifestPreview() {
     if (!panel) return;
     // Attribute records retain a close even if the browser coalesces toggle events.
     const observer = new MutationObserver(records => {
-      if (records.some(record => record.oldValue !== null)) resetIntegrity();
+      if (records.some(record => record.oldValue !== null)) {
+        resetIntegrity();
+        setBaseline(null);
+      }
     });
     observer.observe(panel, { attributeFilter: ["open"], attributeOldValue: true });
     return () => observer.disconnect();
@@ -191,6 +195,13 @@ export default function MemoryManifestPreview() {
   }, null, 2);
   const preview = state && typeof state === "object" ? state : null;
   const fileBytes = preview?.fileBytes;
+  const fileDigest = fileBytes && integrity && typeof integrity === "object" ? integrity.digest : null;
+  const byteComparison = baseline?.fromFile && fileBytes
+    ? !baseline.fileDigest ? "基线尚未计算"
+      : integrity === "checking" ? "正在计算"
+      : fileDigest === null ? "当前尚无摘要"
+      : baseline.fileDigest === fileDigest ? "一致" : "不同"
+    : "不可用";
   const handoff = baseline && preview && baseline.selection !== preview.selection
     ? {
       candidate: preview,
@@ -403,7 +414,7 @@ export default function MemoryManifestPreview() {
             const { id, version, protocol, selection, review } = preview;
             const statuses = new Map(review.flatMap(({ mappings }) =>
               mappings.map(({ role, status }) => [role, status] as const)));
-            setBaseline({ id, version, protocol, selection, statuses });
+            setBaseline({ id, version, protocol, selection, statuses, fromFile: Boolean(fileBytes), fileDigest });
           }}>
             将当前清单设为基线
           </button>
@@ -432,7 +443,8 @@ export default function MemoryManifestPreview() {
                   </ul>
                 ) : <p>逐项映射状态没有变化。</p>
               ) : <p>无法比较逐项映射状态。提供方标识和声明协议需一致。</p>}
-              <p>仅比较本地清单声明。实际兼容性、安装状态、工具可用性和操作权限均未知。</p>
+              <p role="status">原始文件字节：{byteComparison}。</p>
+              <p>实际兼容性、安装状态、工具可用性和操作权限均未知。</p>
             </section>
           </details>
         )}

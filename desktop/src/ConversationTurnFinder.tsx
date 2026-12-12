@@ -23,6 +23,16 @@ function originalTurnAnswer(task: Task) {
   return typeof message === "string" ? message : "";
 }
 
+export function searchableTurnAnswer(task: Task, scope: TurnSearchScope, adapter?: ToolKind) {
+  if (scope === "question") return { text: "", previewSource: "" };
+  const original = originalTurnAnswer(task);
+  if (scope === "answer") return { text: original, previewSource: original };
+  return {
+    text: renderedTurnAnswer(task, adapter) ?? "",
+    previewSource: task.error?.message ? "" : original,
+  };
+}
+
 type PreviewSource = { field: "问题" | "原始回答"; source: string };
 
 const previewMatchLimit = 100;
@@ -80,17 +90,17 @@ function TurnMatchPreview({ field, source, needle, label }: PreviewSource & { ne
     }
   }, [expanded, openedSource]);
   return <>
-    <button type="button" className="text-btn" aria-label={`匹配预览，${label}`}
+    <button type="button" className="text-btn" aria-label={`匹配预览：${field}，${label}`}
       aria-controls={id} aria-expanded={expanded} onClick={() => {
         setOpenedSource(expanded ? null : source);
         setMatchIndex(0);
       }}>
-      匹配预览
+      匹配预览：{field}
     </button>
     <p id={id} hidden={!expanded} style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
       {expanded && (snippet ? <>{field}：{snippet.before}<mark>{snippet.match}</mark>{snippet.after}</> : "无法在原文准确标记此匹配。")}
     </p>
-    {matches && matches.snippets.length > 1 && <div role="group" aria-label="字段内匹配">
+    {matches && matches.snippets.length > 1 && <div role="group" aria-label={`${field}内匹配`}>
       <button type="button" className="text-btn" aria-controls={id}
         aria-disabled={matchIndex === 0} onClick={() => setMatchIndex(index => Math.max(0, index - 1))}>
         上一处匹配
@@ -216,13 +226,11 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     const count = new Map<string, number>();
     for (const id of ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
     const rows: Array<{ id: string | null; position: number; turn: number | null;
-      hitType: TurnHitType; preview: PreviewSource | null }> = [];
+      hitType: TurnHitType; previews: PreviewSource[] }> = [];
     let hasSearchableText = false;
     records.forEach((task, index) => {
       const questionText = scope === "answer" ? "" : task.message ?? "";
-      const originalAnswer = originalTurnAnswer(task);
-      const answerText = scope === "question" ? ""
-        : scope === "answer" ? originalAnswer : renderedTurnAnswer(task, adapter) ?? "";
+      const { text: answerText, previewSource } = searchableTurnAnswer(task, scope, adapter);
       hasSearchableText ||= questionText.trim() !== "" || answerText.trim() !== "";
       const question = questionText.toLocaleLowerCase().includes(needle);
       const answer = answerText.toLocaleLowerCase().includes(needle);
@@ -232,11 +240,11 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       const candidate = ids[index];
       const id = candidate && count.get(candidate) === 1 ? candidate : null;
       if (!id) counts.unavailable++;
-      const preview: PreviewSource | null = question ? { field: "问题", source: questionText }
-        : answer && originalAnswer && (scope === "answer" || !task.error?.message)
-          ? { field: "原始回答", source: originalAnswer } : null;
+      const previews: PreviewSource[] = [];
+      if (question) previews.push({ field: "问题", source: questionText });
+      if (answer && previewSource) previews.push({ field: "原始回答", source: previewSource });
       rows.push({ id, position: index + 1, turn: loaded.ordinals[index] ?? null,
-        hitType, preview });
+        hitType, previews });
     });
     return { rows, counts, hasSearchableText };
   }, [records, adapter, needle, loaded, scope]);
@@ -385,7 +393,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
         下一页
       </button>
     </div>}
-    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, hitType, preview }) => {
+    {!!shown.length && <ul aria-label="匹配轮次">{shown.map(({ id, position, turn, hitType, previews }) => {
       const ordinal = turn === null ? "轮次编号未知" : `第 ${turn} 轮`;
       const label = `${ordinal} · 记录 ${position} · ${turnHitLabels[hitType]}`;
       return <li key={id ?? position}>
@@ -400,8 +408,8 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
               onClick={event => locateResult(id, event.currentTarget)}>
               {label}
             </button>
-            {preview && <TurnMatchPreview key={JSON.stringify([input, scope, currentPage, preview.field])}
-              {...preview} needle={needle} label={label} />}
+            {previews.map(preview => <TurnMatchPreview key={JSON.stringify([input, scope, currentPage, preview.field])}
+              {...preview} needle={needle} label={label} />)}
           </>}
       </li>;
     })}</ul>}

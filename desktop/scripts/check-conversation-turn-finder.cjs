@@ -1,6 +1,26 @@
 const assert=require("node:assert/strict");
+const {readFileSync}=require("node:fs");
+const {join}=require("node:path");
+const {runInNewContext}=require("node:vm");
 const {expect}=require("../node_modules/@playwright/test");
+
+function checkStreamingAnswerSearch(){
+ const ts=require("typescript");
+ const fileName=join(__dirname,"../src/ConversationTurnFinder.tsx");
+ const {outputText}=ts.transpileModule(readFileSync(fileName,"utf8"),{
+  fileName,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
+ });
+ const streaming={status:"running",result:{message:""},lastSummary:"合成摘要"};
+ const exports={};
+ runInNewContext(outputText,{exports,require:name=>name==="./api"
+  ?{streamingAnswer:task=>task===streaming?"合成流式回答":""}:require(name)});
+ const search=exports.searchableTurnAnswer;
+ assert.deepEqual({...search(streaming,"both")},{text:"合成流式回答",previewSource:""});
+ assert.deepEqual({...search(streaming,"answer")},{text:"",previewSource:""});
+}
+
 async function checkConversationTurnFinder(browser,url){
+ checkStreamingAnswerSearch();
  const origin=new URL(url).origin;
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block",locale:"en-US"});
  const errors=[],unplanned=[],reads=[];
@@ -27,6 +47,8 @@ async function checkConversationTurnFinder(browser,url){
  first.items[25].turn=25;
  first.items[26].result.message="";
  first.items[26].lastSummary="仅用于显示的摘要";
+ first.items[26].message="仅用于显示的摘要";
+ first.items[28].message="重复回执";
  first.items[28].result.message="原始答复 · 重复回执";
  first.items[28].error={message:"合成错误说明 · 重复回执"};
  const duplicate=first.items[39];
@@ -40,6 +62,8 @@ async function checkConversationTurnFinder(browser,url){
   task.message+=" · "+facetTerm;
   task.result.message+=" · "+facetTerm;
  }
+ first.items[30].message+=" · "+facetTerm;
+ first.items[30].result.message+=(" "+facetTerm).repeat(100);
  first.items[31].result.message+=" · "+facetTerm;
  const conversations=[first,second,empty];
  const listed=conversations.map(({items,...row})=>row);
@@ -80,9 +104,9 @@ async function checkConversationTurnFinder(browser,url){
   await input.fill(" 同一条关键词 ");
   const matches=finder.getByRole("list",{name:"匹配轮次"});
   const result=matches.getByRole("button",{name:/^(第 \d+ 轮|轮次编号未知) · 记录 /});
-  const preview=matches.getByRole("button",{name:/^匹配预览，/});
+  const preview=matches.getByRole("button",{name:/^匹配预览：/});
   const excerpt=matches.locator("p:has(mark)");
-  const matchNavigation=matches.getByRole("group",{name:"字段内匹配",exact:true});
+  const matchNavigation=matches.getByRole("group",{name:/^(问题|原始回答)内匹配$/});
   const previousMatch=matchNavigation.getByRole("button",{name:"上一处匹配",exact:true});
   const nextMatch=matchNavigation.getByRole("button",{name:"下一处匹配",exact:true});
   const matchPosition=matchNavigation.locator("[aria-live]");
@@ -229,12 +253,19 @@ async function checkConversationTurnFinder(browser,url){
   await expect(excerpt.locator("mark")).toHaveText(["重复回执"]);
   await role.press("Home");
   await expect(role).toHaveValue("both");
+  await expect(result).toHaveText(["第 29 轮 · 记录 29 · 问题与回答"]);
+  await expect(preview).toHaveCount(1);
+  await expect(preview.first()).toHaveAccessibleName(/^匹配预览：问题，/);
+  await expect(excerpt).toHaveCount(0);
+  await preview.first().press("Enter");
+  await expect(excerpt).toHaveText("问题：重复回执");
+  await input.fill("合成错误说明");
   await expect(result).toHaveText(["第 29 轮 · 记录 29 · 回答"]);
   await expect(preview).toHaveCount(0);
-  await expect(excerpt).toHaveCount(0);
   await input.fill("仅用于显示的摘要");
-  await expect(result).toHaveCount(1);
-  await expect(preview).toHaveCount(0);
+  await expect(result).toHaveText(["第 27 轮 · 记录 27 · 问题与回答"]);
+  await expect(preview).toHaveCount(1);
+  await expect(preview.first()).toHaveAccessibleName(/^匹配预览：问题，/);
   await input.fill("turn-finder-a / 26");
   await expect(status).toHaveText("已加载内容中 0 条可定位，1 条匹配无法唯一定位");
   await expect(result).toHaveCount(0);
@@ -280,9 +311,53 @@ async function checkConversationTurnFinder(browser,url){
   await hitType.press("End");
   await expect(hitType).toHaveValue("both");
   await expect(result).toHaveText(["第 31 轮 · 记录 31 · 问题与回答"]);
-  await expect(matches.getByRole("listitem").last()).toHaveText("第 41 轮 · 记录 41 · 问题与回答 · 无法唯一定位");
+  const bothRows=matches.getByRole("listitem");
+  await expect(bothRows).toHaveCount(2);
+  await expect(bothRows.last()).toHaveText("第 41 轮 · 记录 41 · 问题与回答 · 无法唯一定位");
+  await expect(bothRows.last().getByRole("button")).toHaveCount(0);
   await expect(status).toContainText("1 条可定位，1 条匹配无法唯一定位");
   await expect(counts).toHaveText(mixedCounts);
+  const dual=bothRows.first();
+  const questionPreview=dual.getByRole("button",{name:/^匹配预览：问题，/});
+  const answerPreview=dual.getByRole("button",{name:/^匹配预览：原始回答，/});
+  const questionNav=dual.getByRole("group",{name:"问题内匹配",exact:true});
+  const answerNav=dual.getByRole("group",{name:"原始回答内匹配",exact:true});
+  const dualMarks=dual.locator("mark");
+  await expect(questionPreview).toHaveAttribute("aria-expanded","false");
+  await expect(answerPreview).toHaveAttribute("aria-expanded","false");
+  await result.first().focus();
+  await page.keyboard.press("Tab");
+  await expect(questionPreview).toBeFocused();
+  await page.keyboard.press("Space");
+  await questionNav.getByRole("button",{name:"下一处匹配"}).press("Enter");
+  await expect(questionNav.locator("[aria-live]")).toHaveText("第 2 处，共 2 处");
+  await expect(answerPreview).toHaveAttribute("aria-expanded","false");
+  await answerPreview.press("Enter");
+  await expect(answerNav.locator("[aria-live]")).toHaveText("已加载摘录中的匹配，第 1 处（仅显示前 100 处）");
+  await answerNav.getByRole("button",{name:"下一处匹配"}).press("Space");
+  await expect(answerNav.locator("[aria-live]")).toHaveText("已加载摘录中的匹配，第 2 处（仅显示前 100 处）");
+  await expect(questionNav.locator("[aria-live]")).toHaveText("第 2 处，共 2 处");
+  await expect(dualMarks).toHaveText([facetTerm,facetTerm]);
+  await result.first().press("Enter");
+  await expect(turns.nth(30)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(result.first()).toBeFocused();
+  first.items[30]={...first.items[30],result:{message:"更新原始回答 · "+facetTerm}};
+  await expect.poll(async()=>{
+   await page.clock.fastForward(5_000);
+   return (await turns.nth(30).textContent())?.includes("更新原始回答");
+  },{timeout:10_000}).toBe(true);
+  await expect(answerPreview).toHaveAttribute("aria-expanded","false");
+  await expect(answerNav).toHaveCount(0);
+  await expect(dualMarks).toHaveCount(1);
+  await expect(questionNav.locator("[aria-live]")).toHaveText("第 2 处，共 2 处");
+  await answerPreview.press("Enter");
+  await expect(dual.locator("p:has(mark)").last()).toHaveText("原始回答：更新原始回答 · "+facetTerm);
+  await expect(answerNav).toHaveCount(0);
+  await input.fill(" "+facetTerm+" ");
+  await expect(questionPreview).toHaveAttribute("aria-expanded","false");
+  await expect(answerPreview).toHaveAttribute("aria-expanded","false");
+  await expect(dualMarks).toHaveCount(0);
   await input.fill("合成问题 40");
   await expect(status).toHaveText("当前匹配类型没有结果。");
   await expect(matches).toHaveCount(0);

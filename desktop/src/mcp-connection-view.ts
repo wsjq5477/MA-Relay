@@ -87,11 +87,13 @@ function mcpNextStep(status: McpStatus | null, facts: McpFacts) {
 export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
   const observation = status?.evidence?.observation;
   const observedAt = Date.parse(observation?.observedAt || "");
-  const fresh =
-    observation?.freshness === "current" &&
-    Number.isFinite(observedAt) &&
-    now >= observedAt &&
-    now - observedAt <= MCP_OBSERVATION_TTL;
+  const freshness =
+    observation?.freshness === "stale"
+      ? "stale"
+      : observation?.freshness === "current" && Number.isFinite(observedAt) && now >= observedAt
+        ? (now - observedAt <= MCP_OBSERVATION_TTL ? "current" : "expired")
+        : "unverified";
+  const fresh = freshness === "current";
   const facts: McpFacts = {
     config: "unknown",
     authorization: "unknown",
@@ -262,6 +264,7 @@ export function mcpConnectionView(status: McpStatus | null, now = Date.now()) {
     checks,
     nextStep,
     fresh,
+    freshness,
     configured,
     observedAt: observation?.observedAt,
   };

@@ -483,6 +483,57 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(status).toContainText("超过 4 KiB");
   await expect(integrity).toHaveCount(0);
   assert.equal(await digestFixture.evaluate(fixture=>fixture.count()),6);
+
+  const byteComparison=handoffView.getByRole("status");
+  await load(raw);
+  await expected.fill(spacedDigest);
+  await check.press("Enter");
+  await finish();
+  await expect(result).toContainText("SHA-256 不匹配。");
+  await pin.press("Enter");
+
+  await load(spaced);
+  await handoffDisclosure.press("Enter");
+  await expect(handoffView).toContainText("逐项映射状态没有变化。");
+  await expect(byteComparison).toHaveText("原始文件字节：当前尚无摘要。");
+  await check.press("Enter");
+  await expect(byteComparison).toHaveText("原始文件字节：正在计算。");
+  await finish();
+  await expect(byteComparison).toHaveText("原始文件字节：不同。");
+  await expect(handoffView).not.toContainText(/[0-9a-f]{64}|private/i);
+
+  await check.press("Enter");
+  await expect(byteComparison).toHaveText("原始文件字节：正在计算。");
+  await load(raw,"renamed-private.synthetic.json");
+  await handoffDisclosure.press("Enter");
+  await finish();
+  await expect(result).toBeEmpty();
+  await expect(byteComparison).toHaveText("原始文件字节：当前尚无摘要。");
+  await check.press("Enter");
+  await finish();
+  await expect(byteComparison).toHaveText("原始文件字节：一致。");
+
+  await paste.fill(raw);
+  await previewPaste.press("Enter");
+  await handoffDisclosure.press("Enter");
+  await expect(byteComparison).toHaveText("原始文件字节：不可用。");
+  await expect(integrity).toHaveCount(0);
+
+  await load(spaced);
+  await handoffDisclosure.press("Enter");
+  await check.press("Enter");
+  await expect(byteComparison).toHaveText("原始文件字节：正在计算。");
+  await inspect.evaluate(summary=>{
+   const panel=summary.parentElement;
+   panel.open=false;
+   panel.open=true;
+  });
+  await finish();
+  await expect(result).toBeEmpty();
+  await expect(clear).toHaveCount(0);
+  await expect(handoffDisclosure).toHaveCount(0);
+  assert.equal(await digestFixture.evaluate(fixture=>fixture.count()),11);
+
   assert.deepEqual(await effects.jsonValue(),[]);
   assert.deepEqual(outbound,[]);
 

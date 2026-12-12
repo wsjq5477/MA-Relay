@@ -71,18 +71,50 @@ async function checkAuditBookmarks(browser,url) {
   await expect(drawer).not.toContainText(replacement.message);
   await page.keyboard.press("Escape");
   badReply=false;
+  const taskReadsBeforeScopeChange=calls.length;
+  const status=saved.locator("..").locator("small");
+  const setBaseline=library.getByRole("button",{name:"设为核对基线",exact:true});
+  const clearBaseline=library.getByRole("button",{name:"清除基线",exact:true});
+  const needsReview="需要复核（基线：原记录已核对） · 当前：同一机器和任务编号下有记录，原引用无法核对";
+  const refreshVerified=async()=>{
+   const [response]=await Promise.all([
+    page.waitForResponse(response=>response.url()===origin+"/rpc"&&response.request().method()==="POST"
+     &&response.request().postDataJSON()?.method==="snapshot"),
+    refresh(),
+   ]);
+   const {ok,result}=await response.json();
+   assert.equal(ok,true);
+   assert.equal(result.directory,dir1);
+   return result.tasks;
+  };
+  await setBaseline.press("Enter");
+  await expect(clearBaseline).toBeEnabled();
+  await expect(status).toHaveText("原记录已核对");
   ambiguous=true;
   await refresh();
   await expect(saved).toBeDisabled();
+  await expect(status).toHaveText(needsReview);
   ambiguous=false; replace=true;
+  const staleTasks=await refreshVerified();
+  await expect(status).toHaveText(needsReview);
+  assert.deepEqual(await refreshVerified(),staleTasks);
+  await expect(status).toHaveText(needsReview);
+  outage=true;
   await refresh();
+  await expect(status).toHaveText("当前快照未验证");
+  await expect(setBaseline).toBeDisabled();
+  outage=false;
+  assert.deepEqual(await refreshVerified(),staleTasks);
+  await expect(status).toHaveText(needsReview);
   await expect(saved).toBeDisabled();
   await expect(library).toContainText("同一机器和任务编号下有记录，原引用无法核对");
   const removeSaved=library.getByRole("button",{name:"移除收藏："+label,exact:true});
-  const taskReadsBeforeScopeChange=calls.length;
+  await setBaseline.press("Enter");
+  await expect(status).toHaveText("同一机器和任务编号下有记录，原引用无法核对");
   replace=false; historical=true;
   await refresh();
   await expect(library.getByText("已匹配历史记录，原记录当前不可用",{exact:true})).toBeVisible();
+  await expect(status).toHaveText("状态变化（基线：同一机器和任务编号下有记录，原引用无法核对） · 当前：已匹配历史记录，原记录当前不可用");
   await expect(saved).toBeDisabled();
   replace=true;
   await refresh();
@@ -105,20 +137,32 @@ async function checkAuditBookmarks(browser,url) {
   outage=false;
   await refresh();
   await expect(saved).toBeEnabled();
-  await expect(library.getByText("原记录已核对",{exact:true})).toBeVisible();
+  await expect(status).toHaveText("已恢复核对（基线：同一机器和任务编号下有记录，原引用无法核对） · 当前：原记录已核对");
   await removeSaved.focus();
   await page.keyboard.press("Shift+Tab");
   await expect(saved).toBeFocused();
   await expect(drawer).toBeHidden();
+  await removeSaved.press("Enter");
+  await expect(saved).toHaveCount(0);
+  await expect(clearBaseline).toBeEnabled();
+  await audit.getByRole("button",{name:"收藏记录："+label,exact:true}).press("Enter");
+  await expect(status).toHaveText("新增收藏（基线：未收藏） · 当前：原记录已核对");
+  await clearBaseline.press("Enter");
+  await expect(status).toHaveText("原记录已核对");
+  await expect(clearBaseline).toBeDisabled();
+  await setBaseline.press("Enter");
+  await expect(clearBaseline).toBeEnabled();
   assert.equal(calls.length,taskReadsBeforeScopeChange);
   directory=dir2;
   await page.reload();
   await enter();
   await expect(saved).toHaveCount(0);
+  await expect(clearBaseline).toBeDisabled();
   directory=dir1;
   await page.reload();
   await enter();
   await expect(saved).toBeEnabled();
+  await expect(clearBaseline).toBeDisabled();
   await library.getByRole("button",{name:"移除收藏："+label,exact:true}).press("Enter");
   await expect(saved).toHaveCount(0);
 
@@ -253,6 +297,13 @@ async function checkAuditBookmarks(browser,url) {
   await expect(saved).toBeEnabled();
   await expect(drawer).toBeHidden();
   assert.equal(calls.length,readsAfterOpen,"Reload in the original directory issued a task read");
+  await setBaseline.press("Enter");
+  await expect(clearBaseline).toBeEnabled();
+  await page.evaluate(k=>localStorage.setItem(k,"invalid"),storageKey);
+  await removeSaved.press("Enter");
+  await expect(count).toHaveText("无法读取本机收藏；未改动已有记录。");
+  await expect(clearBaseline).toHaveCount(0);
+  assert.equal(await page.evaluate(k=>localStorage.getItem(k),storageKey),"invalid");
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
  }finally{

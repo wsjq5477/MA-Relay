@@ -45,6 +45,15 @@ type ReviewState=keyof typeof reviewLabels;
 const comparisonLabels={...reviewLabels,observed:repeatDispatch[1],notObserved:repeatDispatch[2]} as const;
 type ComparisonState=keyof typeof comparisonLabels;
 const repeatReviewStates={'':'unsupplied',yes:'observed',no:'notObserved',unknown:'unresolved'} as const;
+const readinessScopes=[
+ ['','请选择'],
+ ['readback','原会话读回'],
+ ['readback-reconnect','原会话读回和重连'],
+] as const;
+type ReadinessScope=typeof readinessScopes[number][0];
+const blockingStates=['mismatch','unresolved','unsupplied'] as const;
+const readinessLabels={mismatch:'有差异',unresolved:'有待核实项',unsupplied:'有未提供项'} as const;
+const checklistEvidence='独立机器验收、结果送达和实际读回需另行取证。';
 
 function reviewState(status:ReadbackStatus|ReconnectStatus,agreement:'checked'|'yes'):ReviewState{
  if(status==='')return 'unsupplied';
@@ -61,6 +70,7 @@ function summarizeReview(items:readonly {state:ReviewState}[]){
 function ReadbackRecord({editable}:{editable:boolean}){
  const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
  const [reconnect,setReconnect]=useState<Partial<Record<ReconnectField,ReconnectStatus>>>({});
+ const [scope,setScope]=useState<ReadinessScope>('');
  const [baseline,setBaseline]=useState<readonly ComparisonState[]|null>(null);
  const choices=useRef<Partial<Record<ReadbackField|ReconnectField,HTMLSelectElement|null>>>({});
  const observations=reconnectFields.map(([field,yes,no])=>({
@@ -85,16 +95,31 @@ function ReadbackRecord({editable}:{editable:boolean}){
  })??[];
  const nextField=readbackReview.find(({state})=>state==='unsupplied'||state==='unresolved')?.field
   ??(hasReconnect?observations.find(({status})=>status===''||status==='unknown')?.field:undefined);
+ const fieldOrder=[...readbackFields,...reconnectFields.map(([field])=>field)];
+ const scopedItems=scope===''?[]:scope==='readback'?readbackReview
+  :[...comparison].sort((a,b)=>fieldOrder.indexOf(a.field)-fieldOrder.indexOf(b.field));
+ const blockers=blockingStates.flatMap(reason=>scopedItems
+  .filter(({state})=>(state==='observed'?'mismatch':state)===reason)
+  .map(item=>({...item,reason})),
+ );
+ const firstBlocker=blockers[0];
+ const readiness=scope===''?'请选择核对范围':firstBlocker?readinessLabels[firstBlocker.reason]:'操作员标记的核对清单已完成';
  const checklist=[
   'DSH 原会话交接清单（操作员陈述）',
-  '不是独立机器验收或实际执行记录。',
+  checklistEvidence,
+  ...(scope===''?[]:[
+   `核对范围：${readinessScopes.find(([value])=>value===scope)?.[1]}`,
+   `核对状态：${readiness}`,
+  ]),
   '原会话读回',
   ...readbackReview.map(({field,state})=>`${field}：${reviewLabels[state]}`),
-  '重连观察（可选）',
-  ...(hasReconnect?[
-   ...reconnectReview.map(({field,state})=>`${field}：${reviewLabels[state]}`),
-   `${repeatField}：${repeatLabel}`,
-  ]:['未提供重连观察']),
+  ...(scope==='readback'?[]:[
+   scope==='readback-reconnect'?'重连观察':'重连观察（可选）',
+   ...(scope==='readback-reconnect'||hasReconnect?[
+    ...reconnectReview.map(({field,state})=>`${field}：${reviewLabels[state]}`),
+    `${repeatField}：${repeatLabel}`,
+   ]:['未提供重连观察']),
+  ]),
  ].join('\n');
  return <>
   <p className="settings-footnote">{editable?'选择核对结果后，可复制本地记录。':'连接确认后可选择核对结果。'}</p>
@@ -126,13 +151,27 @@ function ReadbackRecord({editable}:{editable:boolean}){
   {editable&&<details>
    <summary>审阅交接清单</summary>
    <section aria-label="原会话交接审阅">
-    <p className="settings-footnote">这里记录操作员的核对和观察。独立验收与实际执行需另行取证。</p>
+    <p className="settings-footnote">这里记录操作员的核对和观察。{checklistEvidence}</p>
     <h3>原会话读回</h3>
     <p>{summarizeReview(readbackReview)}</p>
     <h3>重连观察（可选）</h3>
     <p>{hasReconnect?summarizeReview(reconnectReview):'未提供重连观察'}</p>
     {hasReconnect&&<p>{repeatField}：{repeatLabel}</p>}
-    {nextField&&<button type="button" className="btn" onClick={()=>choices.current[nextField]?.focus()}>前往「{nextField}」</button>}
+    <section aria-label="操作员核对状态">
+     <label className="settings-row">核对范围
+      <select value={scope} onChange={event=>{
+       const selected=readinessScopes.find(([value])=>value===event.target.value);
+       setScope(selected?.[0]??'');
+      }}>
+       {readinessScopes.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      </select>
+     </label>
+     <p aria-live="polite">{readiness}</p>
+     {scope===""&&nextField&&<button type="button" className="btn" onClick={()=>choices.current[nextField]?.focus()}>前往「{nextField}」</button>}
+     {blockers.length>0&&<ul>
+      {blockers.map(({field,state})=><li key={field}><button type="button" className="btn" onClick={()=>choices.current[field]?.focus()}>前往「{field}」</button>：{comparisonLabels[state]}</li>)}
+     </ul>}
+    </section>
     <label>
      交接清单文本
      <textarea readOnly rows={hasReconnect?15:11} value={checklist} style={{display:'block',width:'100%'}}/>
