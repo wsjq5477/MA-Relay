@@ -162,7 +162,8 @@ export default function MemoryManifestPreview() {
   const [baseline, setBaseline] = useState<Baseline | null>(null);
   const [gapsOnly, setGapsOnly] = useState(false);
   const [gapSummaryOpen, setGapSummaryOpen] = useState(false);
-  const [repairOpen, setRepairOpen] = useState(false);
+  const [repairView, setRepairView] = useState<"closed" | "all" | "changed">("closed");
+  const repairOpen = repairView !== "closed";
   const [expected, setExpected] = useState("");
   const [integrity, setIntegrity] = useState<Integrity>(null);
 
@@ -181,6 +182,7 @@ export default function MemoryManifestPreview() {
         resetIntegrity();
         setBaseline(null);
         setGapSummaryOpen(false);
+        setRepairView("closed");
       }
     });
     observer.observe(panel, { attributeFilter: ["open"], attributeOldValue: true });
@@ -247,6 +249,10 @@ export default function MemoryManifestPreview() {
       toolMapping: requirements.tools,
     }, null, 2)
     : null;
+  const repairRows = repairOpen && preview
+    ? preview.review.flatMap(({ mappings }) => mappings)
+    : [];
+  const visibleRepairRows = repairView === "changed" ? repairRows.filter(row => row.changed) : repairRows;
   const visibleRows = gapsOnly ? gapRows : (preview?.review ?? []);
   const mappingStatus = gapRows.length === 0
     ? "工具映射可立即审阅。"
@@ -330,7 +336,7 @@ export default function MemoryManifestPreview() {
             : parseManifest(new TextEncoder().encode(raw));
           setGapsOnly(false);
           setGapSummaryOpen(false);
-          setRepairOpen(false);
+          setRepairView("closed");
           setState(typeof next === "object" ? { ...next, selection: ticket } : next);
         }}>
           预览粘贴内容
@@ -351,7 +357,7 @@ export default function MemoryManifestPreview() {
             resetIntegrity();
             setGapsOnly(false);
             setGapSummaryOpen(false);
-            setRepairOpen(false);
+            setRepairView("closed");
             if (file.size > maxBytes) {
               setState("oversize");
               return;
@@ -512,13 +518,26 @@ export default function MemoryManifestPreview() {
               type="button"
               className="btn small"
               aria-expanded={repairOpen}
-              onClick={() => setRepairOpen(open => !open)}
+              onClick={() => setRepairView(repairOpen ? "closed" : "all")}
             >
               {repairOpen ? "收起建议修正" : "查看建议修正"}
             </button>
             {repairJson !== null && (
               <section aria-label="建议修正">
                 <p>按清单声明的协议生成本地草稿。不会改写原文件，也不会运行或检测工具。</p>
+                {repairRows.some(row => !row.changed) && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={repairView === "changed"}
+                      onChange={event => setRepairView(event.currentTarget.checked ? "changed" : "all")}
+                    />
+                    仅显示需改动的映射
+                  </label>
+                )}
+                <p aria-live="polite">
+                  共 {repairRows.length} 项，显示 {visibleRepairRows.length} 项。
+                </p>
                 <table aria-label="逐项映射对照">
                   <thead>
                     <tr>
@@ -529,7 +548,7 @@ export default function MemoryManifestPreview() {
                     </tr>
                   </thead>
                   <tbody>
-                    {preview.review.flatMap(({ mappings }) => mappings).map(({ role, status, changed }) => (
+                    {visibleRepairRows.map(({ role, status, changed }) => (
                       <tr key={role}>
                         <th scope="row">{role}</th>
                         <td>{status}</td>

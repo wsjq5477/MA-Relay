@@ -222,6 +222,29 @@ async function checkMemoryManifestPreview(browser,url){
   assert.deepEqual(JSON.parse(repaired),{...mixed,toolMapping:{
    search:"bm_search",read:"bm_read",write:"bm_write",delete:"bm_delete",
   }});
+  const changedOnly=repair.getByRole("checkbox",{name:"仅显示需改动的映射",exact:true});
+  const repairCount=repair.locator('[aria-live="polite"]');
+  const repairRoles=repairRows.locator("th");
+  await expect(changedOnly).not.toBeChecked();
+  await expect(repairCount).toHaveText("共 4 项，显示 4 项。");
+  await changedOnly.press("Space");
+  await expect(changedOnly).toBeChecked();
+  await expect(changedOnly).toBeFocused();
+  await expect(repairRoles).toHaveText(["read","write","delete"]);
+  await expect(repairRows.locator("td:last-child")).toHaveText(["是","是","是"]);
+  await expect(repairCount).toHaveText("共 4 项，显示 3 项。");
+  await expect(draft).toHaveValue(repaired);
+  await expect(repair).not.toContainText("PRIVATE-REPAIR-TOOL");
+  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await changedOnly.press("Space");
+  await expect(repairRoles).toHaveText(["search","read","write","delete"]);
+  await expect(repairCount).toHaveText("共 4 项，显示 4 项。");
+  await changedOnly.press("Space");
+  await box.getByRole("button",{name:"收起建议修正",exact:true}).press("Enter");
+  await openRepair.press("Enter");
+  await expect(changedOnly).not.toBeChecked();
+  await expect(repairRows).toHaveCount(4);
+  await changedOnly.press("Space");
   await repair.getByRole("button",{name:"选中修正后 JSON",exact:true}).press("Enter");
   await expect(draft).toBeFocused();
   assert.deepEqual(await draft.evaluate(e=>[e.selectionStart,e.selectionEnd]),[0,repaired.length]);
@@ -231,6 +254,12 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(draft).toHaveCount(0);
   await openRepair.press("Enter");
   await expect(draft).toBeVisible();
+  await expect(changedOnly).not.toBeChecked();
+  await expect(repairRoles).toHaveText(["search","read","write","delete"]);
+  await changedOnly.press("Space");
+  await expect(repairRoles).toHaveText(["write"]);
+  await expect(repairCount).toHaveText("共 4 项，显示 1 项。");
+  assert.deepEqual(await effects.jsonValue(),[]);
 
   await load(sharedRaw.replace('"write":', '"write":"note_write","\\u0077rite":'));
   await expect(status).toHaveText("无法预览：清单不符合支持的格式。");
