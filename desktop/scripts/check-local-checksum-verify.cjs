@@ -29,6 +29,7 @@ async function checkLocalChecksumVerify(browser,url) {
    window.testFileReads=0;
    File.prototype.arrayBuffer=function(){
     window.testFileReads++;
+    if(this.name===window.testUnreadableName)return Promise.reject(new Error("fixture read failure"));
     return readFile.call(this);
    };
    const digest=crypto.subtle.digest.bind(crypto.subtle);
@@ -208,6 +209,37 @@ async function checkLocalChecksumVerify(browser,url) {
   await checkBatch.press("Enter");
   await expect(region.getByRole("status")).toHaveText("所选文件核对完成：一致 2 个，不一致 0 个。");
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+10);
+
+  const hideMatches=batch.getByRole("checkbox",{name:"隐藏一致项",exact:true});
+  const items=batch.getByRole("listitem");
+  await hideMatches.check();
+  await expect(batch.getByText("所选文件均一致。",{exact:true})).toBeVisible();
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+10);
+
+  await manifestInput.fill(`${manifest}\n${hash}  absent.bin\n${hash}  second.bin\n${hash}  retry.bin`);
+  await batchInput.setInputFiles([other("retry.bin"),{...f(bad),name:"second.bin"},f(truth)]);
+  await expect(hideMatches).toHaveCount(0);
+  await page.evaluate(()=>{window.testUnreadableName="retry.bin";});
+  await checkBatch.press("Enter");
+  const mixed="所选文件核对未完成：一致 1 个，不一致 1 个，未能读取或计算 1 个。";
+  await expect(region.getByRole("status")).toHaveText(mixed);
+  const matched="第 1 行 · synthetic.bin · 一致";
+  const mismatched="第 3 行 · second.bin · 不一致";
+  const unreadable="第 4 行 · retry.bin · 未能读取或计算";
+  await expect(hideMatches).not.toBeChecked();
+  await expect(items).toHaveText([matched,mismatched,unreadable]);
+  await hideMatches.check();
+  await expect(items).toHaveText([mismatched,unreadable]);
+  await expect(region.getByRole("status")).toHaveText(mixed);
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+13);
+  await page.evaluate(()=>{delete window.testUnreadableName;});
+  await batch.getByRole("button",{name:"重试未能读取或计算的文件",exact:true}).press("Enter");
+  await expect(items).toHaveText([mismatched]);
+  await expect(region.getByRole("status")).toHaveText("所选文件核对完成：一致 2 个，不一致 1 个。");
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+14);
+  await hideMatches.uncheck();
+  await expect(items).toHaveText([matched,mismatched,"第 4 行 · retry.bin · 一致"]);
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+14);
 
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);

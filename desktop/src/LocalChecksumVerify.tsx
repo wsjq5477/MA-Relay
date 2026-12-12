@@ -148,6 +148,7 @@ export default function LocalChecksumVerify() {
   const [batchMode, setBatchMode] = useState(false);
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
   const [batchResults, setBatchResults] = useState<Map<File, BatchResult> | null>(null);
+  const [hideMatches, setHideMatches] = useState(false);
   const [message, setMessage] = useState(messages.idle);
   const [busy, setBusy] = useState(false);
   const [computed, setComputed] = useState<{ generation: number; digest: string } | null>(null);
@@ -190,6 +191,13 @@ export default function LocalChecksumVerify() {
   const batchError = batchMode ? batchSelectionError(batchFiles, manifestEntries) : batchSelectionHint;
   const retryFiles = batchResults
     ? batchFiles.filter(selectedFile => batchResults.get(selectedFile) === 'unreadable') : [];
+  const visibleBatchRows = batchResults && manifestEntries
+    ? [...manifestEntries.keys()].flatMap((name, index) => {
+      const selectedFile = batchFiles.find(candidate => candidate.name === name);
+      if (!selectedFile) return [];
+      const result: BatchResult | 'untested' = batchResults.get(selectedFile) ?? 'untested';
+      return hideMatches && result === 'match' ? [] : [{ name, line: index + 1, result }];
+    }) : [];
   function current(ticket: number) {
     return ticket === generation.current && panel.current?.isConnected === true && panel.current.open;
   }
@@ -202,6 +210,7 @@ export default function LocalChecksumVerify() {
   function resetBatchResults() {
     invalidate();
     setBatchResults(null);
+    setHideMatches(false);
   }
   function resetManifestCoverage() {
     resetBatchResults();
@@ -384,11 +393,15 @@ export default function LocalChecksumVerify() {
             onClick={() => void operation(retryFiles.length ? 'retry' : 'batch')}>
             {retryFiles.length ? '重试未能读取或计算的文件' : '核对所选文件'}
           </button>
-          {batchResults && <ul style={{overflowWrap: 'anywhere'}}>
-            {[...(manifestEntries?.keys() ?? [])].map((name, index) => ({ file: batchFiles.find(candidate => candidate.name === name), line: index + 1 })).map(({ file: selectedFile, line }) => selectedFile && <li key={selectedFile.name}>
-              第 {line} 行 · <bdi>{selectedFile.name}</bdi> · {batchLabels[batchResults.get(selectedFile) ?? 'untested']}
-            </li>)}
-          </ul>}
+          {batchResults && <>
+            <label><input type="checkbox" checked={hideMatches}
+              onChange={event => setHideMatches(event.currentTarget.checked)}/>隐藏一致项</label>
+            {visibleBatchRows.length ? <ul style={{overflowWrap: 'anywhere'}}>
+              {visibleBatchRows.map(({ name, line, result }) => <li key={name}>
+                第 {line} 行 · <bdi>{name}</bdi> · {batchLabels[result]}
+              </li>)}
+            </ul> : <p>所选文件均一致。</p>}
+          </>}
         </div>}
         <div hidden={batchMode}>
           <label>选择本机文件<input type="file" onChange={event => {

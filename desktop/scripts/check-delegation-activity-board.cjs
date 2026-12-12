@@ -31,6 +31,7 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     const observed=mode==="waiting"||mode==="wait-disconnected" ? tasks.map(task => task===task1||task===task2 ? {...task,waiting:{kind:task===task1?"permission":"input",summary:"do not display pending details",requestIds:["private-fixture-id"]}} : task) : tasks;
     result={directory:dir,configured:true,machines:[a,b],nodes:[from,target,...(routeFocus?[second,local]:[])],agents:{items:[],revision:1,connected:true},tasks:mode==="duplicate"?[...tasks,{...task1,executionId:"replacement"}]:observed,conversations:[],delegations,
      collaboration:{revision:1,leaderId:from.nodeId,memberIds:[to.nodeId,...(routeFocus&&mode!=="route-removed"?[second.nodeId,local.nodeId]:[])]}};
+    if(mode==="reissued")result.delegations=[{...delegations[0],delegationId:"fixture-reissued"},...delegations.slice(1)];
    }
    if(method==="preview.preferences")result={directory:dir,platform:"win32",theme:"dark",distribution:""};
    if(method==="graphPending")result=[];
@@ -208,15 +209,32 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await expect(board.getByRole("listitem")).toHaveCount(2);
   await navigate(task1,["ArrowUp",task1],["End",task2],["ArrowDown",task2],
     ["Home",task1]);
-  const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
-  mode="duplicate";await refresh();
+  const refreshButton=page.getByRole("button",{name:"刷新数据",exact:true});
+  const refresh=()=>refreshButton.press("Enter");
+  // Deliver a snapshot without transferring keyboard focus to the refresh button.
+  const refreshInPlace=()=>refreshButton.evaluate(button=>button.click());
+  mode="duplicate";await refreshInPlace();
   await expect(board.getByRole("listitem")).toHaveCount(1);
   await expect(board).not.toContainText("board-task-11");
   await expect(board).toContainText("同一登记机器 ID 0 条，不同登记机器 ID 2 条");
+  await expect(lookup).toBeFocused();
+  await expect(filter).toHaveValue("active");
   await only(task2);
-  mode="normal";await refresh();await expect(board.getByRole("listitem")).toHaveCount(2);
-  mode="waiting";await refresh();
+  mode="normal";await refreshInPlace();await expect(board.getByRole("listitem")).toHaveCount(2);
+  const openOriginal=board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true});
+  await expect(openOriginal).toBeFocused();
+  await lookup.fill(task1.requestId);
+  await only(task1);
+  mode="reissued";await refreshInPlace();
+  await expect(lookup).toBeFocused();
+  await expect(lookup).toHaveValue(task1.requestId);
+  await page.keyboard.press("Tab");
+  await expect(board.getByRole("button",{name:"打开委派原执行："+task1.taskId,exact:true})).toBeFocused();
+  await filter.focus();
+  mode="waiting";await refreshInPlace();
   await expect(board).toContainText("board-task-11 · 原执行等待许可");
+  await expect(filter).toBeFocused();
+  await lookup.fill("");
   await expect(board).toContainText("board-task-12 · 原执行等待输入");
   await expect(board).not.toContainText(/do not display pending details|private-fixture-id/);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
@@ -225,18 +243,20 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await expect(inconclusive).toHaveText([/board-task-11/,/board-task-12/]);
   await expect(running).toHaveCount(0);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
-  mode="stale";await refresh();
+  await navigate(task1,["End",task2]);
+  mode="stale";await refreshInPlace();
   await expect(board).toContainText("当前快照未验证");
   await expect(coverage).toContainText("证据数量未知");
   await expect(inconclusive).toHaveCount(0);
   await expect(running).toHaveCount(0);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
   await expect(disabledButtons).toHaveCount(2);
+  await expect(lookup).toBeFocused();
   await expect(drawer).toHaveCount(0);
   assert.deepEqual(reads,[]);
-  mode="normal";await refresh();
-  const openOriginal=board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true});
+  mode="normal";await refreshInPlace();
   await expect(openOriginal).toBeEnabled();
+  await expect(lookup).toBeFocused();
   for(const [stage,task,key] of [["all",task3,"Enter"],["all",task3,"Space"],["active",task2,"Enter"]]){
     await filter.selectOption(stage);
     const beforeOpen=reads.length;

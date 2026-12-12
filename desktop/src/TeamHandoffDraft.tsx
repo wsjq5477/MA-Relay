@@ -91,7 +91,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const saved = stored?.text ?? "";
   const [text, setText] = useState(saved);
   const [checkpoint, setCheckpoint] = useState<UndoCheckpoint | null>(null);
-  const [conflict, setConflict] = useState<DraftSnapshot | null>(null);
+  const [conflict, setConflict] = useState<(DraftSnapshot & { warning?: string }) | null>(null);
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
   const [reviewSource, setReviewSource] = useState<DraftSnapshot | null>(null);
@@ -101,6 +101,8 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const id = useId();
   const statusId = `${id}-status`;
   const writable = verified && stored !== null;
+  const combined = writable && conflict && text && conflict.text && text !== conflict.text
+    ? `${text}\n\n${conflict.text}` : null;
   const canUndo = writable && !conflict && text === saved
     && checkpoint !== null && stored.raw === checkpoint.written;
   const deferredText = useDeferredValue(text);
@@ -182,12 +184,25 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       setNotice(undoing ? "未能撤销上次本机更改，可重试。" : "未能写入本机。当前编辑内容仍在，可重试。");
     }
   }
-  function resolveConflict(load: boolean) {
-    if (!writable || !conflict) return;
-    setStored(conflict);
+  function resolveConflict(choice: "keep" | "load" | "merge") {
+    if (!writable || !conflict || !editor.current?.closest("details")?.open) return;
+    const next = choice === "merge" ? combined : choice === "load" ? conflict.text : text;
+    if (next === null || next.length > limit) return;
+    const current = read(storageKey);
+    if (!current || current.raw !== conflict.raw) {
+      setConflict({
+        ...(current ?? conflict),
+        warning: current ? "本机草稿再次变化。请重新比较后确认。"
+          : "无法核对本机草稿。当前编辑和上次检测到的草稿仍在，请重试。",
+      });
+      return;
+    }
+    setStored(current);
     setConflict(null);
-    if (load) setText(conflict.text);
-    setNotice(load ? "已载入检测到的本机草稿。" : "已保留当前编辑。");
+    setText(next);
+    setNotice(choice === "merge" ? "两份备注已合并，尚未保存。"
+      : choice === "load" ? "已载入检测到的本机草稿。" : "已保留当前编辑。");
+    editor.current?.focus();
   }
 
   return <details className="team-card team-local-handoff" onToggle={event => {
@@ -208,8 +223,8 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       }}>撤销上次本机更改</button>
     </div>}
     {writable && conflict && <div className="team-actions">
-      <button type="button" className="btn small" onClick={() => resolveConflict(false)}>保留当前编辑</button>
-      <button type="button" className="btn small" onClick={() => resolveConflict(true)}>载入并替换当前编辑</button>
+      <button type="button" className="btn small" onClick={() => resolveConflict("keep")}>保留当前编辑</button>
+      <button type="button" className="btn small" onClick={() => resolveConflict("load")}>载入并替换当前编辑</button>
     </div>}
     {writable && (conflict ? <details key="conflict">
       <summary>比较当前编辑和检测到的草稿</summary>
@@ -223,6 +238,15 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
           <textarea value={conflict.text} rows={4} readOnly style={{ width: "100%", boxSizing: "border-box" }} />
         </label>
       </div>
+      {combined !== null && (combined.length > limit
+        ? <p>合并后超过 {limit} 个字符。请先缩短当前编辑或手动复制需要的内容。</p>
+        : <>
+          <label htmlFor={`${id}-combined`}>合并预览</label>
+          <textarea id={`${id}-combined`} value={combined} rows={4} readOnly />
+          <button type="button" className="btn small" onClick={event => {
+            if (event.currentTarget.closest("details")?.open) resolveConflict("merge");
+          }}>确认合并，暂不保存</button>
+        </>)}
     </details> : saved.length > 0 && <details key="saved">
       <summary>查看并手动复制已保存的备注</summary>
       <label htmlFor={`${id}-saved`}>已保存的交接备注</label>
@@ -258,7 +282,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
     </>)}
     <p id={statusId} role="status">{!stored ? "无法安全读取草稿，原有数据未改动。"
       : !verified ? "当前小队工作无法核验，草稿暂时只读。"
-      : conflict ? "本机草稿已发生变化。请选择保留当前编辑或载入检测到的草稿。"
+      : conflict ? conflict.warning ?? "本机草稿已发生变化。请展开比较后选择如何处理。"
       : notice || (text !== saved ? "尚未保存。" : saved ? "已保存到本机。" : "本机暂无草稿。")}</p>
   </details>;
 }

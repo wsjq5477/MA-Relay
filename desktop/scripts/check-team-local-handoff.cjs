@@ -156,7 +156,7 @@ async function checkTeamLocalHandoff(browser,url){
   await keep.press("Enter");
   await expect(field).toHaveValue("仅编辑，不自动保存");
   assert.equal(await readDraft(),newerAgain);
-  await save.press("Enter");
+  await expect(draft.getByRole("status")).toContainText("本机草稿再次变化");
   await expect(keep).toBeVisible();
   await expect(save).toBeDisabled();
   await expect(detected).toHaveCount(0);
@@ -251,9 +251,10 @@ async function checkTeamLocalHandoff(browser,url){
   await expect(changes).toHaveCount(0);
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
   const requests=[];
+  let allowQueuedReads=true;
   const recordRequest=req=>{
    // Background reads already queued before the clock paused may arrive during the assertion.
-   if(req.url()===origin+"/rpc"&&req.method()==="POST"){
+   if(allowQueuedReads&&req.url()===origin+"/rpc"&&req.method()==="POST"){
     let call; try{call=req.postDataJSON();}catch{}
     const {method,params={}}=call??{};
     if(params&&typeof params==="object"&&!Array.isArray(params)){
@@ -283,6 +284,66 @@ async function checkTeamLocalHandoff(browser,url){
    await expect(reveal).toHaveCount(0);
    await expect(field).toHaveValue(changed);
    assert.equal(await readDraft(),newer);
+
+   allowQueuedReads=false;
+   await save.press("Enter");
+   await expect(save).toBeDisabled();
+   await expect(clear).toBeDisabled();
+   const preview=draft.getByRole("textbox",{name:"合并预览",exact:true});
+   const merge=draft.getByRole("button",{name:"确认合并，暂不保存",exact:true});
+   const remote=JSON.parse(newer).text,suffix="\n\n"+remote;
+   const exact="甲".repeat(4000-suffix.length);
+   const reordered=JSON.stringify({text:remote,version:1});
+   const probe=await page.evaluateHandle(k=>{
+    const calls=[],original={};
+    for(const name of ["getItem","setItem","removeItem"]){
+     original[name]=Storage.prototype[name];
+     Storage.prototype[name]=function(...args){
+      if(this===localStorage&&args[0]===k)calls.push(name);
+      return original[name].apply(this,args);
+     };
+    }
+    return {calls,original};
+   },draftKey);
+   await compare.press("Enter");
+   await expect(preview).toHaveAttribute("readonly","");
+   await expect(preview).toHaveValue(changed+suffix);
+   await expect(field).toHaveValue(changed);
+   await field.fill(exact+"乙");
+   await expect(merge).toHaveCount(0);
+   await expect(edited).toHaveValue(exact+"乙");
+   await expect(detected).toHaveValue(remote);
+   await field.fill(exact);
+   await expect(preview).toHaveValue(exact+suffix);
+   assert.deepEqual(await probe.evaluate(p=>p.calls),[]);
+
+   await compete(reordered);
+   await merge.press("Enter");
+   await expect(draft.getByRole("status")).toContainText("本机草稿再次变化");
+   await expect(save).toBeDisabled();
+   await expect(field).toHaveValue(exact);
+   await compete("{");
+   await merge.press("Enter");
+   await expect(draft.getByRole("status")).toContainText("无法核对本机草稿");
+   await expect(field).toHaveValue(exact);
+   await expect(detected).toHaveValue(remote);
+   assert.equal(await readDraft(),"{");
+   await compete(reordered);
+   await merge.press("Enter");
+   await expect(field).toHaveValue(exact+suffix);
+   await expect(field).toBeFocused();
+   await expect(save).toBeEnabled();
+   await expect(undo).toHaveCount(0);
+   assert.equal(await readDraft(),reordered);
+   const calls=await probe.evaluate(({calls,original})=>{
+    Object.assign(Storage.prototype,original);
+    return calls;
+   });
+   assert.ok(calls.every(name=>name==="getItem"));
+   await save.press("Enter");
+   assert.equal(JSON.parse(await readDraft()).text,exact+suffix);
+   await undo.press("Enter");
+   assert.equal(await readDraft(),reordered);
    assert.deepEqual(requests,[]);
   }finally{
    page.off("request",recordRequest);

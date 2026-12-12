@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { isTerminal, isVerificationTask, labels } from "./api";
 import { auditBookmarkFor, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import type { indexDelegationEvidence } from "./delegation-evidence";
@@ -8,7 +8,7 @@ type Evidence = ReturnType<typeof indexDelegationEvidence>;
 type Filter = "all" | "active" | "terminal";
 type MachineBoundary = "same" | "distinct";
 type RouteFocus = { directory: Snapshot["directory"]; route: string };
-type Run = { key: AuditBookmark; task: Task; accepted: boolean; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine; boundary: MachineBoundary };
+type Run = { key: AuditBookmark; delegationId: string; task: Task; accepted: boolean; from: AgentNode; to: AgentNode; fromMachine: Machine; toMachine: Machine; boundary: MachineBoundary };
 function unique<T>(rows: readonly T[], key: (row: T) => string) {
   const result = new Map<string, T | null>();
   for (const row of rows) {
@@ -48,7 +48,7 @@ function groupCalls(data: Snapshot, evidence: Evidence) {
       resolveAuditBookmark(key, data.directory, data.tasks) !== task) continue;
     const id = JSON.stringify(key);
     const boundary = fromMachine.machineId === toMachine.machineId ? "same" : "distinct";
-    matched.set(id, matched.has(id) ? null : { key, task, accepted: receipt.state === "accepted", from, to, fromMachine, toMachine, boundary });
+    matched.set(id, matched.has(id) ? null : { key, delegationId: receipt.delegationId, task, accepted: receipt.state === "accepted", from, to, fromMachine, toMachine, boundary });
   }
   const calls = [...matched.values()].flatMap(row => row ? [row] : [])
     .sort((a,b) => (b.task.updatedAt || "").localeCompare(a.task.updatedAt || "") || a.task.taskId.localeCompare(b.task.taskId));
@@ -110,6 +110,18 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
   });
 
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const requestField = useRef<HTMLInputElement>(null);
+  const focusedAtDetach = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const button = focusedAtDetach.current;
+    focusedAtDetach.current = null;
+    // Inline refs also detach on ordinary updates. Keep a surviving control's focus.
+    if (!button || (button.isConnected && !button.disabled)) return;
+    const input = requestField.current;
+    if (!input?.closest("details")?.open) return;
+    const { activeElement, body } = input.ownerDocument;
+    if (activeElement === body || activeElement === button) input.focus();
+  });
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
     const { key, currentTarget } = event;
     if (!current || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
@@ -182,6 +194,7 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
       )}
       <label htmlFor={requestIdInput}>原请求 ID</label>
       <input
+        ref={requestField}
         id={requestIdInput}
         type="search"
         value={requestIdQuery}
@@ -214,11 +227,15 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
             const bookmark = JSON.stringify(run.key);
             return <li key={bookmark} data-observed-running={active?"true":undefined}>
               <span>{run.task.taskId} · {stage}</span>
-              <button type="button" className="btn small" aria-label={"打开委派原执行："+run.task.taskId} disabled={!current}
-                ref={button => {
+              <button key={run.delegationId} type="button" className="btn small" aria-label={"打开委派原执行："+run.task.taskId} disabled={!current}
+                ref={current ? button => {
                   if (button) buttons.current.set(bookmark, button);
-                  else buttons.current.delete(bookmark);
-                }}
+                  else {
+                    const previous = buttons.current.get(bookmark);
+                    if (previous && previous.ownerDocument.activeElement === previous) focusedAtDetach.current = previous;
+                    buttons.current.delete(bookmark);
+                  }
+                } : null}
                 onKeyDown={navigate}
                 onClick={()=>{ if(current) onOpen(run.key); }}>打开原执行</button>
             </li>;
