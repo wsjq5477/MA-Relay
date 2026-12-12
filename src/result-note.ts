@@ -73,7 +73,10 @@ function literal(value: string, maxBytes: number): string {
 
 const MAX_MISSING_EVENT_RANGES = 8;
 
-function missingEventOrdinals(events: Extract<z.infer<typeof eventsSchema>, { supported: true }>): string | undefined {
+function renderEventReconciliation(events: z.infer<typeof eventsSchema>): string[] {
+  const lines = ['## 原事件序号核对', ''];
+  if (!events.supported) return [...lines, '- 序号覆盖：不支持'];
+
   const ranges: string[] = [];
   let incomplete = events.hasMore;
   const addRange = (first: number, last: number) => {
@@ -85,17 +88,41 @@ function missingEventOrdinals(events: Extract<z.infer<typeof eventsSchema>, { su
   };
 
   let previous = 0;
+  let largest = 0;
+  let ordered = true;
   for (const { seq } of events.items) {
-    if (seq <= previous || seq > events.highestObservedSeq) return '未知';
+    if (seq <= previous) ordered = false;
     if (seq - previous > 1) addRange(previous + 1, seq - 1);
     previous = seq;
+    largest = Math.max(largest, seq);
   }
-  if (events.cursor !== previous || (events.hasMore && (previous === 0 || previous >= events.highestObservedSeq)))
-    return '未知';
-  if (!events.hasMore && previous < events.highestObservedSeq) addRange(previous + 1, events.highestObservedSeq);
-  if (events.cursorGap !== (ranges.length > 0)) return '未知';
-  if (ranges.length === 0) return undefined;
-  return ranges.join('、') + (incomplete ? '（范围不完整）' : '');
+
+  const furthest = Math.max(largest, events.cursor);
+  const conflicts: string[] = [];
+  if (!ordered) conflicts.push('顺序');
+  if (events.cursor !== previous) conflicts.push('游标');
+  if (furthest > events.highestObservedSeq) conflicts.push('最大序号');
+  if (events.hasMore && (largest === 0 || furthest >= events.highestObservedSeq))
+    conflicts.push('分页');
+
+  // Gap evidence comes from ordered rows within the reported maximum.
+  if (ordered && largest <= events.highestObservedSeq) {
+    if (!events.hasMore && previous < events.highestObservedSeq) addRange(previous + 1, events.highestObservedSeq);
+    if (events.cursorGap !== (ranges.length > 0)) conflicts.push('缺口');
+  }
+
+  const coverage: string[] = [];
+  if (conflicts.length) coverage.push('元数据冲突');
+  else if (ranges.length) coverage.push('有已知缺口');
+  if (events.hasMore) coverage.push('来源标记有后续页');
+  if (events.detailsTruncated) coverage.push('来源截断');
+  lines.push('- 序号覆盖：' + (coverage.join('、') || '一致'));
+  if (conflicts.length) {
+    lines.push('- 冲突项：' + conflicts.join('、'), '- 缺失原事件序号：未知');
+  } else if (ranges.length) {
+    lines.push('- 缺失原事件序号：' + ranges.join('、') + (incomplete ? '（范围不完整）' : ''));
+  }
+  return lines;
 }
 
 function render(view: z.infer<typeof resultSchema>): string {
@@ -107,15 +134,12 @@ function render(view: z.infer<typeof resultSchema>): string {
     lines.push('', '## 结果', '', literal(view.result.message, 24576));
     if (view.result.truncated) lines.push('', '来源结果标记为已截断。');
   }
-  lines.push('', '## 原事件');
+  lines.push('', ...renderEventReconciliation(view.events), '', '## 原事件');
   if (!view.events.supported) return [...lines, '', '原后台未提供可用事件。', ''].join('\n');
   const events = view.events;
   lines.push('', '从原序号 0 读取，本页游标 `' + events.cursor + '`，原任务已观察到 `' + events.highestObservedSeq + '`。',
     '- 后续事件：' + (events.hasMore ? '有' : '无'),
-    '- 历史缺口：' + (events.cursorGap ? '有' : '无'),
-    '- 来源截断：' + (events.detailsTruncated ? '有' : '无'));
-  const missing = missingEventOrdinals(events);
-  if (missing !== undefined) lines.push('- 缺失原事件序号：' + missing);
+    '- 历史缺口：' + (events.cursorGap ? '有' : '无'));
   for (const row of events.items)
     lines.push('', '### ' + row.seq + ' · `' + row.event.kind + '`', ...(row.event.kind === 'output' && row.event.text ? ['', literal(row.event.text, 1024)] : []));
   return [...lines, ''].join('\n');
@@ -128,17 +152,17 @@ function renderMetadata(view: z.infer<typeof resultSchema>): string {
     '- 原调用方与原任务核验：通过',
     '- 原任务状态：`' + view.status + '`', '- 业务验收：未评估',
     '', '## 原事件覆盖', ''];
-  if (!events.supported) return [...lines, '- 事件读取：不支持', ''].join('\n');
-
-  lines.push('- 事件读取：支持',
-    '- 本页事件数：`' + events.items.length + '`',
-    '- 本页游标：`' + events.cursor + '`',
-    '- 已观察到的最大序号：`' + events.highestObservedSeq + '`',
-    '- 后续事件：' + (events.hasMore ? '有' : '无'),
-    '- 历史缺口：' + (events.cursorGap ? '有' : '无'));
-  const missing = missingEventOrdinals(events);
-  if (missing !== undefined) lines.push('- 缺失原事件序号：' + missing);
-  return [...lines, ''].join('\n');
+  if (events.supported) {
+    lines.push('- 事件读取：支持',
+      '- 本页事件数：`' + events.items.length + '`',
+      '- 本页游标：`' + events.cursor + '`',
+      '- 已观察到的最大序号：`' + events.highestObservedSeq + '`',
+      '- 后续事件：' + (events.hasMore ? '有' : '无'),
+      '- 历史缺口：' + (events.cursorGap ? '有' : '无'));
+  } else {
+    lines.push('- 事件读取：不支持');
+  }
+  return [...lines, '', ...renderEventReconciliation(events), ''].join('\n');
 }
 
 async function publishNote(output: string, content: string): Promise<'created' | 'unchanged'> {

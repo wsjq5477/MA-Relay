@@ -114,16 +114,17 @@ test('a forged context in the HTTP body cannot borrow another authenticated cont
   const original=await f.tool('task_result',{taskId:task.taskId});assert.equal(original.status,'running');
 });
 
-function runNoteCli(args,unsupportedEvents=false,cwd){
+function runNoteCli(args,eventOverride,cwd){
   const trace=encodeURIComponent(`
+    const eventOverride=${JSON.stringify(eventOverride ?? null)};
     const originalFetch=globalThis.fetch;
     globalThis.fetch=async(url,options)=>{
       const {name,args}=JSON.parse(options.body);
       process.send({name,args});
       const response=await originalFetch(url,options);
-      if (!${unsupportedEvents} || !response.ok) return response;
+      if (!eventOverride || !response.ok) return response;
       const body=await response.json();
-      if (body.result?.events) body.result.events={supported:false,taskId:body.result.events.taskId};
+      if (body.result?.events) body.result.events={...eventOverride,taskId:body.result.events.taskId};
       return Response.json(body,{status:response.status});
     };
   `);
@@ -206,15 +207,15 @@ test('result-note metadata-only exports verified coverage through the caller ser
   const stdoutDirectory=fs.mkdtempSync(path.join(f.directory,'note-stdout-'));
   const canary=path.join(stdoutDirectory,'audit.md');
   const readCalls=[{name:'task_result',args:{taskId:task.taskId,afterSeq:0,limit:20}}];
-  const run=async(output=note,{context=f.opened,metadataOnly=true,unsupportedEvents=false}={})=>{
+  const run=async(output=note,{context=f.opened,metadataOnly=true,eventOverride}={})=>{
     const {calls,...reply}=await runNoteCli(['result-note',task.taskId,'--caller-descriptor',
-      context.configuration.args.at(-1),'--output',output,'--json',...(metadataOnly?['--metadata-only']:[])],unsupportedEvents);
+      context.configuration.args.at(-1),'--output',output,'--json',...(metadataOnly?['--metadata-only']:[])],eventOverride);
     assert.deepEqual(calls,readCalls);
     return reply;
   };
   const stdoutArgs=['result-note',task.taskId,'--metadata-only','--stdout'];
-  const runStdout=(context=f.opened,unsupportedEvents=false)=>runNoteCli(
-    [...stdoutArgs,'--caller-descriptor',context.configuration.args.at(-1)],unsupportedEvents,stdoutDirectory);
+  const runStdout=(context=f.opened,eventOverride)=>runNoteCli(
+    [...stdoutArgs,'--caller-descriptor',context.configuration.args.at(-1)],eventOverride,stdoutDirectory);
   const missingSource=['result-note',task.taskId,'--caller-descriptor',path.join(stdoutDirectory,'missing.json')];
   for(const args of [
     ['agents','--stdout'],
@@ -258,13 +259,15 @@ test('result-note metadata-only exports verified coverage through the caller ser
 
   const header=['# AgentBridge 任务结果','','- 笔记模式：`metadata-only`','- 原调用方与原任务核验：通过',
     '- 原任务状态：`succeeded`','- 业务验收：未评估','','## 原事件覆盖',''];
+  const section=['## 原事件序号核对',''];
   const content=[...header,'- 事件读取：支持','- 本页事件数：`3`','- 本页游标：`8`',
     '- 已观察到的最大序号：`10`','- 后续事件：无','- 历史缺口：有',
+    '',...section,'- 序号覆盖：有已知缺口',
     '- 缺失原事件序号：`1-2`、`4-5`、`7`、`9-10`',''].join('\n');
-  const unsupportedContent=[...header,'- 事件读取：不支持',''].join('\n');
+  const unsupportedEvents={supported:false};
+  const unsupportedContent=[...header,'- 事件读取：不支持','',...section,'- 序号覆盖：不支持',''].join('\n');
   assert.deepEqual(await runStdout(),{code:0,out:content,err:'',calls:readCalls});
-  assert.deepEqual(await runStdout(f.opened,true),{code:0,out:unsupportedContent,err:'',calls:readCalls});
-  assert.deepEqual(fs.readdirSync(stdoutDirectory),[]);
+  assert.deepEqual(await runStdout(f.opened,unsupportedEvents),{code:0,out:unsupportedContent,err:'',calls:readCalls});
   const expectNote=async(output,expected,options,state='created')=>{
     const reply=await run(output,options);
     assert.equal(reply.code,0,reply.err);
@@ -276,7 +279,7 @@ test('result-note metadata-only exports verified coverage through the caller ser
   await expectNote(note,content,undefined,'unchanged');
   // Exercise an older event response shape after the fixture authenticates and reads the task.
   await expectNote(path.join(f.directory,'unsupported.md'),unsupportedContent,
-    {unsupportedEvents:true});
+    {eventOverride:unsupportedEvents});
   assert.equal((await run(defaultNote,{metadataOnly:false})).code,0);
   const original=fs.readFileSync(defaultNote,'utf8');
   assert.ok(original.includes(task.taskId));
@@ -286,6 +289,41 @@ test('result-note metadata-only exports verified coverage through the caller ser
     assert.match(reply.err,/^NOTE_REVISION_CONFLICT:/);
     assert.equal(fs.readFileSync(output,'utf8'),expected);
   }
+
+  const conflictLines=(labels,qualifiers='')=>[
+    '- 序号覆盖：元数据冲突'+qualifiers,
+    '- 冲突项：'+labels,'- 缺失原事件序号：未知',
+  ];
+  for(const [name,seqs,cursor,highestObservedSeq,flags,expected] of [
+    ['empty',[],0,0,{},['- 序号覆盖：一致']],
+    ['partial',[1,2],2,Number.MAX_SAFE_INTEGER,{hasMore:true},['- 序号覆盖：来源标记有后续页']],
+    ['partial-gap-truncation',[3,4],4,Number.MAX_SAFE_INTEGER,{hasMore:true,cursorGap:true,detailsTruncated:true},[
+      '- 序号覆盖：有已知缺口、来源标记有后续页、来源截断','- 缺失原事件序号：`1-2`（范围不完整）']],
+    ['range-cap',Array.from({length:9},(_,i)=>2*i+2),18,18,{cursorGap:true},[
+      '- 序号覆盖：有已知缺口','- 缺失原事件序号：`1`、`3`、`5`、`7`、`9`、`11`、`13`、`15`（范围不完整）']],
+    ['ordering',[1,1,2],2,2,{},conflictLines('顺序')],
+    ['maximum',[1,2],2,1,{},conflictLines('最大序号')],
+    ['pagination',[],0,2,{hasMore:true},conflictLines('分页','、来源标记有后续页')],
+    ['claimed-gap',[1,2],2,2,{cursorGap:true},conflictLines('缺口')],
+    ['cursor-and-gap',[2],1,2,{},conflictLines('游标、缺口')],
+    ['multiple-conflicts',[6,2,2],4,5,{hasMore:true},conflictLines('顺序、游标、最大序号、分页','、来源标记有后续页')],
+  ]){
+    const eventOverride={supported:true,cursor,highestObservedSeq,hasMore:false,cursorGap:false,detailsTruncated:false,
+      ...flags,items:seqs.map(seq=>({seq,event:{kind:'output',text:'Private ordinal fixture'}}))};
+    const reconciliation=[...section,...expected,''].join('\n');
+    const expectedStdout=[...header,'- 事件读取：支持','- 本页事件数：`'+seqs.length+'`',
+      '- 本页游标：`'+cursor+'`','- 已观察到的最大序号：`'+highestObservedSeq+'`',
+      '- 后续事件：'+(eventOverride.hasMore?'有':'无'),'- 历史缺口：'+(eventOverride.cursorGap?'有':'无'),
+      '',reconciliation].join('\n');
+    assert.deepEqual(await runStdout(f.opened,eventOverride),{code:0,out:expectedStdout,err:'',calls:readCalls},name);
+    const output=path.join(f.directory,'ordinals-'+name+'.md');
+    const reply=await run(output,{metadataOnly:false,eventOverride});
+    assert.equal(reply.code,0,reply.err);
+    const exported=fs.readFileSync(output,'utf8');
+    assert.equal(exported.slice(exported.indexOf(section[0]),exported.indexOf('\n## 原事件\n')),reconciliation,name);
+    assert.deepEqual([...exported.matchAll(/^### (\d+) · `output`$/gm)].map(match=>Number(match[1])),seqs,name);
+  }
+  assert.deepEqual(fs.readdirSync(stdoutDirectory),[]);
   assert.equal(f.state.executions,1);
 });
 
