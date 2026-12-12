@@ -188,6 +188,62 @@ linuxTest('an interrupted switch after the stop keeps the receipt unknown so the
  const restored=await maintenance.recover({...f.input,operationId:f.input.operationId});assert.equal(restored.state,'rejected',JSON.stringify(restored));assert.equal(restored.error.code,'DAEMON_RECOVERED_ROLLBACK');assert.equal(restored.data.rolledBack,true);
  const live=await inspectDaemon(f.options);assert.equal(live.version,f.from.version);assert.equal(live.daemonId,id);
 });
+linuxTest('an interrupted legacy managed upgrade restores the original daemon and never replays', async t => {
+  const f = await fixture(t, {legacyFrom: true});
+  const {daemonId} = await inspectDaemon(f.options);
+  const installFile = path.join(f.input.installPath, 'install.json');
+  const currentFile = path.join(f.input.installPath, 'current.json');
+  const historyFile = path.join(f.options.stateDirectory, 'synthetic-host.json');
+  const originalInstall = fs.readFileSync(installFile);
+  const originalCurrent = JSON.parse(fs.readFileSync(currentFile, 'utf8'));
+  const originalHistory = fs.readFileSync(historyFile);
+
+  const obstruction = path.join(f.input.installPath, 'previous.json');
+  fs.mkdirSync(obstruction, {mode: 0o700});
+  const interrupted = await f.run();
+  assert.equal(interrupted.state, 'unknown', JSON.stringify(interrupted));
+  assert.equal(interrupted.error.code, 'DAEMON_ROLLBACK_UNCONFIRMED');
+  assert.equal(interrupted.data.stopped, true);
+  assert.equal(interrupted.data.rolledBack, false);
+  await assert.rejects(inspectDaemon(f.options), {code: 'DAEMON_OFFLINE'});
+
+  fs.rmdirSync(obstruction);
+  const recovered = await maintenance.recover(f.input);
+  assert.equal(recovered.operationId, f.input.operationId);
+  assert.equal(recovered.state, 'rejected', JSON.stringify(recovered));
+  assert.equal(recovered.error.code, 'DAEMON_RECOVERED_ROLLBACK');
+  assert.equal(recovered.data.rolledBack, true);
+
+  const restored = await inspectDaemon(f.options);
+  assert.equal(restored.daemonId, daemonId);
+  assert.equal(restored.version, f.from.version);
+  const {version, digest, versionPath} = JSON.parse(fs.readFileSync(currentFile, 'utf8'));
+  assert.deepEqual({version, digest, versionPath}, originalCurrent);
+  assert.deepEqual(fs.readFileSync(installFile), originalInstall);
+  assert.deepEqual(fs.readFileSync(historyFile), originalHistory);
+
+  const restoredPid = restored.pid;
+  for (const retry of [
+    () => maintenance.query({...f.input, action: 'query'}),
+    () => maintenance.launch(f.input),
+  ]) {
+    const receipt = retry();
+    assert.equal(receipt.operationId, recovered.operationId);
+    assert.equal(receipt.state, recovered.state);
+    assert.equal(receipt.error.code, recovered.error.code);
+    assert.equal(receipt.data.rolledBack, recovered.data.rolledBack);
+    const live = await inspectDaemon(f.options);
+    assert.equal(live.pid, restoredPid);
+    assert.equal(live.version, f.from.version);
+  }
+  const ledgerFile = path.join(f.options.stateDirectory, 'maintenance-operations.json');
+  const receipts = JSON.parse(fs.readFileSync(ledgerFile, 'utf8'));
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].operationId, f.input.operationId);
+  assert.equal(receipts[0].action, 'upgrade');
+  assert.equal(receipts[0].state, recovered.state);
+  assert.equal(fs.existsSync(path.join(f.options.stateDirectory, 'maintenance.json')), false);
+});
 test('socket reset during shutdown waits for original process exit; an offline socket alone never confirms stop',async()=>{ const original={pid:123,pidStart:'original-start'};let reads=0;
  await maintenance.waitStopped({},original,{inspect:async()=>{reads++;throw Object.assign(Error('reset'),{code:'ECONNRESET'});},processStart:()=>reads<3?'original-start':null,timeoutMs:1000});assert.equal(reads,3);
  await assert.rejects(maintenance.waitStopped({},original,{inspect:async()=>{throw Object.assign(Error('socket gone'),{code:'DAEMON_OFFLINE'});},processStart:()=>original.pidStart,timeoutMs:150}),{code:'DAEMON_STOP_TIMEOUT'});

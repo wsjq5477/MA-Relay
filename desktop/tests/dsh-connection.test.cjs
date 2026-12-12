@@ -123,6 +123,13 @@ test('DSH reads the saved original result across two observer reconnects without
   assert.equal(fetchDsh.mock.callCount(), 5);
   assert.deepEqual(pageReads, [{address: {sessionId}}, {address: {sessionId}}]);
 
+  events.push(
+    {seq: 8, type: 'turn/start', data: {turn: 3}},
+    {seq: 9, type: 'user/message', data: {source: {kind: 'user', rpcId: 'newer-request'}}},
+    {seq: 10, type: 'assistant/message', data: {turn: 3, message: {content: [{type: 'text', text: 'newer reply'}]}}},
+    {seq: 11, type: 'turn/end', data: {turn: 3, reason: {kind: 'completed'}}},
+  );
+
   for (const [stage, code] of [['page', 'DSH_TRANSPORT'], ['auth', 'DSH_OFFLINE']]) {
     outage = stage;
     await assert.rejects(readOriginal(), {code});
@@ -130,7 +137,15 @@ test('DSH reads the saved original result across two observer reconnects without
     assert.deepEqual(await readOriginal(), savedOriginal);
   }
 
-  assert.deepEqual(fetchDsh.mock.calls.slice(5).map(call => call.arguments[0].pathname), [
+  const calls = fetchDsh.mock.calls;
+  const rpcMethods = calls
+    .filter(call => call.arguments[0].pathname !== '/')
+    .map(call => JSON.parse(call.arguments[1].body).method);
+  assert.deepEqual(rpcMethods.filter(method => ['session/create', 'session/prompt', 'session/cancel'].includes(method)), []);
+  assert.deepEqual(calls.map(call => call.arguments[0].pathname), [
+    '/', '/api/session/page',
+    '/',
+    '/', '/api/session/page',
     '/', '/api/session/page',
     '/', '/api/session/page',
     '/',
