@@ -194,7 +194,20 @@ async function checkConversationTurnFinder(browser,url){
   await expect(turns.nth(116)).toContainText("回执：turn-finder-a / 117");
   await page.keyboard.press("Escape");
   await expect(result.first()).toBeFocused();
+  const returnLast=finder.getByRole("button",{name:"返回上次定位轮次",exact:true});
+  const readsBeforeReturn=reads.slice();
+  await input.fill("本次返回定位专用无匹配词");
+  await expect(returnLast).toHaveAccessibleDescription("原轮次未命中当前搜索条件。");
+  await returnLast.press("Enter");
+  await expect(turns.nth(116)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(returnLast).toBeFocused();
+  await expect(input).toHaveValue("本次返回定位专用无匹配词");
+  assert.deepEqual(reads,readsBeforeReturn);
+  await input.fill(" 同一条关键词 ");
+  await next.press("Enter");
   await expect(status).toContainText("当前显示第 26 至 28 条匹配结果");
+  await result.first().focus();
   await page.keyboard.press("ArrowDown");
   await expect(result.last()).toBeFocused();
   await page.keyboard.press("Enter");
@@ -417,6 +430,7 @@ async function checkConversationTurnFinder(browser,url){
   assert.deepEqual(reads.slice(0,readsBeforeSearch.length),readsBeforeSearch);
   assert.ok(reads.slice(readsBeforeSearch.length).every(([machineId,conversationId])=>machineId===a.machineId&&conversationId===id)); // The mounted conversation may poll its existing source.
   await list.getByRole("button",{name:/乙的原会话/}).press("Enter");
+  await expect(returnLast).toHaveCount(0);
   await expect(turns).toHaveCount(2);
   await turns.first().focus();
   await page.keyboard.press("Escape");

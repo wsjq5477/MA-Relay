@@ -23,6 +23,8 @@ type ComparisonRow = {
 };
 type ComparisonGroup = { machine: Machine; rows: ComparisonRow[] };
 const label = (value: Fact) => value === true ? "已记录支持" : value === false ? "已记录不支持" : "未确认";
+const evidenceFilterFacts = { supported: true, unknown: null, unsupported: false } as const;
+type EvidenceFilter = "all" | keyof typeof evidenceFilterFacts;
 const pageSize = 30;
 
 function projectCapabilities(node: AgentNode): CapabilityProjection {
@@ -205,7 +207,7 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
   const [open, setOpen] = useState(false);
   const id = useId();
   const [goal, setGoal] = useState<0 | 1 | 2 | null>(null);
-  const [supportOnly, setSupportOnly] = useState(false);
+  const [evidenceFilter, setEvidenceFilter] = useState<EvidenceFilter>("all");
   const [limit, setLimit] = useState(pageSize);
   const data = useMemo(() => open && !unavailable ? compare(machines, nodes, filter) : null,
     [open, unavailable, machines, nodes, filter]);
@@ -217,8 +219,14 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
     }
     return counts;
   }, [0, 0, 0, 0]);
+  const zeroSupport = goalCounts && evidenceFilter === "supported" && goalCounts[0] === 0 && goalCounts[1] + goalCounts[2] > 0
+    ? "当前能力目标没有已记录支持的 Agent。已记录不支持 " + goalCounts[1] + " · 未确认 " + goalCounts[2] +
+      (goalCounts[3] > 0 ? "（其中缺少能力声明 " + goalCounts[3] + "）" : "")
+    : null;
   const filtered = data?.result.map(group => ({ ...group,
-    rows: supportOnly && goal !== null && !stale ? group.rows.filter(row => row.facts[goal] === true) : group.rows
+    rows: goal !== null && !stale && evidenceFilter !== "all"
+      ? group.rows.filter(row => row.facts[goal] === evidenceFilterFacts[evidenceFilter])
+      : group.rows
   })).filter(group=>group.rows.length);
   const count = filtered?.reduce((sum, group)=>sum+group.rows.length,0) ?? 0;
   let remaining = limit;
@@ -234,22 +242,35 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
             <select id={id} value={goal ?? ""} onChange={event=>{
               const answer = event.currentTarget.value;
               setGoal(answer === "0" ? 0 : answer === "1" ? 1 : answer === "2" ? 2 : null);
-              setSupportOnly(false); setLimit(pageSize);
+              setEvidenceFilter("all");
+              setLimit(pageSize);
             }}>
               <option value="">显示所有能力</option>
               {fields.map((field,index)=><option key={field} value={index}>{field}</option>)}
             </select>
             {goalCounts && <p role="status">已记录支持 {goalCounts[0]} · 已记录不支持 {goalCounts[1]} · 未确认 {goalCounts[2]}</p>}
-            {goalCounts && <label><input type="checkbox" checked={supportOnly}
-              onChange={event=>{setSupportOnly(event.currentTarget.checked);setLimit(pageSize);}}/>只显示已记录支持的 Agent</label>}
+            {goalCounts && <label>
+              能力证据状态
+              <select value={evidenceFilter} onChange={event => {
+                setEvidenceFilter(event.currentTarget.value as EvidenceFilter);
+                setLimit(pageSize);
+              }}>
+                <option value="all">全部</option>
+                <option value="supported">已记录支持</option>
+                <option value="unknown">未确认</option>
+                <option value="unsupported">已记录不支持</option>
+              </select>
+            </label>}
+            {zeroSupport && <p role="status">{zeroSupport}</p>}
             {stale && goal !== null && <p>清单未刷新，不按旧能力筛选。</p>}
           </section>
           {data?.conflicts && <p>有重复的 Agent 记录不一致。冲突项显示为未确认，身份冲突的记录不列出。</p>}
           {!stale && data && <CompareSelectedAgents key={filter} groups={data.result} />}
-          {!count && <p role="status">{supportOnly && goalCounts && goalCounts[1] + goalCounts[2] > 0
-            ? `当前能力目标没有已记录支持的 Agent。已记录不支持 ${goalCounts[1]} · 未确认 ${goalCounts[2]}${
-              goalCounts[3] > 0 ? `（其中缺少能力声明 ${goalCounts[3]}）` : ""}`
-            : "当前范围没有可对比的 Agent。"}</p>}
+          {!count && !(zeroSupport && evidenceFilter === "supported") && <p role="status">{
+            goalCounts?.some(value => value > 0)
+              ? "当前能力目标没有符合所选证据状态的 Agent。"
+              : "当前范围没有可对比的 Agent。"
+          }</p>}
           {filtered?.map(({ machine, rows }) => {
             if (remaining <= 0) return null;
             const shown = rows.slice(0, remaining);
@@ -261,9 +282,10 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
                   <strong>{row.name} · {toolLabel(row.adapter) || "适配器未知"}</strong>
                   <dl>{fields.map((field, i) => <div key={field}>
                     <dt>{field}</dt>
-                    <dd>{goal === i && !stale && row.missingDeclarations[i]
-                      ? "未确认（缺少能力声明）"
-                      : label(row.facts[i]!)}</dd>
+                    <dd>{label(row.facts[i]!)}{goal === i && !stale && row.facts[i] === null &&
+                      row.evidence[i]!.length > 0
+                      ? `（${row.evidence[i]!.map(reason => evidenceLabels[reason]).join("、")}）`
+                      : ""}</dd>
                   </div>)}</dl>
                 </li>)}</ul>
               </section>

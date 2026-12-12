@@ -105,12 +105,16 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  const id='auto-upgrade-fixture-'+ 'a'.repeat(80);
  const receiptPayload={installPath:'/fixture/private/daemon',password:'fixture-private-password',version:'0.6.0-alpha.32'};
  await fresh({machines:{remote:{daemonVersion:null,online:true,connectionState:'reconnecting',daemonMaintenance:{operationId:id,state:'confirmed',action:'replace',data:receiptPayload}}}},390,844);
+ const case4Start=calls.length;
  const remote=page.locator('.inventory-machine').filter({hasText:'远端测试机器'});
  const checkpoint=()=>remote.locator('.inventory-machine-title').getByRole('button',{name:/^(?:上次)?(?:替换|升级).* · 查看$/});
  await expect(checkpoint()).toHaveText('替换已确认，重连未确认 · 查看');
  await checkpoint().click();
  const confirmed=receiptDetails();
- await expect(confirmed.getByText('替换已确认，重连状态另行核对',{exact:true})).toBeVisible();
+ const confirmedText=confirmed.getByText('替换已确认，重连状态另行核对',{exact:true});
+ const connection=confirmed.getByText(/^当前连接：/);
+ await expect(confirmedText).toBeVisible();
+ await expect(connection).toHaveText('当前连接：重连中');
  const displayedId=confirmed.getByText(id,{exact:true});
  await expect(displayedId).toBeVisible();
  await expect(confirmed).toHaveCSS('user-select','text');
@@ -127,11 +131,31 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await expect(confirmed).not.toContainText(/在线|健康|实际版本|已安装/);
  for(const sentinel of Object.values(receiptPayload))await expect(confirmed).not.toContainText(sentinel);
  assert.ok(await dialog().evaluate(modal=>[document.documentElement,modal,modal.querySelector('.modal-body')].every(element=>element.scrollWidth<=element.clientWidth+1)),'390px receipt dialog and document must not overflow horizontally');
+ // Each uncertain snapshot follows a known state so both updates are observed.
+ for(const [online,connectionState,label] of [
+  [true,'online','在线'],
+  [false,'disconnected','已断开'],
+  [false,null,'尚未确认'],
+  [false,'disconnected','已断开'],
+  [false,'online','尚未确认'],
+  [true,'disconnected','尚未确认'],
+ ]){
+  await page.evaluate(patch=>{Object.assign(window.__maintenanceControl.machines.remote,patch);},{online,connectionState});
+  await expect(connection).toHaveText('当前连接：'+label,{timeout:10000});
+  await expect(confirmedText).toBeVisible();
+  await expect(displayedId).toBeVisible();
+  if(online&&connectionState==='online')await expect(checkpoint()).toHaveText('替换已确认，当前在线 · 查看',{timeout:10000});
+ }
+ await page.evaluate(()=>{const m=window.__maintenanceControl.machines.remote;m.online=true;m.connectionState='reconnecting';m.daemonMaintenance={...m.daemonMaintenance,action:'upgrade'};});
+ await expect(confirmed.getByText('升级已确认，重连状态另行核对',{exact:true})).toBeVisible({timeout:10000});
+ await expect(connection).toHaveText('当前连接：重连中');
+ await expect(displayedId).toBeVisible();
+ await page.evaluate(()=>{const m=window.__maintenanceControl.machines.remote;m.daemonMaintenance={...m.daemonMaintenance,state:'unknown'};});
+ await expect(confirmed.getByText('升级尚未确认',{exact:true})).toBeVisible({timeout:10000});
+ await expect(connection).toHaveCount(0);
  await page.getByRole('button',{name:'关闭后台维护'}).click();
  await expect(dialog()).toHaveCount(0);
- await page.evaluate(()=>{window.__maintenanceControl.machines.remote.connectionState='online';});
- await expect(checkpoint()).toHaveText('替换已确认，当前在线 · 查看',{timeout:10000});
- await page.evaluate(()=>{const m=window.__maintenanceControl.machines.remote;m.online=false;m.connectionState='disconnected';m.daemonMaintenance={...m.daemonMaintenance,state:'rejected',error:{code:'DAEMON_BUSY',message:'原任务仍在执行'}};});
+ await page.evaluate(()=>{const m=window.__maintenanceControl.machines.remote;m.online=false;m.connectionState='disconnected';m.daemonMaintenance={...m.daemonMaintenance,action:'replace',state:'rejected',error:{code:'DAEMON_BUSY',message:'原任务仍在执行'}};});
  await expect(checkpoint()).toHaveText('上次替换因忙碌未执行 · 查看',{timeout:10000});
  await expect(remote.getByRole("status").filter({hasText:"原任务仍在执行"})).toBeVisible();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'390px card has no horizontal overflow');
@@ -141,10 +165,12 @@ const operationCalls=()=>page.evaluate(()=>window.__maintenanceControl.operation
  await expect(busy.getByText('替换已拒绝',{exact:true})).toBeVisible();
  await expect(busy.getByText('DAEMON_BUSY',{exact:true})).toBeVisible();
  await expect(busy.getByText('原任务仍在执行',{exact:true})).toBeVisible();
+ await expect(connection).toHaveCount(0);
  await expect(receiptDetails('alert')).toHaveCount(0);
- assert.equal((await operationCalls()).length,0,'opening and reopening completed details must not query maintenance operations');
- await check('390px: completed replacement details show a selectable original ID and the recorded result, with neutral history for a busy rejection');
+ assert.equal((await operationCalls()).length,0,'receipt views and snapshot changes must not query maintenance operations');
+ await check('390px: confirmed maintenance details follow live connection snapshots and retain a selectable original ID, with neutral history for a busy rejection');
  await collect();
+ assert.equal(calls.slice(case4Start).filter(c=>c.method==='machine.maintainDaemon').length,0,'receipt views and snapshot changes must not dispatch maintenance');
  assert.equal(calls.filter(c=>c.method==='machine.maintainDaemon').length,1,'exactly one maintenance dispatch is allowed');
  assert.equal(calls.filter(c=>c.businessAttempt).length,0);
  report.status='passed';

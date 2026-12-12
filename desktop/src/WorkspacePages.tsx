@@ -1052,7 +1052,9 @@ export function ConversationsPage({
                 )}
                 {auditOnly && !verification && !!selected.items?.length && <ConversationTurnFinder
                   key={JSON.stringify([auditDirectory, conversationSourceKey(selected), selected.nodeId])}
-                  records={selected.items} adapter={node?.adapter} locate={recordId => {
+                  records={selected.items} adapter={node?.adapter}
+                  source={selected.machineId && selected.nodeId ? {machineId:selected.machineId, conversationId:selected.conversationId, nodeId:selected.nodeId} : null}
+                  locate={recordId => {
                     const targets = Array.from(renderedTurns.current?.querySelectorAll<HTMLElement>("[data-turn-record]") ?? [])
                       .filter(element => element.dataset.turnRecord === recordId);
                     if (targets.length !== 1) return false;

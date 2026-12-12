@@ -43,27 +43,34 @@ async function checkAgentCompatibilityGoal(browser,url){
   await expect(fact("确认不支持",delegation)).toHaveText("已记录不支持");
   await expect(fact("能力未知",delegation)).toHaveText(missing);
   await expect(fact("确认不支持",mcp)).toHaveText("未确认");
-  const only=goal.getByRole("checkbox",{name:"只显示已记录支持的 Agent"});
-  await only.check();
+  const only=goal.getByRole("combobox",{name:"能力证据状态",exact:true});
+  await only.selectOption("supported");
   await expect(card.getByRole("listitem")).toHaveCount(1);
+  await only.selectOption("unknown");
+  await expect(card.getByRole("listitem")).toHaveCount(2);
+  await expect(goal).toContainText("已记录支持 1 · 已记录不支持 1 · 未确认 2");
+  await only.selectOption("unsupported");
+  await expect(card.getByRole("listitem")).toHaveCount(1);
+  await expect(card.getByRole("listitem")).toContainText("确认不支持");
+  await only.selectOption("supported");
   await expect(card.getByRole("listitem")).toContainText("确认支持");
 
   await select.selectOption("0");
-  await expect(only).not.toBeChecked();
+  await expect(only).toHaveValue("all");
   await expect(fact("确认不支持",delegation)).toHaveText("已记录不支持");
   await expect(fact("确认不支持",mcp)).toHaveText(missing);
   await expect(fact("确认不支持",mcp)).toBeVisible();
   await expect(fact("能力未知",delegation)).toHaveText("未确认");
   await expect(fact("执行能力缺证据",mcp)).toHaveText(missing);
   assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-  await only.check();
+  await only.selectOption("supported");
   await expect(card.getByRole("listitem")).toHaveCount(1);
 
   await select.selectOption("2");
   const empty=card.getByText(/^当前能力目标没有已记录支持的 Agent。/);
   await expect(goal).toContainText("已记录支持 0 · 已记录不支持 1 · 未确认 3");
   await expect(empty).toHaveCount(0);
-  await only.check();
+  await only.selectOption("supported");
   await expect(card.getByRole("listitem")).toHaveCount(0);
   await expect(empty).toHaveText("当前能力目标没有已记录支持的 Agent。已记录不支持 1 · 未确认 3（其中缺少能力声明 2）");
 
@@ -85,7 +92,7 @@ async function checkAgentCompatibilityGoal(browser,url){
    await page.reload();
    await card.locator("summary").press("Enter");
    await select.selectOption("2");
-   await only.check();
+   await only.selectOption("supported");
    await expect(card.getByRole("listitem")).toHaveCount(0);
    await expect(empty).toHaveText(`当前能力目标没有已记录支持的 Agent。${message}`);
   }

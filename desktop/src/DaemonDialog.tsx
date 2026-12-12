@@ -60,6 +60,10 @@ export default function DaemonDialog({machine,pending,blockedReason,onClose,onOp
  const maintenance=machine.daemonMaintenance;
  const receipt=(maintenance?.action==='upgrade'||maintenance?.action==='replace')&&['confirmed','rejected','unknown'].includes(maintenance.state)?maintenance:null;
  const receiptAction=receipt?.action==='replace'?'替换':'升级';
+ const connectionState=machine.connectionState;
+ const connectionText=connectionState==='reconnecting'?'重连中':
+  connectionState==='disconnected'&&machine.online===false?'已断开':
+  connectionState==='online'&&machine.online===true?'在线':'尚未确认';
  // types.ts is outside this change's write scope: read `details` structurally and ask
  // the Lead to add `details?:MaintenanceGateDetails` to Machine['daemonMaintenance'].
  const gateDetails=(machine.daemonMaintenance?.error as unknown as {details?:MaintenanceGateDetails}|undefined)?.details;
@@ -95,6 +99,7 @@ export default function DaemonDialog({machine,pending,blockedReason,onClose,onOp
  {receipt&&<section className="ssh-note" aria-label="上次维护结果" role={historyAlert?'alert':'status'} style={{minWidth:0,overflowWrap:'anywhere',userSelect:'text'}}>
  <p>上次维护结果：<span>{receiptAction}{receipt.state==='confirmed'?'已确认，重连状态另行核对':receipt.state==='rejected'?'已拒绝':'尚未确认'}</span></p>
  <p>原维护操作 ID：<code style={{whiteSpace:'normal'}}>{receipt.operationId}</code></p>
+ {receipt.state==='confirmed'&&<p>当前连接：{connectionText}</p>}
  {receipt.error?.code&&<p>原因代码：<code>{receipt.error.code}</code></p>}
  {receipt.error?.message&&<p>原因：<span style={{whiteSpace:'pre-wrap'}}>{receipt.error.message}</span></p>}
  {upToDate&&<p>当前实际版本 {preview?.daemonVersion} 已与本程序版本一致，无需升级；以上只是历史记录，不代表当前失败。</p>}

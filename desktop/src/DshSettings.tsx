@@ -34,6 +34,15 @@ const reconnectFields=[
 const reconnectOptions=['','yes','no','unknown'] as const;
 type ReconnectField=typeof reconnectFields[number][0];
 type ReconnectStatus=typeof reconnectOptions[number];
+const basisFields=['NEXT','ACP'] as const;
+const basisOptions=[
+ ['','未记录'],
+ ['installed','仅确认安装'],
+ ['readback','已实际观察原会话读回'],
+ ['unknown','能力待核实'],
+] as const;
+type BasisField=typeof basisFields[number];
+type BasisStatus=typeof basisOptions[number][0];
 
 const reviewLabels={
  unsupplied:'未提供',
@@ -116,6 +125,7 @@ function ChecklistDifferences({before,current,unchanged}:{before:readonly Checkl
 function ReadbackRecord({editable}:{editable:boolean}){
  const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
  const [reconnect,setReconnect]=useState<Partial<Record<ReconnectField,ReconnectStatus>>>({});
+ const [basis,setBasis]=useState<Partial<Record<BasisField,BasisStatus>>>({});
  const [scope,setScope]=useState<ReadinessScope>('');
  const [baseline,setBaseline]=useState<ChecklistBaseline|null>(null);
  const [peerInput,setPeerInput]=useState('');
@@ -130,11 +140,18 @@ function ReadbackRecord({editable}:{editable:boolean}){
  const observations=reconnectFields.map(([field,yes,no])=>({
   field,labels:{'':'未选择',yes,no,unknown:'待核实'},status:reconnect[field]??'',
  }));
+ const basisObservations=basisFields.map(field=>({
+  field,label:`${field} 观察依据（操作员标记）`,status:basis[field]??'',
+ }));
  const hasReconnect=observations.some(({status})=>status!=='');
  const record=['DSH 原会话读回记录',...readbackFields.map(field=>{
   const selected=readbackOptions.find(([value])=>value===statuses[field]);
   return `${field}：${selected?.[1]??'未选择'}`;
  }),
+  ...basisObservations.map(({label,status})=>{
+   const selected=basisOptions.find(([value])=>value===status);
+   return `${label}：${selected?.[1]??'未记录'}${status==='installed'?'（读回能力未知）':''}`;
+  }),
   ...(hasReconnect?['重连观察',...observations.map(({field,labels,status})=>`${field}：${labels[status]}`)]:[]),
  ].join('\n');
  const readbackReview=readbackFields.map(field=>({field,state:reviewState(statuses[field]??'','checked')}));
@@ -183,6 +200,17 @@ function ReadbackRecord({editable}:{editable:boolean}){
    </select>
   </label>)}
   <fieldset disabled={!editable}>
+   <legend>接入方式观察依据</legend>
+   {basisObservations.map(({field,label,status})=><label className="settings-row" key={field}>{label}
+    <select value={status} onChange={event=>{
+     const selected=basisOptions.find(([value])=>value===event.target.value);
+     setBasis(previous=>({...previous,[field]:selected?.[0]??''}));
+    }}>
+     {basisOptions.map(([value,caption])=><option key={value} value={value}>{caption}</option>)}
+    </select>
+   </label>)}
+  </fieldset>
+  <fieldset disabled={!editable}>
    <legend>重连观察（可选）</legend>
    <p className="settings-footnote">用原请求和原任务的标识核对重连前后，只记录观察结果。</p>
    {observations.map(({field,labels,status})=><label className="settings-row" key={field}>{field}
@@ -196,7 +224,7 @@ function ReadbackRecord({editable}:{editable:boolean}){
   </fieldset>
   <label>
    本地读回记录
-   <textarea readOnly rows={hasReconnect?14:8} value={record} style={{display:'block',width:'100%'}}/>
+   <textarea readOnly rows={hasReconnect?16:10} value={record} style={{display:'block',width:'100%'}}/>
   </label>
   {editable&&<details>
    <summary>审阅交接清单</summary>

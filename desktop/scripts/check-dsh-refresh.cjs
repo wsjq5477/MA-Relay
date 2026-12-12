@@ -201,9 +201,12 @@ async function checkDshRefresh(browser, previewOrigin) {
     ];
     const readbackRecord = section.getByRole("textbox", { name: "本地读回记录", exact: true });
     const readbackChoice = field => section.getByRole("combobox", { name: field, exact: true });
-    const recordText = (statuses = []) => [
+    const basisFields = ["NEXT 观察依据（操作员标记）", "ACP 观察依据（操作员标记）"];
+    const [nextBasis, acpBasis] = basisFields.map(readbackChoice);
+    const recordText = (statuses = [], basis = []) => [
       "DSH 原会话读回记录",
       ...readbackFields.map((field, index) => `${field}：${statuses[index] ?? "未选择"}`),
+      ...basisFields.map((field, index) => `${field}：${basis[index] ?? "未记录"}`),
     ].join("\n");
 
     const reconnectFields = [
@@ -262,7 +265,7 @@ async function checkDshRefresh(browser, previewOrigin) {
     }
 
     async function expectReadbackReset(editable) {
-      for (const field of [...readbackFields, ...reconnectFields]) {
+      for (const field of [...readbackFields, ...reconnectFields, ...basisFields]) {
         const choice = readbackChoice(field);
         if (editable) await expect(choice).toBeEnabled();
         else await expect(choice).toBeDisabled();
@@ -317,6 +320,12 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expectReadOnly();
     await openReadbackChecklist();
     await expectReadbackReset(false);
+    for (const choice of [nextBasis, acpBasis]) {
+      await expect(choice).toBeVisible();
+      await expect(choice.locator("option")).toHaveText([
+        "未记录", "仅确认安装", "已实际观察原会话读回", "能力待核实",
+      ]);
+    }
 
     await refreshTo(2);
     await expectConfirmed(enabledRow, disable);
@@ -449,13 +458,34 @@ async function checkDshRefresh(browser, previewOrigin) {
         };
       }
     });
-    const currentRecord = await readbackRecord.inputValue();
     const currentChecklist = await checklist.inputValue();
     const currentChanges = await changes.allTextContents();
     const fullItems = Object.fromEntries([...readbackFields, ...reconnectFields].map(field => [field, field === repeatField ? "notObserved" : "agreement"]));
     const fullJson = JSON.stringify({ version: 1, scope: "readback-reconnect", items: fullItems });
     await expect(exportJson).toHaveJSProperty("readOnly", true);
     await expect(exportJson).toHaveValue(fullJson);
+    const observed = "已实际观察原会话读回";
+    const recordWithBasis = (next, acp) => [
+      recordText(readbackFields.map(() => "已核对"), [next, acp]),
+      "重连观察",
+      ...reconnectFields.map((field, index) => `${field}：${fullLabels[index]}`),
+    ].join("\n");
+    await nextBasis.selectOption("installed");
+    await expect(acpBasis).toHaveValue("");
+    await acpBasis.selectOption("readback");
+    await expect(nextBasis).toHaveValue("installed");
+    await expect(readbackRecord).toHaveValue(recordWithBasis("仅确认安装（读回能力未知）", observed));
+    await nextBasis.selectOption("unknown");
+    await expect(acpBasis).toHaveValue("readback");
+    const currentRecord = recordWithBasis("能力待核实", observed);
+    await expect(readbackRecord).toHaveValue(currentRecord);
+    await readbackRecord.selectText();
+    await expect(readbackRecord).toHaveJSProperty("selectionStart", 0);
+    await expect(readbackRecord).toHaveJSProperty("selectionEnd", currentRecord.length);
+    await expect(checklist).toHaveValue(currentChecklist);
+    await expect(exportJson).toHaveValue(fullJson);
+    await expect(readinessStatus).toHaveText("操作员标记的核对清单已完成");
+    await expect(blockers).toHaveCount(0);
     const items = { ...fullItems, [readbackFields[0]]: "mismatch", [readbackFields[1]]: "unsupplied", [readbackFields[2]]: "unresolved", [repeatField]: "observed" };
     const reordered = JSON.stringify({ items: Object.fromEntries(Object.entries(items).reverse()), scope: "readback-reconnect", version: 1 });
     const invalidPeer = comparison.getByText("清单 JSON 无效或超过 4096 字节。", { exact: true });
@@ -576,7 +606,11 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(peerPreview).toHaveCount(0);
     await expect(peerSource).toHaveCount(0);
 
-    await selectReconnect(fullReconnect, fullLabels);
+    await nextBasis.selectOption("readback");
+    await acpBasis.selectOption("readback");
+    await expect(readinessStatus).toHaveText("有未提供项");
+    await expect(exportJson).toHaveValue(envelope(Object.fromEntries(readbackFields.map(field => [field, "unsupplied"])), 1, "readback"));
+    await selectReconnect(fullReconnect, fullLabels, recordText([], [observed, observed]));
     await pinBaseline.click();
     await pastePeer(shortJson);
     await adoptPeer.press("Enter");
@@ -601,6 +635,8 @@ async function checkDshRefresh(browser, previewOrigin) {
     await pastePeer(shortJson);
     await adoptPeer.press("Enter");
     await pastePeer(shortJson);
+    await nextBasis.selectOption("installed");
+    await acpBasis.selectOption("unknown");
     armedConfigure = true;
     await disable.click();
     await expectConfirmed(disabledRow, enable);

@@ -119,10 +119,26 @@ function TurnMatchPreview({ field, source, needle, label }: PreviewSource & { ne
   </>;
 }
 
-export default function ConversationTurnFinder({ records, adapter, locate }: {
+type Props = {
   records: Task[];
   adapter?: ToolKind;
   locate: (recordId: string) => boolean;
+  source?: {
+    machineId: string;
+    conversationId: string;
+    nodeId: string;
+  } | null;
+};
+
+export default function ConversationTurnFinder(props: Props) {
+  const { source } = props;
+  const identity = source && [source.machineId, source.conversationId, source.nodeId];
+  const sourceKey = identity?.every(part => part.trim()) ? JSON.stringify(identity) : undefined;
+  return <TurnFinder key={sourceKey} {...props} rememberLocation={sourceKey !== undefined} />;
+}
+
+function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
+  rememberLocation: boolean;
 }) {
   const listId = useId();
   const [input, setInput] = useState("");
@@ -132,6 +148,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const [turnInput, setTurnInput] = useState("");
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [lastVerifiedId, setLastVerifiedId] = useState<string | null>(null);
   const returnPoint = useRef<{ button: HTMLButtonElement; recordId: string; turn: HTMLElement | null } | null>(null);
   const resultButtons = useRef(new Map<string, HTMLButtonElement>());
   const nextResultFocus = useRef<string | null>(null);
@@ -287,10 +304,37 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * pageSize;
   const shown = rows.slice(start, start + pageSize);
+  const countRecord = (recordId: string) => records.filter(task => turnRecordId(task) === recordId).length;
+  const lastVerifiedMatches = lastVerifiedId === null ? 0 : countRecord(lastVerifiedId);
+  let lastVerifiedStatus = "可返回上次定位的原轮次。";
+  if (lastVerifiedId !== null) {
+    if (lastVerifiedMatches === 0) {
+      lastVerifiedStatus = "当前未加载上次定位的原轮次。";
+    } else if (lastVerifiedMatches > 1) {
+      lastVerifiedStatus = "原记录标识重复，无法唯一定位。";
+    } else if (!needle) {
+      lastVerifiedStatus = "可返回上次定位的原轮次。";
+    } else if (!results.rows.some(row => row.id === lastVerifiedId)) {
+      lastVerifiedStatus = "原轮次未命中当前搜索条件。";
+    } else {
+      const index = rows.findIndex(row => row.id === lastVerifiedId);
+      if (index < 0) {
+        lastVerifiedStatus = "原轮次被当前匹配类型隐藏。";
+      } else if (index < start || index >= start + shown.length) {
+        lastVerifiedStatus = `原轮次位于第 ${Math.floor(index / pageSize) + 1} 页。`;
+      }
+    }
+  }
   const locateResult = (recordId: string, button: HTMLButtonElement) => {
+    if (countRecord(recordId) !== 1) {
+      returnPoint.current = null;
+      setFailed(true);
+      return;
+    }
     returnPoint.current = { button, recordId, turn: null };
     const located = locate(recordId);
     if (!located) returnPoint.current = null;
+    else if (rememberLocation) setLastVerifiedId(recordId);
     setFailed(!located);
   };
   const resetSearch = () => {
@@ -370,6 +414,14 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       setHitFilter("all");
       resetSearch();
     }}>按轮次编号查找</button>
+    {lastVerifiedId !== null && <>
+      <button type="button" className="text-btn" disabled={lastVerifiedMatches !== 1}
+        aria-describedby={listId + "-last-verified"}
+        onClick={event => locateResult(lastVerifiedId, event.currentTarget)}>
+        返回上次定位轮次
+      </button>
+      <span id={listId + "-last-verified"} aria-live="polite">{lastVerifiedStatus}</span>
+    </>}
     {byTurn && <>
       <label htmlFor={listId + "-turn"}>轮次编号</label>
       <input id={listId + "-turn"} type="text" inputMode="numeric" value={turnInput} aria-describedby={listId + "-scope"}
