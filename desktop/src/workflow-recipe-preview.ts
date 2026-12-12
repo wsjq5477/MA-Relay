@@ -263,6 +263,7 @@ export function previewWorkflowRecipe(paste: string) {
     outputKinds: [...outputs],
     stepCount: steps.length,
     artifactRootCount,
+    stepRoleOrdinals: [...stepRoles.values()].map(({ display }) => display.rolePosition),
     stepShapes,
     dataflowEdges,
   };

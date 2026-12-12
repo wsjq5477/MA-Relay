@@ -4,7 +4,7 @@ const {expect}=require("../node_modules/@playwright/test");
 async function checkFileDigestHandoff(browser,url) {
  const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
  const origin=new URL(url).origin, unexpected=[], errors=[];
- let rpcCalls=0;
+ let requestCalls=0;
  const d="E:\\Synthetic-Binary-Verify",member={agentId:"checksum-member",entryKey:"checksum-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"核对",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
  const run={runId:"checksum-run",teamId:"checksum-team",name:"本机校验",goal:"合成目标",acceptance:"条件",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const truth=Buffer.from([0,255,34,3,27]),hash=createHash("sha256").update(truth).digest("hex");
@@ -12,7 +12,8 @@ async function checkFileDigestHandoff(browser,url) {
  const malformed="invalid-sha256-fixture";
  const otherName="unselected-fixture.bin",otherBytes=Buffer.from([0,1,2]);
  const otherHash=createHash("sha256").update(otherBytes).digest("hex");
- const localValues=[hash,mismatchHash,malformed,"synthetic.bin",otherName,otherHash,truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
+ const middleName="middle-fixture.bin";
+ const localValues=[hash,mismatchHash,malformed,"synthetic.bin",otherName,middleName,otherHash,truth.toString("base64").replace(/=+$/,"")].map(value=>value.toLowerCase());
  const f=(buffer)=>({name:"synthetic.bin",mimeType:"application/octet-stream",buffer});
  try{
   page.on("pageerror",err=>errors.push(err.message));
@@ -24,13 +25,13 @@ async function checkFileDigestHandoff(browser,url) {
    if(body?.includes(truth)||localValues.some(value=>requestText.includes(value))){
     unexpected.push("checksum fixture data in request");return route.abort();
    }
-   if(u.pathname!=="/rpc")return route.continue();
+   if(u.pathname!=="/rpc"){requestCalls++;return route.continue();}
    const {method,params={}}=req.postDataJSON();
    // Ignore only exact existing read-only background polling; retain all payload and mutation guards.
    const keys=Object.keys(params);
    const idle=keys.length===0&&["snapshot","graphPending","team.snapshot"].includes(method)
     ||method==="team.refresh"&&keys.length===1&&params.runId===run.runId;
-   if(!idle)rpcCalls++;
+   if(!idle)requestCalls++;
    let result;
    if(method==="preview.preferences")result={directory:d,platform:"win32",theme:"dark",distribution:""};
    if(method==="snapshot")result={directory:d,configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
@@ -42,17 +43,26 @@ async function checkFileDigestHandoff(browser,url) {
    unexpected.push(method+":"+params.op);return route.abort();
   });
   await page.addInitScript(()=>{
-   const digest=crypto.subtle.digest.bind(crypto.subtle);
+   const subtle=crypto.subtle;
+   const digest=subtle.digest.bind(subtle);
+   Object.defineProperty(crypto,"subtle",{configurable:true,get:()=>window.testCryptoUnavailable?undefined:subtle});
    const arrayBuffer=File.prototype.arrayBuffer;
    window.digestFileReads=0;
+   window.digestReadFiles=[];
    File.prototype.arrayBuffer=function(){
     window.digestFileReads++;
+    window.digestReadFiles.push(this);
+    if(this.name===window.holdFileRead){
+     return new Promise((_,reject)=>{window.rejectTestFileRead=()=>reject(Error("fixture read failure"));});
+    }
+    if(this.name===window.failFileRead)return Promise.reject(Error("fixture read failure"));
     return arrayBuffer.call(this);
    };
    window.testDigestHold=false;window.digestClipboard=[];window.digestClipboardFail=false;
    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{if(window.digestClipboardFail)throw Error("fixture");window.digestClipboard.push(text);}}});
-   Object.defineProperty(crypto.subtle,"digest",{configurable:true,value:async (...args)=>{
+   Object.defineProperty(subtle,"digest",{configurable:true,value:async (...args)=>{
     if(window.testDigestHold){await new Promise(resolve=>{window.releaseTestDigest=resolve;});}
+    if(window.failDigest)throw Error("fixture hash failure");
     return digest(...args);
    }});
   });
@@ -169,7 +179,7 @@ async function checkFileDigestHandoff(browser,url) {
   await expect(copy).toHaveCount(0);
   assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[hash]);
 
-  const rpcBeforeBatch=rpcCalls;
+  const requestsBeforeBatch=requestCalls;
   const readsBeforeBatch=await page.evaluate(()=>window.digestFileReads);
   const batchFile=region.getByLabel("选择一批本机文件",{exact:true});
   const batchVerify=region.getByRole("button",{name:"核对所选文件",exact:true});
@@ -211,7 +221,90 @@ async function checkFileDigestHandoff(browser,url) {
   await expect(result).toBeEmpty();
   await expect(coverage).toContainText("未核对 2 / 2");
   assert.equal(await page.evaluate(()=>window.digestFileReads),readsBeforeBatch+3);
-  assert.equal(rpcCalls,rpcBeforeBatch);
+  const batch=region.getByRole("group",{name:"批量核对",exact:true});
+  const batchRows=batch.getByRole("listitem");
+  const retry=batch.getByRole("button",{name:"重试未能读取或计算的文件",exact:true});
+  const names=["synthetic.bin",middleName,otherName];
+  const readsBeforeTriage=await page.evaluate(()=>window.digestReadFiles.length);
+  const recentReads=()=>page.evaluate(start=>window.digestReadFiles.slice(start).map(file=>file.name),readsBeforeTriage);
+  const middleFile={...f(truth),name:middleName};
+  const wrongLast={...f(truth),name:otherName};
+  await manifest.fill(`${otherEntry}\n${selectedEntry}\n${hash}  ${middleName}`);
+  await coverage.getByRole("checkbox",{name:"记录各文件名的核对结果",exact:true}).check();
+  await batchFile.setInputFiles([f(truth),middleFile,wrongLast]);
+
+  await page.evaluate(()=>{window.testCryptoUnavailable=true;});
+  await batchVerify.press("Enter");
+  await expect(result).toHaveText("当前环境不支持本机 SHA-256 计算。");
+  await expect(batchRows).toHaveCount(0);
+  assert.deepEqual(await recentReads(),[]);
+  await page.evaluate(name=>{
+   window.testCryptoUnavailable=false;
+   window.failFileRead=name;
+  },middleName);
+  await batchVerify.press("Enter");
+  const partial="所选文件核对未完成：一致 1 个，不一致 1 个，未能读取或计算 1 个。";
+  await expect(result).toHaveText(partial);
+  await expect(batchRows).toHaveText([`第 1 行 · ${otherName} · 不一致`,"第 2 行 · synthetic.bin · 一致",`第 3 行 · ${middleName} · 未能读取或计算`]);
+  const middleCoverage=coverage.getByRole("listitem").filter({hasText:middleName});
+  await expect(middleCoverage).toHaveText(`${middleName} · 未核对`);
+  await expect(coverage).toContainText("未核对 1 / 3");
+  assert.deepEqual(await recentReads(),names);
+
+  await page.evaluate(()=>{
+   window.failFileRead=undefined;
+   window.failDigest=true;
+  });
+  await retry.press("Enter");
+  await expect.poll(recentReads).toEqual([...names,middleName]);
+  await expect(result).toHaveText(partial);
+  await expect(retry).toBeEnabled();
+  await expect(middleCoverage).toHaveText(`${middleName} · 未核对`);
+  assert.ok(await page.evaluate(start=>window.digestReadFiles[start+3]===window.digestReadFiles[start+1],readsBeforeTriage));
+
+  await page.evaluate(name=>{
+   window.failDigest=false;
+   window.holdFileRead=name;
+  },middleName);
+  await retry.evaluate(button=>{button.click();button.click();});
+  await expect.poll(()=>page.evaluate(()=>!!window.rejectTestFileRead)).toBe(true);
+  await batchFile.setInputFiles([f(otherBytes),middleFile,wrongLast]);
+  await expect(batchRows).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await page.evaluate(name=>{
+   window.holdFileRead=undefined;
+   window.failFileRead=name;
+   window.rejectTestFileRead();
+  },middleName);
+  await expect(batchVerify).toBeEnabled();
+  await expect(result).toBeEmpty();
+  await expect(coverage).toContainText("未核对 3 / 3");
+  assert.deepEqual(await recentReads(),[...names,middleName,middleName]);
+
+  await batchVerify.press("Enter");
+  await expect(batchRows).toHaveText([`第 1 行 · ${otherName} · 不一致`,"第 2 行 · synthetic.bin · 不一致",`第 3 行 · ${middleName} · 未能读取或计算`]);
+  await page.evaluate(()=>{window.failFileRead=undefined;});
+  await retry.press("Enter");
+  await expect(result).toHaveText("所选文件核对完成：一致 1 个，不一致 2 个。");
+  await expect(batchRows).toHaveText([`第 1 行 · ${otherName} · 不一致`,"第 2 行 · synthetic.bin · 不一致",`第 3 行 · ${middleName} · 一致`]);
+  await expect(coverage).toContainText("未核对 0 / 3");
+  await expect(retry).toHaveCount(0);
+  await expect(batchVerify).toBeDisabled();
+  await region.locator("form").evaluate(form=>form.requestSubmit());
+  assert.deepEqual(await recentReads(),[...names,middleName,middleName,...names,middleName]);
+  assert.ok(await page.evaluate(start=>{
+   const files=window.digestReadFiles.slice(start);
+   return files[4]===files[1]&&files[8]===files[6]&&files[6]!==files[1];
+  },readsBeforeTriage));
+
+  const summary=page.getByText("核对本机文件 SHA-256",{exact:true});
+  await summary.press("Enter");
+  await expect(region).toBeHidden();
+  await summary.press("Enter");
+  await expect(batchRows).toHaveCount(0);
+  await expect(result).toBeEmpty();
+  assert.deepEqual(await page.evaluate(()=>window.digestClipboard),[hash]);
+  assert.equal(requestCalls,requestsBeforeBatch);
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

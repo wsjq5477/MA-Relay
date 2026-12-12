@@ -1334,6 +1334,95 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste("not-json", next);
   await expect(roleStatus).toHaveCount(0);
   await expect(roleChanges).toHaveCount(0);
+
+  const handoffRecipe = {
+    ...roleRecipe,
+    inputs: [conditionInputs[0]],
+    roles: [author, reviewer],
+    steps: [
+      { ...roleStep("source", author.id), output: "artifact", when: conditionStep.when,
+        artifactRoot: "E:/SECRET-HANDOFF-PATH" },
+      { ...roleStep("verify", reviewer.id), output: "artifact-check", artifactSource: "role-diff-source" },
+      { ...roleStep("receive", reviewer.id), checkedArtifact: "role-diff-verify" },
+      { ...roleStep("gate", author.id), output: "artifact", reviewBefore: true },
+      { ...roleStep("blocked", reviewer.id), artifactSource: "role-diff-gate" },
+    ],
+  };
+  const checklist = side => box.getByRole("region", { name: `${side}角色交接清单`, exact: true });
+  const oldChecklist = checklist("旧版");
+  const newChecklist = checklist("新版");
+  const rolePicker = oldChecklist.getByRole("combobox", { name: "核对角色", exact: true });
+  const confirmation = region => region.getByRole("checkbox", { name: "已人工核对清单（本次预演）", exact: true });
+  const oldConfirmation = confirmation(oldChecklist);
+  const newConfirmation = confirmation(newChecklist);
+  const roleRows = oldChecklist.getByRole("list", { name: "角色步骤", exact: true }).getByRole("listitem");
+  const oldToggle = old.getByText("预演条件分支", { exact: true });
+  await paste(JSON.stringify(handoffRecipe));
+  await paste(JSON.stringify(handoffRecipe), next);
+  await oldToggle.press("Enter");
+  await expect(oldToggle).toBeFocused();
+  await newer.getByText("预演条件分支", { exact: true }).press("Space");
+  await expect(rolePicker.getByRole("option")).toHaveText(["角色 1（调用方）", "角色 2（调用方）"]);
+  await expect(roleRows).toHaveCount(2);
+  await expect(roleRows.first()).toContainText("第 1 步 · 待定");
+  await expect(roleRows.first()).toContainText("产物引用 · 发送至角色 2 第 2 步");
+  await expect(roleRows.last()).toContainText("第 4 步 · 待事前审查");
+  await rolePicker.selectOption("2");
+  await expect(roleRows).toHaveCount(3);
+  await expect(roleRows.first()).toContainText("第 2 步 · 待定");
+  await expect(roleRows.first()).toContainText("待选输入 1");
+  await expect(roleRows.first()).toContainText("产物引用 · 接收自角色 1 第 1 步");
+  await expect(roleRows.nth(1)).toContainText("核对结果引用 · 接收自角色 2 第 2 步");
+  await expect(roleRows.last()).toContainText("第 5 步 · 前序交接受阻");
+  await expect(roleRows.last()).toContainText("已知起因 第 4 步（待事前审查）");
+  const readySteps = roleRows.getByText(/第 \d+ 步 · 预演就绪/);
+  await expect(readySteps).toHaveCount(0);
+  await rolePicker.focus();
+  await page.keyboard.press("Tab");
+  await expect(oldConfirmation).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(oldConfirmation).toBeChecked();
+  await expect(readySteps).toHaveCount(0);
+
+  await newPicker.selectOption("1");
+  await newConfirmation.press("Space");
+  await expect(oldConfirmation).toBeChecked();
+  await oldPicker.selectOption("2");
+  await expect(oldConfirmation).not.toBeChecked();
+  await expect(roleRows.first()).toContainText("已知起因 第 1 步（条件未满足）");
+  await expect(roleRows.first()).toContainText("对方步骤条件未满足，跳过");
+  await expect(readySteps).toHaveCount(0);
+  await oldPicker.selectOption("1");
+  await expect(readySteps).toHaveText(["第 2 步 · 预演就绪", "第 3 步 · 预演就绪"]);
+  await oldConfirmation.press("Space");
+  await rolePicker.selectOption("1");
+  await expect(oldConfirmation).not.toBeChecked();
+  await oldConfirmation.press("Space");
+  await oldOnly.getByRole("button", { name: "清空旧版预演选择", exact: true }).press("Enter");
+  await expect(oldConfirmation).not.toBeChecked();
+  await expect(roleRows.first()).toContainText("第 1 步 · 待定");
+  await oldConfirmation.press("Space");
+  await oldToggle.press("Space");
+  await expect(oldChecklist).toHaveCount(0);
+  await oldToggle.press("Enter");
+  await expect(oldConfirmation).not.toBeChecked();
+  await oldConfirmation.press("Space");
+  await paste(JSON.stringify({ ...handoffRecipe, version: "2.0.0" }));
+  await oldToggle.press("Enter");
+  await expect(oldConfirmation).not.toBeChecked();
+  await expect(newConfirmation).toBeChecked();
+  await expect(newPicker).toHaveValue("1");
+
+  await oldConfirmation.press("Space");
+  const inspectionToggle = page.getByText("预览工作流定义", { exact: true });
+  await inspectionToggle.press("Enter");
+  await expect(box.locator('section[aria-label$="角色交接清单"]')).toHaveCount(0);
+  await inspectionToggle.press("Enter");
+  await expect(oldConfirmation).not.toBeChecked();
+  await expect(newConfirmation).not.toBeChecked();
+  await expect(input).toHaveValue("");
+  await expect(next).toHaveValue("");
+  assert.doesNotMatch(await box.evaluate(element => element.outerHTML), /SECRET-|role-diff-|fixture-mode|\balpha\b|\bbeta\b/);
  });
 }
 async function checkWorkflowFilePreview(browser,url) {

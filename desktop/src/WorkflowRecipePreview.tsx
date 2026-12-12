@@ -326,22 +326,81 @@ function artifactEvidence(preview: Preview, branches: ReturnType<typeof rehearsa
   }
 
   return {
-    blockers: [...traces].map(([position, { sources, origins, pending }]) => ({
-      position,
-      text: [
-        `${displaySource(position)} · 前序交接受阻`,
+    statuses,
+    pendingByStep,
+    blockers: [...traces].map(([position, { sources, origins, pending }]) => {
+      const reason = [
         `直接受阻来源 ${sources.map(displaySource).join("、")}`,
         `已知起因 ${origins.map(from =>
           `${displaySource(from)}（${statuses[from - 1] === "review" ? "待事前审查" : branchLabels.skipped}）`,
         ).join("、")}`,
         ...(pending.length ? [`另有来源待定（${pending.map(displaySource).join("、")}）`] : []),
-      ].join(" · "),
-    })),
+      ].join(" · ");
+      return { position, reason, text: `${displaySource(position)} · 前序交接受阻 · ${reason}` };
+    }),
     handoffs: preview.dataflowEdges.map(({ from, to, role }) => ({
       key: `${from}-${to}-${role}`,
       text: `第 ${from} 步 → 第 ${to} 步 · ${edgeNames[role]} · ${producerLabels[statuses[from - 1] ?? "unknown"]}`,
     })),
   };
+}
+
+const rehearsalStepLabels = {
+  matches: "预演就绪",
+  skipped: "条件未满足，跳过",
+  unknown: "待定",
+  review: "待事前审查",
+  blocked: "前序交接受阻",
+} satisfies Record<keyof typeof producerLabels, string>;
+
+function RoleHandoffChecklist({ side, preview, evidence, selectionRevision }: {
+  side: Side;
+  preview: Preview;
+  evidence: ReturnType<typeof artifactEvidence>;
+  selectionRevision: number;
+}) {
+  const roles = preview.roleUsage.filter(role => role.unconditionalSteps + role.conditionalSteps > 0);
+  const [rolePosition, setRolePosition] = useState(roles[0]?.position ?? 1);
+  const { statuses, pendingByStep, blockers } = evidence;
+
+  return <section aria-label={`${side}角色交接清单`}>
+    <h3>角色交接清单</h3>
+    <label>核对角色
+      <select value={rolePosition} onChange={event => setRolePosition(Number(event.currentTarget.value))}>
+        {roles.map(({ position, binding }) => <option key={position} value={position}>
+          {`角色 ${position}（${bindingNames[binding]}）`}
+        </option>)}
+      </select>
+    </label>
+    <ul aria-label="角色步骤" aria-live="polite">
+      {preview.stepRoleOrdinals.map((ordinal, index) => {
+        if (ordinal !== rolePosition) return null;
+        const position = index + 1;
+        const pendingInputs = sortedPositions((pendingByStep.get(position) ?? []).flatMap(step => {
+          const condition = preview.stepConditions[step - 1];
+          return condition ? [condition.input] : [];
+        }));
+        const blocker = blockers.find(row => row.position === position);
+        return <li key={position}>
+          <div>{`${displaySource(position)} · ${rehearsalStepLabels[statuses[index] ?? "unknown"]}`}</div>
+          {pendingInputs.length > 0 && <div>{`待选输入 ${pendingInputs.join("、")}`}</div>}
+          {blocker && <div>{blocker.reason}</div>}
+          {preview.dataflowEdges.map(({ from, to, role }) => {
+            const peer = from === position ? to : to === position ? from : undefined;
+            if (peer === undefined) return null;
+            const direction = from === position ? "发送至" : "接收自";
+            return <div key={`${from}-${to}-${role}`}>
+              {`${edgeNames[role]} · ${direction}角色 ${preview.stepRoleOrdinals[peer - 1]} ${displaySource(peer)}` +
+                `（对方步骤${rehearsalStepLabels[statuses[peer - 1] ?? "unknown"]}）`}
+            </div>;
+          })}
+        </li>;
+      })}
+    </ul>
+    <label key={`${selectionRevision}:${rolePosition}`}>
+      <input type="checkbox" autoComplete="off" /> 已人工核对清单（本次预演）
+    </label>
+  </section>;
 }
 
 function displayOption(option: number | undefined) {
@@ -506,8 +565,11 @@ function ScenarioComparison({ before, after, open }: { before: Preview; after: P
   </>;
 }
 
-function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
-  const [selected, setSelected] = useState<Selection>({});
+function Rehearsal({ side, preview, inspectionOpen }: { side: Side; preview: Preview; inspectionOpen: boolean }) {
+  const [{ selected, selectionRevision }, setSelection] = useState<{ selected: Selection; selectionRevision: number }>({
+    selected: {}, selectionRevision: 0,
+  });
+  const [open, setOpen] = useState(false);
   const [decisionsOnly, setDecisionsOnly] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
   const hasConditions = preview.stepConditions.some(Boolean);
@@ -520,7 +582,8 @@ function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
     const position = index + 1;
     return [{ position, text: `${displaySource(position)} · ${branchLabels[branch]}` }];
   }) : [];
-  const { blockers, handoffs } = artifactEvidence(preview, branches);
+  const evidence = artifactEvidence(preview, branches);
+  const { blockers, handoffs } = evidence;
   const missingInputs = new Map<number, number[]>();
   preview.stepConditions.forEach((condition, index) => {
     if (!condition || selected[condition.input] !== undefined) return;
@@ -544,7 +607,10 @@ function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
           <select value={selected[input] ?? ""} onChange={event => {
             const index = event.currentTarget.selectedIndex;
             const option = index > 0 && index <= count ? index : undefined;
-            setSelected(current => ({ ...current, [input]: option }));
+            setSelection(current => ({
+              selected: { ...current.selected, [input]: option },
+              selectionRevision: current.selectionRevision + 1,
+            }));
           }}>
             <option value="">{displayOption(undefined)}</option>
             {Array.from({ length: count }, (_, index) => {
@@ -555,7 +621,8 @@ function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
         </label>
       </div>,
     )}
-    <button className="btn small" type="button" onClick={() => setSelected({})}>
+    <button className="btn small" type="button"
+      onClick={() => setSelection(current => ({ selected: {}, selectionRevision: current.selectionRevision + 1 }))}>
       {`清空${side}预演选择`}
     </button>
     <label>
@@ -568,8 +635,10 @@ function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
     </ul>
   </section>;
 
-  return <details>
-    <summary>{hasConditions ? "预演条件分支" : "预演产物交接"}</summary>
+  return <details onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+  }}>
+    <summary>{hasConditions ? "预演条件分支" : handoffs.length ? "预演产物交接" : "预演角色交接"}</summary>
     {conditionControls}
     {handoffs.length > 0 && <>
       <p>产物交接按定义预演。实际产物和核对结果需在运行时核验。</p>
@@ -582,10 +651,13 @@ function Rehearsal({ side, preview }: { side: Side; preview: Preview }) {
         {handoffs.map(({ key, text }) => <li key={key}>{text}</li>)}
       </ul>
     </>}
-    <button className="btn small" type="button" aria-expanded={showReceipt}
+    {inspectionOpen && open && <RoleHandoffChecklist
+      side={side} preview={preview} evidence={evidence} selectionRevision={selectionRevision}
+    />}
+    {(hasConditions || handoffs.length > 0) && <button className="btn small" type="button" aria-expanded={showReceipt}
       onClick={() => setShowReceipt(current => !current)}>
       {showReceipt ? "隐藏预演回执" : "显示预演回执"}
-    </button>
+    </button>}
     {showReceipt && <label>预演回执（只读）<textarea aria-label="预演回执（只读）" rows={6} readOnly spellCheck={false}
       style={{ display: "block", inlineSize: "100%", boxSizing: "border-box" }}
       value={[
@@ -787,9 +859,7 @@ export default function WorkflowRecipePreview() {
           {result && <ReproducibilityRequirements side={side} preview={result} />}
           {result && <RoleBindingChecklist side={side} preview={result} />}
           {result && <OptionCoverage side={side} preview={result} />}
-          {result && (result.stepConditions.some(Boolean) || result.dataflowEdges.length > 0) &&
-            <Rehearsal key={revision} side={side} preview={result} />
-          }
+          {result && <Rehearsal key={revision} side={side} preview={result} inspectionOpen={inspectionOpen} />}
         </fieldset>;
       })}
       {diff !== null && <p role="status" aria-label="结构差异">{diff.length

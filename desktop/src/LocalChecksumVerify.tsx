@@ -15,12 +15,15 @@ const manifestFormatHint = '未核对：请使用 SHA256SUMS 格式，文件名�
 const messages = {
   idle: '', checking: '正在本机读取和计算，请稍候。',
   failed: '未算出校验值，请重新选择文件。',
+  unavailable: '当前环境不支持本机 SHA-256 计算。',
   match: '校验值一致：所选文件和你输入的 SHA-256 匹配。',
   mismatch: '校验值不一致：请核对文件版本以及校验值来源。',
 };
 
 type CoverageResult = 'match' | 'mismatch';
+type BatchResult = CoverageResult | 'unreadable';
 const coverageLabels = { match: '一致', mismatch: '不一致', untested: '未核对' };
+const batchLabels = { ...coverageLabels, unreadable: '未能读取或计算' };
 
 function parseManifest(text: string): { entries?: Map<string, string>; error?: string } {
   if (manifestControl.test(text)) return { error: manifestFormatHint };
@@ -64,6 +67,7 @@ export default function LocalChecksumVerify() {
   const [file, setFile] = useState<File | null>(null);
   const [batchMode, setBatchMode] = useState(false);
   const [batchFiles, setBatchFiles] = useState<File[]>([]);
+  const [batchResults, setBatchResults] = useState<Map<File, BatchResult> | null>(null);
   const [message, setMessage] = useState(messages.idle);
   const [busy, setBusy] = useState(false);
   const [computed, setComputed] = useState<{ generation: number; digest: string } | null>(null);
@@ -105,6 +109,8 @@ export default function LocalChecksumVerify() {
   const oversized = file !== null && file.size > maxBytes;
   const batchError = batchMode && manifestEntries
     ? batchSelectionError(batchFiles, manifestEntries) : batchSelectionHint;
+  const retryFiles = batchResults
+    ? batchFiles.filter(selectedFile => batchResults.get(selectedFile) === 'unreadable') : [];
   function current(ticket: number) {
     return ticket === generation.current && panel.current?.isConnected === true && panel.current.open;
   }
@@ -114,44 +120,77 @@ export default function LocalChecksumVerify() {
     setComputed(null);
     setCopyStatus('');
   }
-  function resetManifestCoverage() {
+  function resetBatchResults() {
     invalidate();
+    setBatchResults(null);
+  }
+  function resetManifestCoverage() {
+    resetBatchResults();
     setCoverage(null);
   }
-  async function readDigest(selectedFile: File, ticket: number) {
+  async function readDigest(selectedFile: File, ticket: number, subtle: SubtleCrypto) {
     const bytes = await selectedFile.arrayBuffer();
     if (!current(ticket)) return;
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const digest = await subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   }
-  async function operation(kind: 'compute' | 'verify' | 'batch') {
+  async function operation(kind: 'compute' | 'verify' | 'batch' | 'retry') {
     if (inFlight.current || !panel.current?.open) return;
-    if (kind === 'batch') {
-      if (!batchMode || batchError) return;
+    const checkingBatch = kind === 'batch' || kind === 'retry';
+    if (checkingBatch) {
+      if (!batchMode || batchError || (kind === 'batch' ? batchResults !== null : retryFiles.length === 0)) return;
     } else if (batchMode || !file || oversized
       || (kind === 'verify' ? !activeDigest || activeNameMismatch : manifestMode || hasExpected)) return;
     const ticket = ++generation.current;
     inFlight.current = true;
     setBusy(true);setComputed(null);setCopyStatus('');setMessage(messages.checking);
     try {
-      if (kind === 'batch') {
-        const outcomes = new Map<string, CoverageResult>();
-        let matches = 0;
-        for (const selectedFile of batchFiles) {
-          const actual = await readDigest(selectedFile, ticket);
+      const subtle = globalThis.crypto?.subtle;
+      if (typeof subtle?.digest !== 'function') {
+        setMessage(messages.unavailable);
+        return;
+      }
+      if (checkingBatch) {
+        const files = kind === 'retry' ? retryFiles : batchFiles;
+        const outcomes = new Map(batchResults ?? []);
+        for (const selectedFile of files) {
+          let actual: string | undefined;
+          try {
+            actual = await readDigest(selectedFile, ticket, subtle);
+          } catch {
+            if (!current(ticket)) return;
+            outcomes.set(selectedFile, 'unreadable');
+            continue;
+          }
           if (actual === undefined || !current(ticket)) return;
-          const outcome = actual === manifestEntries?.get(selectedFile.name) ? 'match' : 'mismatch';
-          outcomes.set(selectedFile.name, outcome);
+          outcomes.set(selectedFile, actual === manifestEntries?.get(selectedFile.name) ? 'match' : 'mismatch');
+        }
+        setBatchResults(outcomes);
+        setCoverage(previous => {
+          if (!previous) return previous;
+          const next = new Map(previous);
+          for (const selectedFile of files) {
+            const outcome = outcomes.get(selectedFile);
+            if (outcome === 'match' || outcome === 'mismatch') next.set(selectedFile.name, outcome);
+            else next.delete(selectedFile.name);
+          }
+          return next;
+        });
+        let matches = 0;
+        let mismatches = 0;
+        for (const outcome of outcomes.values()) {
           if (outcome === 'match') matches++;
+          if (outcome === 'mismatch') mismatches++;
         }
-        if (coverage) {
-          setCoverage(previous => previous && new Map([...previous, ...outcomes]));
-        }
-        setMessage(`所选文件核对完成：一致 ${matches} 个，不一致 ${outcomes.size - matches} 个。`);
+        const unreadable = outcomes.size - matches - mismatches;
+        const counts = `一致 ${matches} 个，不一致 ${mismatches} 个`;
+        setMessage(unreadable
+          ? `所选文件核对未完成：${counts}，未能读取或计算 ${unreadable} 个。`
+          : `所选文件核对完成：${counts}。`);
         return;
       }
       if (!file) return;
-      const actual = await readDigest(file, ticket);
+      const actual = await readDigest(file, ticket, subtle);
       if (actual === undefined || !current(ticket)) return;
       if (kind === 'compute') {
         setComputed({ generation: ticket, digest: actual });
@@ -248,13 +287,13 @@ export default function LocalChecksumVerify() {
           </>}
         </div>}
         {manifestMode && <label><input type="checkbox" checked={batchMode} onChange={event => {
-          invalidate();
+          resetBatchResults();
           setBatchMode(event.currentTarget.checked);
           setBatchFiles([]);
         }}/>批量核对所选文件</label>}
         {batchMode && <div role="group" aria-label="批量核对">
           <label>选择一批本机文件<input type="file" multiple onChange={event => {
-            invalidate();
+            resetBatchResults();
             const selected = Array.from(event.currentTarget.files ?? []);
             setBatchFiles(selected);
             setCoverage(previous => {
@@ -265,13 +304,21 @@ export default function LocalChecksumVerify() {
             });
           }}/></label>
           <p aria-live="polite">{batchError || batchSelectionHint}</p>
-          <button type="button" className="btn small" disabled={Boolean(batchError) || busy}
-            onClick={() => void operation('batch')}>核对所选文件</button>
+          <button type="button" className="btn small"
+            disabled={Boolean(batchError) || busy || (batchResults !== null && retryFiles.length === 0)}
+            onClick={() => void operation(retryFiles.length ? 'retry' : 'batch')}>
+            {retryFiles.length ? '重试未能读取或计算的文件' : '核对所选文件'}
+          </button>
+          {batchResults && <ul style={{overflowWrap: 'anywhere'}}>
+            {[...(manifestEntries?.keys() ?? [])].map((name, index) => ({ file: batchFiles.find(candidate => candidate.name === name), line: index + 1 })).map(({ file: selectedFile, line }) => selectedFile && <li key={selectedFile.name}>
+              第 {line} 行 · <bdi>{selectedFile.name}</bdi> · {batchLabels[batchResults.get(selectedFile) ?? 'untested']}
+            </li>)}
+          </ul>}
         </div>}
         <div hidden={batchMode}>
           <label>选择本机文件<input type="file" onChange={event => {
             const selectedFile = event.currentTarget.files?.[0] ?? null;
-            invalidate();
+            resetBatchResults();
             setFile(selectedFile);
             if (selectedFile && coverage?.has(selectedFile.name)) {
               const nextCoverage = new Map(coverage);

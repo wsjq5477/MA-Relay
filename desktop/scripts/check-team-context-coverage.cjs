@@ -1,4 +1,5 @@
 const assert=require("node:assert/strict");
+const {isDeepStrictEqual}=require("node:util");
 const {expect}=require("../node_modules/@playwright/test");
 async function checkTeamContextCoverage(browser,url) {
  const origin=new URL(url).origin,page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
@@ -25,7 +26,8 @@ async function checkTeamContextCoverage(browser,url) {
    if(method==="team.refresh"&&[run.runId,other.runId].includes(params.runId)) result={run:params.runId===run.runId?run:other,members:[member],documents:[],messages:params.runId===run.runId?messages:[],hasOlderMessages:params.runId===run.runId&&hasOlderMessages,deliveries:[],attempts:[],workItems:[],handoffGrants:[],handoffs:[],acceptance:null};
    if(method==="team.contextTransfers"){
     receiptReads.push([params.runId,params.after]);
-    if(params.runId!==run.runId){unexpected.push("wrong run");return route.abort();}
+    const expectedParams=params.after===undefined?{runId:run.runId}:{runId:run.runId,after:"x2"};
+    if(!isDeepStrictEqual(params,expectedParams)){unexpected.push("team.contextTransfers params");return route.abort();}
     const items=params.after
      ? [{...receipt(appendResponse==="duplicate"?"x1":"x3","receiver-a",true),
         ...(appendResponse==="wrong-run"?{runId:other.runId}:{})},
@@ -64,6 +66,31 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(remaining).toBeVisible();
   await expect(articles).toHaveCount(2);
   await expect(articles.filter({hasText:"待接收确认"})).toContainText("历史记录保留。");
+  const unreviewed=filtered.getByRole("checkbox",{name:"仅看未复核的传递",exact:true});
+  const mark=article=>article.getByRole("checkbox",{name:"本次已复核",exact:true});
+  const progress=(reviewed,loaded,incomplete=true)=>panel.getByText(
+   `本次已复核 ${reviewed} / ${loaded} 条已核对记录。${incomplete?"后续页尚未核对，复核范围不完整。":""}`,{exact:true});
+  await expect(progress(0,2)).toBeVisible();
+  await unreviewed.press("Space");
+  await mark(articles.first()).press("Space");
+  await expect(articles).toHaveCount(1);
+  await expect(mark(articles.first())).toBeFocused();
+  await expect(mark(articles.first())).not.toBeChecked();
+  await expect(articles.first()).toContainText("历史记录保留。");
+  await expect(progress(1,2)).toBeVisible();
+  await mark(articles.first()).press("Space");
+  await expect(articles).toHaveCount(0);
+  await expect(unreviewed).toBeFocused();
+  await expect(progress(2,2)).toBeVisible();
+  await reference.fill("x1");
+  await expect(articles).toHaveCount(0);
+  await expect(filtered.getByText("已核对的记录中有此引用，但当前筛选未显示。",{exact:true})).toBeVisible();
+  await reference.fill("");
+  await unreviewed.press("Space");
+  await expect(mark(articles.first())).toBeChecked();
+  await expect(mark(articles.last())).toBeChecked();
+  await mark(articles.last()).press("Space");
+  await expect(mark(articles.last())).not.toBeChecked();
   await reference.fill("x3");
   await expect(articles).toHaveCount(0);
   await expect(partialMiss).toBeVisible();
@@ -72,6 +99,8 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 2）：0 / 1"]);
   await expect(grouped.getByText("已核对至列表末页。",{exact:true})).toBeVisible();
   await expect(articles).toHaveCount(1);
+  await expect(mark(articles.first())).not.toBeChecked();
+  await expect(progress(1,3,false)).toBeVisible();
   await pending.press("Space");
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
   await expect(grouped).toContainText("仅统计已核对的页，不代表业务验收");
@@ -90,6 +119,15 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(completeMiss).toBeVisible();
   await reference.fill("a".repeat(64));
   await expect(articles).toHaveCount(3);
+  await expect(mark(articles.first())).toBeChecked();
+  await unreviewed.press("Space");
+  await expect(articles).toHaveCount(2);
+  await mark(articles.last()).press("Space");
+  await expect(articles).toHaveCount(1);
+  await expect(mark(articles.first())).toBeFocused();
+  await expect(articles.first()).toContainText("历史记录保留。");
+  await expect(progress(2,3,false)).toBeVisible();
+  await unreviewed.press("Space");
   assert.equal(receiptReads.length,initialReads);
   const mode=filtered.getByRole("combobox",{name:"接收状态",exact:true});
   await mode.selectOption("pending_receipt");
@@ -106,6 +144,9 @@ async function checkTeamContextCoverage(browser,url) {
   await filtered.getByRole("checkbox",{name:"仅看记录中已无访问权的传递",exact:true}).uncheck();
   await panel.getByRole("button",{name:"刷新传递审计",exact:true}).press("Enter");
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：1 / 1","同名成员（同名项 2）：0 / 1"]);
+  await expect(progress(0,2)).toBeVisible();
+  await expect(mark(articles.first())).not.toBeChecked();
+  await mark(articles.first()).press("Space");
   await reference.fill("b".repeat(64));
   await expect(partialMiss).toBeVisible();
   await loadMore.press("Enter");
@@ -114,10 +155,12 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(completeMiss).toHaveCount(0);
   await expect(articles).toHaveCount(0);
   await expect(grouped.getByText("此次读取未完成，以下仅为先前保留的记录。",{exact:true})).toBeVisible();
+  await expect(progress(1,2)).toBeVisible();
   await expect(retry).toBeFocused();
   assert.deepEqual(receiptReads.slice(initialReads),[[run.runId,undefined],[run.runId,"x2"]]);
   await reference.fill("a".repeat(64));
   await expect(articles).toHaveCount(2);
+  await expect(mark(articles.first())).toBeChecked();
   const packet=team.getByRole("region",{name:"选定上下文包",exact:true});
   await packet.getByRole("button",{name:"打开上下文选材",exact:true}).press("Enter");
   const rehearsalToggle=packet.getByRole("button",{name:"本机生成演练",exact:true});
@@ -159,6 +202,8 @@ async function checkTeamContextCoverage(browser,url) {
   await retry.press("Enter");
   await expect(panel.getByText("传递审计响应包含重复传递。",{exact:true})).toBeVisible();
   await expect(filtered).toContainText("显示 1 / 2 条已核对记录");
+  await expect(mark(articles.first())).toBeChecked();
+  await expect(progress(1,2)).toBeVisible();
   await expect(retry).toBeFocused();
   assert.deepEqual(receiptReads.slice(initialReads+2),[[run.runId,"x2"]]);
 
@@ -200,6 +245,7 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(trace).toHaveCount(0);
   await expect(openTrace).toBeFocused();
   await expect(filtered).toContainText("显示 1 / 4 条已核对记录");
+  await expect(progress(1,4,false)).toBeVisible();
   await expect(kind).toHaveValue("transferId");
   await expect(reference).toHaveValue("x2");
   await expect(mode).toHaveValue("pending_receipt");
@@ -209,6 +255,8 @@ async function checkTeamContextCoverage(browser,url) {
   await kind.selectOption("packetId");
   await reference.fill("a".repeat(64));
   await mode.selectOption("acknowledged");
+  await expect(mark(articles.first())).toBeChecked();
+  await expect(mark(articles.last())).not.toBeChecked();
   await expect(selectedMessage).toBeChecked();
   await expect(target).toHaveValue(member.agentId);
   await expect(totals).toHaveText(expected(1,0,0));
@@ -284,6 +332,8 @@ async function checkTeamContextCoverage(browser,url) {
   appendResponse="wrong-run";
   await panel.getByRole("button",{name:"刷新传递审计",exact:true}).press("Enter");
   await expect(remaining).toBeVisible();
+  await mark(articles.first()).press("Space");
+  await expect(progress(1,2)).toBeVisible();
   await pending.press("Space");
   await articles.getByText("原传递引用",{exact:true}).press("Enter");
   await openTrace.press("Enter");
@@ -328,6 +378,8 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(trace.getByText("x3",{exact:true})).toHaveCount(0);
   await trace.getByRole("button",{name:"返回传递明细",exact:true}).press("Enter");
   await expect(filtered).toContainText("显示 2 / 2 条已核对记录");
+  await expect(progress(0,2)).toBeVisible();
+  await expect(mark(articles.first())).not.toBeChecked();
   await expect(retry).toHaveCount(0);
   await expect(reference).toHaveValue("");
   await expect(kind).toHaveValue("transferId");
