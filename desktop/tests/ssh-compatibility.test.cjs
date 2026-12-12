@@ -15,10 +15,18 @@ function fixture(t,oldManifest){
  const current={version:old.version,digest:digest(old),versionPath};
  const objects=new Map([[installPath+'/install.json',{kind:'agentbridge-install',ownerCoordinatorId:'test-owner',profileId:installer.profileId}],[installPath+'/current.json',current],[versionPath+'/.bridge-release.json',{ownerCoordinatorId:'test-owner',digest:digest(old)}]]);
  const writes=[],commands=[],unsafe=new Map();let failVerify=false;
- const sftp={end(){},lstat(target,cb){const object=objects.get(target),override=unsafe.get(target);cb(null,{uid:override?.uid??1000,size:object?Buffer.byteLength(JSON.stringify(object)):0,isDirectory:()=>!object&&!override?.file,isFile:()=>!!object,isSymbolicLink:()=>!!override?.symlink});},createReadStream(target){return Readable.from([Buffer.from(JSON.stringify(objects.get(target)))]);}};
+ const directories=new Set();
+ for(const root of [versionPath,'/home/u/.local/state/agentbridge/profiles/'+installer.profileId]){
+  for(let dir=root;dir!=='/';dir=path.posix.dirname(dir))directories.add(dir);
+ }
+ const sftp={end(){},lstat(target,cb){
+  const file=objects.has(target),override=unsafe.get(target);
+  if(!file&&!directories.has(target))return cb({code:2});
+  cb(null,{uid:override?.uid??1000,size:file?Buffer.byteLength(JSON.stringify(objects.get(target))):0,isDirectory:()=>!file&&!override?.file,isFile:()=>file,isSymbolicLink:()=>!!override?.symlink});
+ },createReadStream(target){return Readable.from([Buffer.from(JSON.stringify(objects.get(target)))]);}};
  for(const name of ['mkdir','chmod','rename','createWriteStream','write','unlink'])sftp[name]=()=>{writes.push(name);throw Error('Unexpected remote mutation');};
  const client={sftp(cb){cb(null,sftp);},exec(command,options,cb){commands.push(command);const stream=new EventEmitter();stream.stderr=new EventEmitter();stream.close=()=>{};stream.end=_input=>queueMicrotask(()=>{const probe=command==='/bin/sh -s';stream.emit('data',Buffer.from(probe?['AGENTBRIDGE_PROBE_V2','Linux','x86_64','1000','u','/home/u','glibc 2.32','9999999','/usr/bin/node','22.23.1','','END_AGENTBRIDGE_PROBE',''].join('\n'):'{"verified":true}'));stream.emit('close',!probe&&failVerify?1:0);});cb(null,stream);}};
- t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));return {directory,installer,client,current,old,objects,commands,writes,unsafe,installPath,versionPath,setFailVerify(){failVerify=true;}};
+ t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));return {directory,installer,client,current,old,objects,commands,writes,unsafe,directories,installPath,versionPath,setFailVerify(){failVerify=true;}};
 }
 test('a newer client reuses its pinned compatible daemon without upload, activation or remote state writes',async t=>{
  const f=fixture(t),before=JSON.stringify([...f.objects]);const probe=await f.installer.probe(f.client);
@@ -79,6 +87,70 @@ test('maintenance preview reads probe markers and previous version over one shar
  const preview=await f.installer.maintenancePreview(counting);
  assert.equal(preview.daemonVersion,f.old.version);assert.equal(preview.targetVersion,'0.6.0-alpha.4');assert.equal(preview.rollbackVersion,f.old.version);
  assert.equal(sftpOpens,1,'one SFTP session must cover probe markers and previous.json');assert.equal(f.commands.length,1);
+});
+test('maintenance preview keeps an owned unlisted previous release without offering rollback',async t=>{
+ const f=fixture(t),bundle=f.installer.bundle();
+ const version='0.6.0-alpha.99',versions=f.installPath+'/versions';
+ const versionPath=versions+'/'+version;
+ Object.assign(f.current,{version:bundle.manifest.version,digest:bundle.digest,versionPath:versions+'/'+bundle.manifest.version});
+ f.directories.add(f.current.versionPath);
+ f.directories.add(versionPath);
+ const previousPath=f.installPath+'/previous.json';
+ const markerPath=versionPath+'/.bridge-release.json';
+ const previous={version,digest:'a'.repeat(64),versionPath};
+ const marker={ownerCoordinatorId:'test-owner',operationId:'old-install',version,digest:previous.digest};
+ f.objects.set(previousPath,previous);
+ f.objects.set(markerPath,marker);
+ f.objects.set(f.current.versionPath+'/.bridge-release.json',{ownerCoordinatorId:'test-owner',operationId:'replacement',version:f.current.version,digest:f.current.digest});
+ const before=JSON.stringify([...f.objects]);
+ let sftpOpens=0;
+ const client={...f.client,sftp(cb){sftpOpens++;return f.client.sftp(cb);}};
+ const preview=await f.installer.maintenancePreview(client);
+ assert.equal(preview.daemonVersion,bundle.manifest.version);
+ assert.equal(preview.targetVersion,bundle.manifest.version);
+ assert.equal(preview.installNeeded,false);
+ assert.equal(preview.rollbackVersion,undefined);
+ assert.throws(()=>f.installer.release(version),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});
+ const legacyMarker={...marker};delete legacyMarker.version;
+ f.objects.set(markerPath,legacyMarker);
+ assert.equal((await f.installer.maintenancePreview(client)).rollbackVersion,undefined);
+ f.objects.set(markerPath,marker);
+ assert.equal(sftpOpens,2);
+ assert.deepEqual(f.commands,['/bin/sh -s','/bin/sh -s']);
+
+ const rejects=code=>assert.rejects(f.installer.maintenancePreview(client),{code});
+ for(const [target,attributes] of [
+  [previousPath,{uid:1001}],
+  [versionPath,{uid:1001}],
+  [markerPath,{uid:1001}],
+  [previousPath,{symlink:true}],
+  [versions,{symlink:true}],
+  [versionPath,{symlink:true}],
+  [markerPath,{symlink:true}]
+ ]){
+  f.unsafe.set(target,attributes);
+  await rejects('REMOTE_DIRECTORY_UNSAFE');
+  f.unsafe.delete(target);
+ }
+ for(const [record,key,value,code] of [
+  [marker,'ownerCoordinatorId','foreign','REMOTE_DIRECTORY_UNSAFE'],
+  [previous,'version','..','SSH_VERSION_CONFLICT'],
+  [previous,'versionPath',versions+'/./'+version,'SSH_VERSION_CONFLICT'],
+  [previous,'digest','invalid','SSH_VERSION_CONFLICT'],
+  [marker,'version',f.old.version,'SSH_VERSION_CONFLICT'],
+  [marker,'digest','b'.repeat(64),'SSH_VERSION_CONFLICT']
+ ]){
+  const original=record[key];
+  record[key]=value;
+  await rejects(code);
+  record[key]=original;
+ }
+ f.directories.delete(versionPath);
+ await rejects('REMOTE_DIRECTORY_UNSAFE');
+ f.directories.add(versionPath);
+ assert.deepEqual(f.commands,Array(sftpOpens).fill('/bin/sh -s'));
+ assert.deepEqual(f.writes,[]);
+ assert.equal(JSON.stringify([...f.objects]),before);
 });
 test('remoteExec reports the channel rejection reason and the remote exit code',async()=>{
  const rejected={exec(_command,_options,cb){cb(Object.assign(new Error('(SSH) Channel open failure: open failed'),{reason:4}));}};

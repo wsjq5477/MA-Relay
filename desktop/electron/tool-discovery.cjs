@@ -159,7 +159,8 @@ async function scanTools(options={}) {
   // command() is also frozen into legacy CLI workers; discovery-only
   // dependencies are loaded exclusively by scanTools().
   const dshNext = await require('./dsh-next-runtime.cjs').discover(options);
-  result.push(...dshNext, ...await require('./dsh-connection.cjs').discover(options, {automaticNext:dshNext.length > 0}));
+  const automaticNext = dshNext.some(row => row.adapter === 'dsh-next');
+  result.push(...dshNext, ...await require('./dsh-connection.cjs').discover(options, {automaticNext}));
   result.push(...await require('./opendesk-connection.cjs').discover(options));
   return result.sort((a,b)=>a.adapter.localeCompare(b.adapter));
 }

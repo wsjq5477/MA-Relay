@@ -104,8 +104,8 @@ async function privateDirectory(sftp, target, home, uid) {
   }
   await sftpCall(sftp, 'chmod', target, 0o700);
 }
-async function readJson(sftp, target) {
-  const stat = await lstat(sftp, target); if (!stat) return null;
+async function readJson(sftp, target, stat) {
+  stat ??= await lstat(sftp, target); if (!stat) return null;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1048576) throw problem('REMOTE_DIRECTORY_UNSAFE', '远端安装标记文件类型或大小不正确。');
   const output = await new Promise((resolve, reject) => {
     const stream = sftp.createReadStream(target); const chunks = []; let size = 0;
@@ -329,14 +329,40 @@ class SshInstaller {
     return probe;
   }
   async maintenancePreview(client){
-    const sftp=await sftpOpen(client);let probe,previous;
-    try{
-      probe=await this.probe(client,sftp,{replacementPreview:true});
-      if(!probe.replacementRequired)previous=await readJson(sftp,path.posix.join(probe.installPath,'previous.json'));
-    }finally{sftp.end();}
-    let rollbackVersion;
-    if(previous&&!probe.replacementRequired){const release=this.release(previous.version);if(previous.digest!==release.digest||previous.versionPath!==path.posix.join(probe.installPath,'versions',previous.version))throw problem('SSH_VERSION_CONFLICT','旧版本回退路径或摘要不可验证。');rollbackVersion=previous.version;}
-    return {...probe,targetVersion:this.bundle().manifest.version,rollbackVersion};
+    const sftp = await sftpOpen(client);
+    try {
+      const probe = await this.probe(client, sftp, {replacementPreview:true});
+      let rollbackVersion;
+      if (!probe.replacementRequired) {
+        const previousPath = path.posix.join(probe.installPath, 'previous.json');
+        const previousStat = await lstat(sftp, previousPath);
+        if (previousStat) {
+          if (previousStat.uid !== probe.uid) throw problem('REMOTE_DIRECTORY_UNSAFE', '旧版本记录属于其他用户。');
+          const previous = await readJson(sftp, previousPath, previousStat);
+          const { version, digest, versionPath } = previous ?? {};
+          if (typeof version !== 'string' || !/^[a-zA-Z0-9.-]{1,80}$/.test(version) || version === '.' || version === '..' ||
+              typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) || versionPath !== path.posix.join(probe.installPath, 'versions', version)) {
+            throw problem('SSH_VERSION_CONFLICT', '旧版本回退路径或摘要不可验证。');
+          }
+          try {
+            const release = this.release(version);
+            if (digest !== release.digest) throw problem('SSH_VERSION_CONFLICT', '旧版本回退摘要与可信发布清单不符。');
+            rollbackVersion = version;
+          } catch (error) {
+            if (error.code !== 'SSH_DAEMON_UPGRADE_REQUIRED') throw error;
+            // Keep an owned, unlisted previous release as history.
+            await existingPrivateDirectory(sftp, versionPath, probe.home, probe.uid);
+            const markerPath = path.posix.join(versionPath, '.bridge-release.json');
+            const markerStat = await lstat(sftp, markerPath);
+            if (markerStat?.uid !== probe.uid) throw problem('REMOTE_DIRECTORY_UNSAFE', '旧版本发布标记缺失或属于其他用户。');
+            const marker = await readJson(sftp, markerPath, markerStat);
+            if (!marker || marker.ownerCoordinatorId !== this.options.coordinatorId) throw problem('REMOTE_DIRECTORY_UNSAFE', '旧版本发布标记归属不匹配。');
+            if ((marker.version !== undefined && marker.version !== version) || marker.digest !== digest) throw problem('SSH_VERSION_CONFLICT', '旧版本发布标记与保留记录不匹配。');
+          }
+        }
+      }
+      return {...probe,targetVersion:this.bundle().manifest.version,rollbackVersion};
+    } finally { sftp.end(); }
   }
   async readMaintenanceReceipt(client,input){
     const sftp=await sftpOpen(client);

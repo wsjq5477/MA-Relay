@@ -6,6 +6,21 @@ const {execFile} = require('node:child_process');
 const name = 'DSH NEXT';
 const filename = name + '.exe';
 const cli = 'desktop-cli.js';
+const acpUnavailable = {
+  healthy:false, executionSupported:false, errorCode:'DSH_ACP_UNAVAILABLE',
+  error:'无法验证 DSH ACP 的原生组件，请核对 DSH NEXT 安装后重新扫描。',
+};
+
+function localFile(root, parts) {
+  let file = root;
+  for (let i = 0; i < parts.length; i++) {
+    file = path.join(file, parts[i]);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !(i + 1 === parts.length ? stat.isFile() : stat.isDirectory())) return null;
+  }
+  const canonical = fs.realpathSync(file);
+  return (process.platform === "win32" ? canonical.toLowerCase() === file.toLowerCase() : canonical === file) ? canonical : null;
+}
 
 function installation(executable) {
   if (typeof executable !== 'string' || !path.isAbsolute(executable) || path.basename(executable).toLowerCase() !== filename.toLowerCase()) return null;
@@ -13,7 +28,9 @@ function installation(executable) {
   try {
     const resolved = fs.realpathSync(executable);
     if (path.basename(resolved).toLowerCase() !== filename.toLowerCase() || !fs.statSync(resolved).isFile()) return null;
-    const archive = path.join(path.dirname(resolved), 'resources', 'app.asar');
+    const app = path.dirname(resolved);
+    const archive = localFile(app, ['resources', 'app.asar']);
+    if (!archive) return null;
     fd = fs.openSync(archive, 'r');
     const prefix = Buffer.alloc(16);
     if (fs.readSync(fd, prefix, 0, prefix.length, 0) !== prefix.length || prefix.readUInt32LE(0) !== 4) return null;
@@ -22,21 +39,49 @@ function installation(executable) {
     const header = Buffer.alloc(jsonSize);
     if (fs.readSync(fd, header, 0, jsonSize, 16) !== jsonSize) return null;
     const {files} = JSON.parse(header);
-    const manifest = files?.['package.json'], entry = files?.lib?.files?.[cli];
-    const offset = file => {
-      if (!file || file.unpacked || !/^\d+$/.test(file.offset) || !Number.isSafeInteger(file.size) || file.size < 1) return null;
-      const start = 8 + headerSize + Number(file.offset);
-      return Number.isSafeInteger(start) && start + file.size <= size ? start : null;
-    };
-    const start = offset(manifest);
-    if (start === null || manifest.size > 65536 || offset(entry) === null) return null;
-    const bytes = Buffer.alloc(manifest.size);
-    if (fs.readSync(fd, bytes, 0, bytes.length, start) !== bytes.length) return null;
-    const {name: packageName, version} = JSON.parse(bytes);
+
+    function locate(parts, limit = Number.MAX_SAFE_INTEGER) {
+      let node = {files};
+      for (const part of parts) {
+        node = node.files?.[part];
+        if (!node || Object.hasOwn(node, 'link')) return null;
+      }
+      if (Object.hasOwn(node, 'files') || !Number.isSafeInteger(node.size) || node.size < 1 || node.size > limit) return null;
+      if (node.unpacked === true) {
+        if (Object.hasOwn(node, 'offset')) return null;
+        try {
+          const file = localFile(app, ['resources', 'app.asar.unpacked', ...parts]);
+          return file && fs.statSync(file).size === node.size ? {file, size:node.size, start:0} : null;
+        } catch { return null; }
+      }
+      if ((node.unpacked !== undefined && node.unpacked !== false) || typeof node.offset !== 'string' || !/^\d+$/.test(node.offset)) return null;
+      const start = 8 + headerSize + Number(node.offset);
+      return Number.isSafeInteger(start) && node.size <= size - start ? {size:node.size, start} : null;
+    }
+
+    function readManifest(parts) {
+      const source = locate(parts, 65536);
+      if (!source) return null;
+      let input = fd;
+      try {
+        if (source.file) {
+          input = fs.openSync(source.file, 'r');
+          const stat = fs.fstatSync(input);
+          if (!stat.isFile() || stat.size !== source.size) return null;
+        }
+        const bytes = Buffer.alloc(source.size);
+        if (fs.readSync(input, bytes, 0, bytes.length, source.start) !== bytes.length) return null;
+        return JSON.parse(bytes);
+      } catch { return null; }
+      finally { if (input !== fd) fs.closeSync(input); }
+    }
+
+    const {name: packageName, version} = readManifest(['package.json']) || {};
     if (packageName !== 'dsh-desktop-next' || typeof version !== 'string' || !/^\d+\.\d+\.\d+-next(?:[.-][\w.-]+)?$/.test(version)) return null;
-    const packages = files.node_modules?.files?.['@deepseek-ai']?.files;
-    const acp = ['dsh-acp', 'dsh-acp-app'].every(pkg => offset(packages?.[pkg]?.files?.['package.json']) !== null);
-    return {adapter:'dsh-next', name, version, executable:resolved, entry:path.join(archive, 'lib', cli), healthy:true, acp};
+    const entry = locate(['lib', cli]) && path.join(archive, 'lib', cli);
+    const acp = !!entry && ['dsh-acp', 'dsh-acp-app'].every(pkg =>
+      readManifest(['node_modules', '@deepseek-ai', pkg, 'package.json'])?.name === '@deepseek-ai/' + pkg);
+    return {name, version, executable:resolved, entry, acp};
   } catch { return null; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
@@ -67,15 +112,21 @@ async function discover(options = {}) {
   const directories = [path.join(local, 'Programs'), env.ProgramFiles, env['ProgramFiles(x86)']].filter(Boolean);
   const candidates = options.candidates?.['dsh-next'] ?? directories.map(directory => path.join(directory, name, filename));
   const detected = candidates.map(installation).filter(Boolean);
-  if (!detected.length && !options.candidates?.['dsh-next']) detected.push(...(await shortcutTargets(env)).map(installation).filter(Boolean));
+  if (!detected.some(row => row.entry) && !options.candidates?.['dsh-next']) detected.push(...(await shortcutTargets(env)).map(installation).filter(Boolean));
   return [...new Map(detected.map(row => [row.executable.toLowerCase(), row])).values()]
-    .flatMap(({entry, acp, ...row}) => acp ? [row, {...row, adapter:'dsh-acp', name:'DSH ACP'}] : [row]);
+    .flatMap(({entry, acp, ...row}) => [
+      {...row, adapter:'dsh-next', ...(entry ? {healthy:true} : {
+        healthy:false, executionSupported:false, errorCode:'DSH_NEXT_INSTALLATION',
+        error:'无法验证 DSH NEXT 的原生执行入口，请核对安装后重新扫描。',
+      })},
+      {...row, adapter:'dsh-acp', name:'DSH ACP', ...(acp ? {healthy:true} : acpUnavailable)},
+    ]);
 }
 
 function launch(executable, args, home, env = process.env) {
   const target = installation(executable);
-  if (!target || (args[0] === '--profile' && args[1] === 'acp' && !target.acp) || !path.isAbsolute(home || '')) throw Object.assign(new Error('DSH NEXT 的原生安装或数据目录不可用，请重新扫描。'), {code:'TOOL_LAUNCHER'});
+  if (!target?.entry || (args[0] === '--profile' && args[1] === 'acp' && !target.acp) || !path.isAbsolute(home || '')) throw Object.assign(new Error('DSH NEXT 的原生安装或数据目录不可用，请重新扫描。'), {code:'TOOL_LAUNCHER'});
   return {executable:target.executable, args:[target.entry, ...args], env:{...env, ELECTRON_RUN_AS_NODE:'1', DSH_HOME:home}};
 }
 
-module.exports = {discover, launch};
+module.exports = {discover, launch, acpUnavailable};

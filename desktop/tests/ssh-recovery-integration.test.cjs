@@ -289,3 +289,41 @@ test('maintenance input carries the strict unresolved-receipt override and never
  await manager.call('machine.maintainDaemon',{connectionId:absent.connectionId,operationId:'override-absent-original',expectedRevision:absent.revision,config:config({})});
  assert.equal(inputs.length,3);assert.equal(inputs[2].allowUnresolvedReceipts,false);
 });
+
+test('deliberate reconnect automatically replaces only an older owned backend and queries the same durable receipt',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'ab-c-auto-upgrade-')),harness=maintenanceServer(t,{limit:Infinity});
+ await harness.listen();const dispatched=[],queries=[];let outcome='unknown',blocked=false;
+ let manager=maintenanceManager(directory,{
+  async maintenancePreview(){return {...controlledProbe,daemonVersion:blocked==='newer'?'0.6.0-alpha.15':controlledProbe.daemonVersion,replacementRequired:true,manifestDigest:'a'.repeat(64)};},
+  async probe(){throw Object.assign(Error('unsupported'),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});},
+  async stageMaintenance(){return {directory:'/controlled-runtime',release:{version:controlledProbe.targetVersion,digest:'d'.repeat(64),manifest:{version:controlledProbe.targetVersion}}};},
+  release(version){return {manifest:{version},digest:'d'.repeat(64)};},
+  bundle(){return {manifest:{version:controlledProbe.targetVersion,compatibleDaemons:[]}};},
+  async remoteMaintenance(client,input){
+   if(input.action==='query'){queries.push(input.operationId);return {operationId:input.operationId,state:outcome,...(outcome==='rejected'?{error:{code:'DAEMON_BUSY',message:'original task still active'},data:{stopped:false,version:controlledProbe.daemonVersion}}:{})};}
+   dispatched.push(input);return {operationId:input.operationId,state:'unknown'};
+  }
+ });
+ t.after(async()=>{manager.close();await new Promise(r=>harness.server.close(r));fs.rmSync(directory,{recursive:true,force:true});});
+ manager.options.reserveAutomaticUpgrade=()=>blocked===true?null:()=>{};
+ const created=await manager.call('machine.createSshDraft',{host:'127.0.0.1',port:harness.server.address().port,username:'fixture',authKind:'password'});
+ const c=manager.find(created);const daemonId='12345678-1234-4321-9234-123456789012';
+ Object.assign(c,{daemonId,machineId:'ssh-'+daemonId,trustedFingerprint:'controlled-key'});
+ c.identity={daemonId,machineId:c.machineId,connectionId:c.connectionId,uid:controlledProbe.uid,profileId:controlledProbe.profileId,installDirectory:controlledProbe.installPath,stateDirectory:controlledProbe.stateDirectory};
+ const input={operationId:'initial-reconnect-fixture',connectionId:c.connectionId};
+ const credentials=()=>manager.call('credential.provide',{connectionId:c.connectionId,secret:'synthetic',save:false});
+ await credentials();await assert.rejects(manager.connect(c,input,true),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});assert.equal(dispatched.length,0);
+ blocked='newer';await credentials();await assert.rejects(manager.call('machine.connectSsh',input),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});assert.equal(dispatched.length,0);
+ blocked=true;await credentials();await assert.rejects(manager.call('machine.connectSsh',input),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});assert.equal(dispatched.length,0);
+ blocked=false;await credentials();
+ assert.equal((await manager.call('machine.connectSsh',input)).stage,'maintaining');assert.equal(dispatched.length,1);
+ const [sent]=dispatched;assert.equal(sent.action,'replace');assert.equal(sent.confirmReplacement,true);assert.equal(sent.allowUnresolvedReceipts,false);
+ assert.equal(sent.daemonId,daemonId);assert.equal(sent.from.version,controlledProbe.daemonVersion);assert.equal(sent.target.version,controlledProbe.targetVersion);
+ assert.equal(JSON.parse(fs.readFileSync(manager.file)).lifecycleOperations.find(r=>r.operationId===sent.operationId).remoteLaunched,true);
+ await assert.rejects(manager.call('machine.connectSsh',{...input,operationId:'do-not-replay'}),{code:'DAEMON_MAINTENANCE'});
+ assert.equal((await manager.call('machine.operation',{operationId:sent.operationId})).state,'unknown');
+ outcome='rejected';
+ assert.equal((await manager.call('machine.operation',{operationId:sent.operationId})).error.code,'DAEMON_BUSY');
+ assert.deepEqual(queries,[sent.operationId,sent.operationId]);assert.equal(dispatched.length,1);
+ assert.equal(c.maintenance.operationId,sent.operationId);assert.equal(c.maintenance.state,'rejected');
+});

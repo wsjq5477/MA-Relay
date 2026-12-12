@@ -211,6 +211,12 @@ function connection() {
   };
   ssh = new SshManager({directory: options.directory, coordinatorId: options.coordinatorId,
     packageDirectory: options.packageDirectory, onMachine: register,
+    reserveAutomaticUpgrade(machineId){
+      if(!host||host.machineLocks.has(machineId)||read('pending.json',[]).some(row=>['pending','unknown'].includes(row.state)&&(!row.machineId||row.machineId===machineId))||graphJournal.pending().some(row=>(row.lane==='node'||row.lane==='machine'&&row.method!=='machine.reconnect')&&(!row.params?.machineId||row.params.machineId===machineId)))return null;
+      const machine=host.catalog.machines.find(row=>row.machineId===machineId);
+      if(!machine||host.catalog.instances.some(row=>row.machineId===machineId&&(host.nodeJobs.has(row.nodeId)||host.locks.has(require('./machine-router.cjs').workspaceKey(machine,row.workspace||'')))))return null;
+      host.machineLocks.add(machineId);return ()=>host.machineLocks.delete(machineId);
+    },
     onSnapshot:(machineId,snapshot)=>{const machine=host.machine(machineId);host.importSnapshot(machine,snapshot);host.cache.set(machineId,snapshot);host.retryAfter.delete(machineId);},
     onChange: (_state,meta) => { if (!host) return;
       const previous=structuredClone(host.catalog.machines);
@@ -346,7 +352,7 @@ async function call(input) {
       if(method==='machine.operation'){
         const receipt=await ssh.call(method,params);
         const result=connection().finalizeMachine(receipt);
-        if(result.state==='confirmed'&&result.data?.action==='reconnect')await ssh.resumeConnection(result.data.connectionId,result.data.revision);
+        if(result.state==='confirmed'&&result.data?.action==='reconnect')await ssh.resumeConnection(result.data.connectionId,result.data.revision,result.operationId);
         return result;
       }
       const c=ssh.find(params),machineId=c.machineId;
@@ -363,7 +369,7 @@ async function call(input) {
           if(!machine.online&&!(method==='machine.maintainDaemon'&&params.config?.action==='replace'))throw Object.assign(Error('先重新连接并核对原执行，再编辑或移除机器。'),{code:'MACHINE_OFFLINE'});
         }
         const receipt=await ssh.call(method,params);const result=connection().finalizeMachine(receipt);
-        if(result.data?.action==='reconnect')await ssh.resumeConnection(result.data.connectionId,result.data.revision);
+        if(result.data?.action==='reconnect')await ssh.resumeConnection(result.data.connectionId,result.data.revision,result.operationId);
         return result;
       }finally{if(machineId)connection().machineLocks.delete(machineId);}
     };

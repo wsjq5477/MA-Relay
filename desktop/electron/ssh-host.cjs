@@ -26,6 +26,16 @@ function daemonAvailable(result, action) {
   const data = result.data || {};
   return !(data.stopped === true && data.rolledBack !== true && result.state !== 'confirmed');
 }
+// Only compare versions in the shipped family, never treat an unknown tag
+// or a newer remote version as consent to downgrade.
+function olderDaemon(from,to) {
+  function parts(value) {
+    const m=typeof value==='string'&&/^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-alpha\.(\d{1,6})(?:\.workbench\.(\d{8})(?:\.(\d{1,6}))?)?)?$/.exec(value);
+    return m?[+m[1],+m[2],+m[3],m[4]===undefined?Infinity:+m[4],+(m[5]||0),+(m[6]||0)]:null;
+  }
+  const a=parts(from),b=parts(to);if(!a||!b)return false;
+  const i=a.findIndex((n,j)=>n!==b[j]);return i!==-1&&a[i]<b[i];
+}
 function safeFailure(error) {
   if (error?.code && typeof error.message === 'string' && (error.code.startsWith('SSH_') || error.code.startsWith('DAEMON_') || error.code.startsWith('DESKTOP_') || error.code.startsWith('CREDENTIAL_') || ['INVALID_INPUT', 'MACHINE_IDENTITY_CHANGED', 'PROTOCOL_MISMATCH', 'REMOTE_DIRECTORY_UNSAFE', 'INSTALL_PREVIEW_CHANGED', 'REQUEST_CONFLICT'].includes(error.code))) return error;
   return problem('SSH_CONNECTION_FAILED', 'SSH 连接失败，请检查地址、端口、用户认证及服务器网络。');
@@ -246,11 +256,15 @@ class SshManager {
   }
   host(machine) { const connection = this.find(machine); return this.hosts.get(connection.connectionId); }
   async start() {
-    for (const connection of this.connections.filter(row => row.machineId && !row.removed && row.autoReconnect !== false)) this.scheduleReconnect(connection, true);
+    for(const connection of this.connections.filter(row=>row.machineId&&!row.removed)){
+      const row=this.lifecycleOperations.find(r=>r.operationId===connection.maintenance?.operationId);
+      if(row?.automatic&&row.state==='unknown')this.watchAutomaticMaintenance(connection,row);
+      else if(connection.autoReconnect!==false&&connection.maintenance?.state!=='unknown')this.scheduleReconnect(connection,true);
+    }
   }
   async call(method, params = {}) {
     if(method==='machine.confirmMaintenanceNotRun')return this.confirmMaintenanceNotRun(params);
-    if(method==='machine.operation'){const row=this.lifecycleOperations.find(o=>o.operationId===params.operationId);if(row?.remoteInput&&row.state==='unknown')return this.queryMaintenance(row);return structuredClone(row?this.publicOperation(row):{operationId:params.operationId,state:'not_found'});}
+    if(method==='machine.operation'){const row=this.lifecycleOperations.find(o=>o.operationId===params.operationId);if(row?.remoteInput&&row.state==='unknown'){const c=this.find({connectionId:row.data.connectionId});return this.serial(c,'maintenance-query',()=>row.state==='unknown'?this.queryMaintenance(row):this.publicOperation(row));}return structuredClone(row?this.publicOperation(row):{operationId:params.operationId,state:'not_found'});}
     if(method==='machine.daemonPreview'){const c=this.find(params);if(this.jobs.has(c.connectionId))throw problem('MACHINE_BUSY','连接操作正在进行。');return this.serial(c,'preview',()=>this.maintenanceEntry(c));}
     if(lifecycleMethods.has(method)||['machine.disconnect','machine.reconnect'].includes(method)&&params.operationId)return this.lifecycle(method,params);
     if (!SSH_METHODS.has(method)) throw problem('METHOD', '不支持的 SSH 机器操作。');
@@ -276,9 +290,9 @@ class SshManager {
     if (method === 'machine.testSsh') return this.serial(connection, 'test', () => this.test(connection));
     if (method === 'machine.reconnect') {
       connection.autoReconnect = true;
-      return this.serial(connection, 'connect', () => this.connect(connection, { operationId: 'reconnect-' + randomUUID(), installIfNeeded: false }, true));
+      return this.serial(connection, 'connect', () => this.connect(connection, { operationId: 'reconnect-' + randomUUID(), installIfNeeded: false }, true, true));
     }
-    return this.serial(connection, 'connect', () => this.connect(connection, params));
+    return this.serial(connection, 'connect', () => this.connect(connection, params, false, true));
   }
   async lifecycle(method,params){
     operationId(params.operationId);
@@ -324,7 +338,7 @@ class SshManager {
     this.options.onChange?.(this.publicState(connection));
     return structuredClone(receipt);
   }
-  publicOperation(row){const {remoteInput,controller,...result}=row;return structuredClone(result);}
+  publicOperation(row){const {remoteInput,controller,automatic,...result}=row;return structuredClone(result);}
   async confirmMaintenanceNotRun(params){
     operationId(params.operationId);
     if(params.confirmNotRun!==true||typeof params.connectionId!=='string'||!params.connectionId)throw problem('INVALID_INPUT','必须明确确认并指定原连接和原操作。');
@@ -386,8 +400,11 @@ class SshManager {
     if(config.action==='replace'&&(config.confirmReplacement!==true||config.allowUnresolved===true||!c.daemonId))throw problem('SSH_REPLACEMENT_CONFIRMATION_REQUIRED','强制替换须明确确认并保留原后台身份，不能越过未确认操作。');
     // Strict boolean only: the unresolved-receipt override can never be implied.
     const allowUnresolvedReceipts=config.allowUnresolved===true;
-    return this.serial(c,'maintenance',async()=>{
-      const probe=await this.maintenanceEntry(c);
+    return this.serial(c,'maintenance',()=>this.runMaintenance(c,params,fingerprint,allowUnresolvedReceipts));
+  }
+  async runMaintenance(c,params,fingerprint,allowUnresolvedReceipts,automaticProbe){
+      const config=params.config;
+      const probe=automaticProbe||await this.maintenanceEntry(c);
       if(!!probe.replacementRequired!==(config.action==='replace'))throw problem('SSH_REPLACEMENT_CONFIRMATION_REQUIRED','未登记版本只能通过明确确认的强制替换更新；请重新检查维护摘要。');
       if(config.previewId!==probe.previewId||config.expectedVersion!==probe.daemonVersion)throw problem('INSTALL_PREVIEW_CHANGED','维护摘要已变化，请重新检查。');
       const targetVersion=['upgrade','replace'].includes(config.action)?probe.targetVersion:config.action==='rollback'?probe.rollbackVersion:undefined;
@@ -400,7 +417,7 @@ class SshManager {
       // still reads and authenticates each pinned manifest against that tree.
       const bundle=this.installer.bundle(),from=config.action==='replace'?{manifest:{version:probe.daemonVersion},digest:probe.manifestDigest}:this.installer.release(probe.daemonVersion,bundle),target=targetVersion?this.installer.release(targetVersion,bundle):null;
       const input={action:config.action,operationId:params.operationId,home:probe.home,installPath:probe.installPath,stateDirectory:probe.stateDirectory,ownerCoordinatorId:this.options.coordinatorId,profileId:probe.profileId,daemonId:c.daemonId,uid:probe.uid,allowUnresolvedReceipts,...(config.action==='replace'?{confirmReplacement:true}:{}),from:{version:from.manifest.version,digest:from.digest,manifest:from.manifest},target:target?{version:target.manifest.version,digest:target.digest,manifest:target.manifest}:null,controller:staged.release,releases:[staged.release,...(bundle.manifest.compatibleDaemons||[]).map(pin=>{const r=this.installer.release(pin.version,bundle);return {version:r.manifest.version,digest:r.digest,manifest:r.manifest};})]};
-      const row={operationId:params.operationId,state:'unknown',remoteLaunched:false,fingerprint,remoteInput:input,controller:staged.directory,data:{action:'maintainDaemon',remoteAction:config.action,machineId:c.machineId,connectionId:c.connectionId,revision:c.revision+1}};
+      const row={operationId:params.operationId,state:'unknown',remoteLaunched:false,fingerprint,...(automaticProbe?{automatic:true}:{}),remoteInput:input,controller:staged.directory,data:{action:'maintainDaemon',remoteAction:config.action,machineId:c.machineId,connectionId:c.connectionId,revision:c.revision+1}};
       // Progress is optional, but both catalogs and the original intent must be
       // durable before any maintenance input can reach the remote controller.
       try{
@@ -446,7 +463,6 @@ class SshManager {
         }
       }
       return this.publicOperation(row);
-    });
   }
   /** The original-ID query is the only recovery path for an unknown intent, so
    * a pre-transmission channel-open rejection gets one fresh-connection retry. */
@@ -495,11 +511,42 @@ class SshManager {
     }catch(error){if(row.state!=='unknown')return this.publicOperation(row);const failure=safeFailure(error);row.error={code:failure.code,message:error.details?.controllerMessage||failure.message,...(error.details?{details:error.details}:{})};c.maintenance={...c.maintenance,error:row.error};this.state(c,['SSH_AUTH_REQUIRED','SSH_AUTH_FAILED','CREDENTIAL_STORE_UNAVAILABLE'].includes(failure.code)?'needs_credentials':fatal.has(failure.code)?'blocked':'maintaining',failure);}
     return this.publicOperation(row);
   }
-  async resumeConnection(connectionId,expectedRevision){
-    const connection=this.find({connectionId});if(connection.revision!==expectedRevision||connection.removed||connection.stage==='online')return;
-    connection.autoReconnect=true;this.save();
-    // Observation recovery may retry. It never resends a task or control action.
-    this.scheduleReconnect(connection,true);
+  async resumeConnection(connectionId,expectedRevision,reconnectOperationId){
+    const connection=this.find({connectionId});if(connection.revision!==expectedRevision||connection.removed||connection.stage==='online'||this.jobs.has(connectionId)||connection.maintenance?.state==='unknown')return;
+    const approved=this.lifecycleOperations.some(row=>row.operationId===reconnectOperationId&&row.state==='confirmed'&&row.data?.action==='reconnect'&&row.data.connectionId===connectionId&&row.data.revision===expectedRevision);
+    connection.autoReconnect=true;delete connection.error;this.save();
+    // Only an approved original reconnect opens this one upgrade opportunity.
+    this.scheduleReconnect(connection,true,approved?reconnectOperationId:undefined);
+  }
+  async automaticUpgrade(c,requestId) {
+    const saved=c.identity;
+    if(!saved||!c.trustedFingerprint||!c.daemonId||c.machineId!=='ssh-'+c.daemonId||saved.daemonId!==c.daemonId||saved.machineId!==c.machineId||saved.connectionId!==c.connectionId||c.maintenance?.state==='unknown')return false;
+    const probe=await this.maintenanceEntry(c);
+    if(!olderDaemon(probe.daemonVersion,probe.targetVersion))return false;
+    if(saved.uid!==probe.uid||saved.profileId!==probe.profileId||saved.installDirectory!==probe.installPath||saved.stateDirectory!==probe.stateDirectory)throw problem('DAEMON_IDENTITY_CHANGED','远端后台归属或路径已变化，未启动自动升级。');
+    const id='auto-upgrade-'+digest({connectionId:c.connectionId,requestId}).slice(0,48);
+    const prior=this.lifecycleOperations.find(row=>row.operationId===id);
+    if(prior){if(prior.state==='unknown')this.watchAutomaticMaintenance(c,prior);return true;}
+    if(this.lifecycleOperations.length>=4096)throw problem('DAEMON_MAINTENANCE','维护收据已达上限，未启动自动升级。');
+    const config={action:probe.replacementRequired?'replace':'upgrade',previewId:probe.previewId,expectedVersion:probe.daemonVersion,targetVersion:probe.targetVersion,...(probe.replacementRequired?{confirmReplacement:true}:{})};
+    const params={operationId:id,connectionId:c.connectionId,expectedRevision:c.revision,config};
+    // The authenticated staged controller verifies live identity and work
+    // before it stops anything. No stream-local SSH forwarding is required.
+    const release=this.options.reserveAutomaticUpgrade?.(c.machineId);
+    if(!release)return false;
+    let receipt;
+    try{receipt=await this.runMaintenance(c,params,digest(params),false,probe);}finally{release();}
+    if(receipt.state==='unknown')this.watchAutomaticMaintenance(c,this.lifecycleOperations.find(row=>row.operationId===id));
+    return true;
+  }
+  watchAutomaticMaintenance(c,row,attempt=0) {
+    if(this.closed||c.removed||!row||row.state!=='unknown'||c.maintenance?.operationId!==row.operationId||attempt>=6)return;
+    const timer=setTimeout(()=>{
+      if(this.closed||c.removed||row.state!=='unknown'||c.maintenance?.operationId!==row.operationId)return;
+      void this.serial(c,'maintenance-query',()=>row.state==='unknown'?this.queryMaintenance(row):this.publicOperation(row))
+        .catch(()=>{}).finally(()=>this.watchAutomaticMaintenance(c,row,attempt+1));
+    },Math.min(8000,500*2**attempt));
+    timer.unref?.();
   }
   serial(connection, kind, operation) {
     const current = this.jobs.get(connection.connectionId);
@@ -594,15 +641,23 @@ class SshManager {
       this.state(connection, fatal.has(failure.code) ? 'blocked' : failure.code === 'SSH_AUTH_FAILED' ? 'needs_credentials' : 'disconnected', failure); throw failure;
     }
   }
-  async connect(connection, input, reconnect = false) {
+  async connect(connection, input, reconnect = false, allowAutomaticUpgrade = false) {
     if (connection.stage === 'online') return this.publicState(connection);
     if (typeof input.operationId !== 'string' || !input.operationId || input.operationId.length > 200) throw problem('INVALID_INPUT', '连接安装操作需要稳定的操作 ID。');
     const prior = this.operations[input.operationId];
     if (prior && prior.connectionId !== connection.connectionId) throw problem('REQUEST_CONFLICT', '此操作 ID 已用于另一条机器连接。');
     try {
+      if(connection.maintenance?.state==='unknown')return this.publicState(connection);
+      const tryUpgrade=allowAutomaticUpgrade&&this.options.reserveAutomaticUpgrade&&connection.identity&&connection.daemonId&&connection.trustedFingerprint&&typeof this.installer.maintenancePreview==='function';
       if (reconnect || !this.clients.get(connection.connectionId)?.ready || !connection.probe) {
-        const tested = await this.test(connection); if (tested.status !== 'ready') return tested;
+        try{
+          const tested=await this.test(connection);if(tested.status!=='ready')return tested;
+        }catch(error){
+          if(tryUpgrade&&versionRefusal(error.code)&&await this.automaticUpgrade(connection,input.operationId))return this.publicState(connection);
+          throw error;
+        }
       }
+      if(tryUpgrade&&connection.probe.reuseCompatible&&olderDaemon(connection.probe.daemonVersion,connection.probe.clientDaemonVersion)&&await this.automaticUpgrade(connection,input.operationId))return this.publicState(connection);
       const client = this.clients.get(connection.connectionId).client, probe = connection.probe;
       if (prior?.previewId && prior.previewId !== probe.previewId && prior.status !== 'confirmed') throw problem('INSTALL_PREVIEW_CHANGED', '原安装摘要已变化，请重新检测后确认。');
       if (probe.installNeeded && (!input.installIfNeeded || reconnect)) throw problem('SSH_INSTALL_CONFIRMATION_REQUIRED', '远端需要安装后台，请先查看安装摘要并点击“安装并连接”。');
@@ -685,8 +740,8 @@ class SshManager {
     if (connection.authKind === 'password' && !connection.credentialRef && !this.credentials.memory.has(connection.connectionId)) { this.state(connection, 'needs_credentials', problem('SSH_AUTH_REQUIRED', 'SSH 连接已断开，需要重新输入密码。已接收任务保留在远端。')); return; }
     this.state(connection, 'disconnected', error); this.scheduleReconnect(connection);
   }
-  scheduleReconnect(connection, immediately = false) {
-    if (this.closed || connection.removed || connection.autoReconnect === false || this.reconnectTimers.has(connection.connectionId)) return;
+  scheduleReconnect(connection, immediately = false, upgradeRequestId) {
+    if (this.closed || connection.removed || connection.autoReconnect === false || connection.maintenance?.state==='unknown' || this.reconnectTimers.has(connection.connectionId)) return;
     if(versionRefusal(connection.error?.code))return;
     if (connection.authKind === 'password' && !connection.credentialRef&&!this.clients.get(connection.connectionId)?.ready) { this.state(connection, 'needs_credentials', problem('SSH_AUTH_REQUIRED', '请输入 SSH 密码以恢复原机器连接。')); return; }
     connection.reconnectCount = immediately ? 0 : (connection.reconnectCount || 0) + 1;
@@ -694,7 +749,7 @@ class SshManager {
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(connection.connectionId); if (this.closed || connection.removed || connection.autoReconnect === false) return;
       this.state(connection, 'reconnecting');
-      void this.serial(connection, 'connect', () => this.connect(connection, { operationId: 'reconnect-' + randomUUID(), installIfNeeded: false }, true)).then(result => { if (result.status === 'online') connection.reconnectCount = 0; }).catch(error => { if (!fatal.has(error.code) && !versionRefusal(error.code) && !['SSH_AUTH_REQUIRED', 'SSH_AUTH_FAILED'].includes(error.code)) this.scheduleReconnect(connection); });
+      void this.serial(connection, 'connect', () => this.connect(connection, { operationId: 'reconnect-' + (upgradeRequestId?digest(upgradeRequestId).slice(0,48):randomUUID()), installIfNeeded: false }, true, !!upgradeRequestId)).then(result => { if (result.status === 'online') connection.reconnectCount = 0; }).catch(error => { if (!fatal.has(error.code) && !versionRefusal(error.code) && !['SSH_AUTH_REQUIRED', 'SSH_AUTH_FAILED'].includes(error.code)) this.scheduleReconnect(connection); });
     }, delay); timer.unref?.(); this.reconnectTimers.set(connection.connectionId, timer);
   }
   manualDisconnect(connection) {

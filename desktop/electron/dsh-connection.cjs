@@ -106,13 +106,20 @@ async function discover(options = {}, {automaticNext = false} = {}) {
         result.push({adapter:'dsh-desktop', name:'DSH Desktop', executable, version:pkg.version, healthy:false, errorCode:'DSH_CONNECTION_REQUIRED', error:'已安装 DSH Desktop；请在机器与 Agent 的 DSH Desktop 行点击“配置”，保存服务地址和连接 token，再重新扫描。'}); break;
       } catch { /* Other native installation layouts require explicit connection. */ }
     }
-    if (!automaticNext && !result.some(row => row.adapter === 'dsh-desktop')) {
-      try {
-        const profile = require('./dsh-desktop-config.cjs').nextDesktopProfile(options.home || os.homedir(), env);
-        if (profile) result.push({adapter:'dsh-desktop', name:'DSH NEXT', executable:profile, healthy:false, errorCode:'DSH_NEXT_INSTALLATION',
-          error:'已发现 DSH NEXT 的数据，未找到原生程序。请确认 DSH NEXT 已安装后重新扫描。'});
-      } catch { /* An unverified Profile is not evidence of a usable Desktop installation. */ }
-    }
+  }
+  if ((options.platform || process.platform) === 'win32' && !automaticNext
+    && !configured.some(row => row.adapter === 'dsh-desktop' && !row.enabled)) {
+    try {
+      const profile = require('./dsh-desktop-config.cjs').nextDesktopProfile(options.home || os.homedir(), env);
+      if (profile) {
+        const {acpUnavailable} = require('./dsh-next-runtime.cjs');
+        result.push(
+          {adapter:'dsh-next', name:'DSH NEXT', executable:profile, healthy:false, executionSupported:false, errorCode:'DSH_NEXT_INSTALLATION',
+            error:'已发现 DSH NEXT 的数据，原生执行入口不可用。请核对 DSH NEXT 安装后重新扫描。'},
+          {adapter:'dsh-acp', name:'DSH ACP', executable:profile, ...acpUnavailable},
+        );
+      }
+    } catch { /* Only verified profiles provide installation hints. */ }
   }
   return result;
 }

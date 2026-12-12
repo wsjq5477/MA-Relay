@@ -253,38 +253,105 @@ test('an initialized DSH NEXT profile is discoverable outside regular app instal
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'ab-next-profile-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const roaming=path.join(home,'roaming'),state=path.join(roaming,'DSH NEXT','home'),data=path.join(home,'custom-next');
   const profile=path.join(data,'profiles','desktop');
+  const options={home,platform:'win32',environment:{Path:'',APPDATA:roaming,LOCALAPPDATA:path.join(home,'local')},candidates:{claude:[],codex:[],opencode:[],hermes:[],pi:[],dsh:[]}};
+  assert.deepEqual(await scanTools(options),[]);
   fs.mkdirSync(state,{recursive:true});fs.mkdirSync(profile,{recursive:true});
   fs.writeFileSync(path.join(state,'desktop-next-location.json'),JSON.stringify({home:data}));
   fs.writeFileSync(path.join(profile,'package.json'),JSON.stringify({dsh:{profile:{bundles:['@deepseek-ai/dsh-web-app']}}}));
-  const options={home,platform:'win32',environment:{Path:'',APPDATA:roaming,LOCALAPPDATA:path.join(home,'local')},candidates:{claude:[],codex:[],opencode:[],hermes:[],pi:[],dsh:[]}};
-  const [item]=await scanTools(options);
-  assert.equal(item.adapter,'dsh-desktop');assert.equal(item.name,'DSH NEXT');
-  assert.equal(item.errorCode,'DSH_NEXT_INSTALLATION');assert.equal(item.healthy,false);
-  assert.equal(item.executable,path.join(profile,'cordis.patch.yml'));
+  const items=await scanTools(options);
+  assert.deepEqual(items.map(({adapter,name,healthy,executionSupported,errorCode}) =>
+    [adapter,name,healthy,executionSupported,errorCode]), [
+    ['dsh-acp','DSH ACP',false,false,'DSH_ACP_UNAVAILABLE'],
+    ['dsh-next','DSH NEXT',false,false,'DSH_NEXT_INSTALLATION'],
+  ]);
+  assert(items.every(item=>item.executable===path.join(profile,'cordis.patch.yml')));
   await configure({home},{adapter:'dsh-desktop',url:'http://127.0.0.1:12345/',token:'synthetic-token',enabled:false});
   assert.deepEqual(await scanTools(options),[]);
 });
 
-test('installed DSH NEXT exposes native execution without a service or CLI on PATH', async t => {
+test('installed DSH NEXT and DSH ACP are verified separately without launching', async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-next-install-'));
   t.after(() => fs.rmSync(home, {recursive:true, force:true}));
   const app = path.join(home, 'custom', 'DSH NEXT');
   const executable = path.join(app, 'DSH NEXT.exe');
   fs.mkdirSync(path.join(app, 'resources'), {recursive:true});
   fs.writeFileSync(executable, 'discovery must not start this executable');
-  const manifest = Buffer.from(JSON.stringify({name:'dsh-desktop-next', version:'2.0.23-next'}));
-  const header = Buffer.from(JSON.stringify({files:{'package.json':{size:manifest.length, offset:'0'}, lib:{files:{'desktop-cli.js':{size:1, offset:String(manifest.length)}}}}}));
-  const prefix = Buffer.alloc(16), padding = Buffer.alloc((4 - header.length % 4) % 4);
-  prefix.writeUInt32LE(4, 0);
-  prefix.writeUInt32LE(8 + header.length + padding.length, 4);
-  prefix.writeUInt32LE(4 + header.length + padding.length, 8);
-  prefix.writeUInt32LE(header.length, 12);
   const archive = path.join(app, 'resources', 'app.asar');
-  fs.writeFileSync(archive, Buffer.concat([prefix, header, padding, manifest, Buffer.from(' ')]));
+  const acp = JSON.stringify({name:'@deepseek-ai/dsh-acp', version:'2.0.23'});
+  const acpApp = JSON.stringify({name:'@deepseek-ai/dsh-acp-app', version:'2.0.23'});
+  function writeArchive(appManifest = acpApp, acpManifest = acp, entry = ' ') {
+    const payload = [];
+    let offset = 0;
+    const pack = value => {
+      if (typeof value !== 'string') return value;
+      const bytes = Buffer.from(value);
+      const file = {size:bytes.length, offset:String(offset)};
+      offset += bytes.length;
+      payload.push(bytes);
+      return file;
+    };
+    const packageFiles = value => value === null ? {} : {'package.json':pack(value)};
+    const files = {
+      ...packageFiles(JSON.stringify({name:'dsh-desktop-next', version:'2.0.23-next'})),
+      lib:{files:{'desktop-cli.js':pack(entry)}},
+      node_modules:{files:{'@deepseek-ai':{files:{
+        'dsh-acp':{files:packageFiles(acpManifest)},
+        'dsh-acp-app':{files:packageFiles(appManifest)},
+      }}}},
+    };
+    const header = Buffer.from(JSON.stringify({files}));
+    const prefix = Buffer.alloc(16), padding = Buffer.alloc((4 - header.length % 4) % 4);
+    prefix.writeUInt32LE(4, 0);
+    prefix.writeUInt32LE(8 + header.length + padding.length, 4);
+    prefix.writeUInt32LE(4 + header.length + padding.length, 8);
+    prefix.writeUInt32LE(header.length, 12);
+    fs.writeFileSync(archive, Buffer.concat([prefix, header, padding, ...payload]));
+  }
   const options = {home, platform:'win32', environment:{Path:'', APPDATA:path.join(home, 'roaming'), LOCALAPPDATA:path.join(home, 'local')}, candidates:{claude:[], codex:[], opencode:[], hermes:[], pi:[], dsh:[], 'dsh-next':[executable]}};
-  assert.deepEqual(await scanTools(options), [{adapter:'dsh-next', name:'DSH NEXT', version:'2.0.23-next', executable:fs.realpathSync(executable), healthy:true}]);
   const {launch} = require('../electron/dsh-next-runtime.cjs');
-  assert.deepEqual(launch(executable, ['--profile', 'headless'], home, {}).args, [path.join(archive, 'lib', 'desktop-cli.js'), '--profile', 'headless']);
+  const next = {adapter:'dsh-next', name:'DSH NEXT', version:'2.0.23-next', executable:fs.realpathSync(executable), healthy:true};
+  const acpRow = {...next, adapter:'dsh-acp', name:'DSH ACP'};
+  const unavailable = {...acpRow, healthy:false, executionSupported:false, errorCode:'DSH_ACP_UNAVAILABLE',
+    error:'无法验证 DSH ACP 的原生组件，请核对 DSH NEXT 安装后重新扫描。'};
+  const unavailableNext = {...next, healthy:false, executionSupported:false, errorCode:'DSH_NEXT_INSTALLATION',
+    error:'无法验证 DSH NEXT 的原生执行入口，请核对安装后重新扫描。'};
+  const headlessArgs = ['--profile', 'headless'], acpArgs = ['--profile', 'acp'];
+  const entry = path.join(path.dirname(next.executable), 'resources', 'app.asar', 'lib', 'desktop-cli.js');
+
+  writeArchive();
+  assert.deepEqual(await scanTools(options), [acpRow, next]);
+  assert.deepEqual(launch(executable, headlessArgs, home, {}).args, [entry, ...headlessArgs]);
+  assert.deepEqual(launch(executable, acpArgs, home, {}).args, [entry, ...acpArgs]);
+
+  const unpacked = {unpacked:true, size:Buffer.byteLength(acpApp)};
+  for (const [appManifest, acpManifest] of [
+    [null, acp], [unpacked, acp], [acp, acp], [acpApp, acpApp], ['{', acp],
+    [{link:'node_modules/@deepseek-ai/dsh-acp/package.json'}, acp],
+  ]) {
+    writeArchive(appManifest, acpManifest);
+    assert.deepEqual(await scanTools(options), [unavailable, next]);
+    assert.throws(() => launch(executable, acpArgs, home, {}), {code:'TOOL_LAUNCHER'});
+  }
+
+  writeArchive(unpacked);
+  const folder = path.join(archive + '.unpacked', 'node_modules', '@deepseek-ai', 'dsh-acp-app');
+  fs.mkdirSync(folder, {recursive:true});
+  fs.writeFileSync(path.join(folder, 'package.json'), acpApp);
+  assert.deepEqual(await scanTools(options), [acpRow, next]);
+  assert.deepEqual(launch(executable, acpArgs, home, {}).args, [entry, ...acpArgs]);
+  fs.renameSync(folder, folder + '-alias');
+  fs.symlinkSync(folder + '-alias', folder, 'junction');
+  assert.deepEqual(await scanTools(options), [unavailable, next]);
+  assert.throws(() => launch(executable, acpArgs, home, {}), {code:'TOOL_LAUNCHER'});
+
+  writeArchive(acpApp, acp, {unpacked:true, size:1});
+  assert.deepEqual(await scanTools(options), [unavailable, unavailableNext]);
+  assert.throws(() => launch(executable, headlessArgs, home, {}), {code:'TOOL_LAUNCHER'});
+  const physicalEntry = path.join(archive + '.unpacked', 'lib', 'desktop-cli.js');
+  fs.mkdirSync(path.dirname(physicalEntry), {recursive:true});
+  fs.writeFileSync(physicalEntry, ' ');
+  assert.deepEqual(await scanTools(options), [acpRow, next]);
+  assert.deepEqual(launch(executable, acpArgs, home, {}).args, [entry, ...acpArgs]);
   assert.deepEqual(status(options).items, []);
 });
 
