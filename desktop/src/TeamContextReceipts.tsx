@@ -15,6 +15,35 @@ export default function TeamContextReceipts({ runId }: { runId: string }) {
   return <RunContextReceipts key={runId} runId={runId} />;
 }
 
+function TraceReceipts({ receiver, receipts }: { receiver: string; receipts: readonly ContextReceipt[] }) {
+  const [active, setActive] = useState(0);
+  return <ul>{receipts.map((receipt, index) => {
+    const status = (receipt.stage === 'acknowledged' ? '已接收确认' : '待接收确认')
+      + (receipt.recipientAuthorized ? '' : ' · 授权已移除');
+    return <li key={receipt.transferId} tabIndex={index === active ? 0 : -1}
+      aria-label={`${receiver}，第 ${index + 1} 条，共 ${receipts.length} 条，${status}`}
+      aria-keyshortcuts="ArrowUp ArrowDown Home End"
+      onFocus={() => setActive(index)}
+      onKeyDown={event => {
+        const item = event.currentTarget;
+        if (event.target !== item || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        let target: Element | null | undefined;
+        switch (event.key) {
+          case 'ArrowUp': target = item.previousElementSibling; break;
+          case 'ArrowDown': target = item.nextElementSibling; break;
+          case 'Home': target = item.parentElement?.firstElementChild; break;
+          case 'End': target = item.parentElement?.lastElementChild; break;
+          default: return;
+        }
+        event.preventDefault();
+        if (target instanceof HTMLLIElement) target.focus();
+      }}>
+      <code style={{ overflowWrap: 'anywhere' }}>{receipt.transferId}</code>
+      {' · '}{status}
+    </li>;
+  })}</ul>;
+}
+
 function RunContextReceipts({ runId }: { runId: string }) {
   const [items, setItems] = useState<ContextReceipt[] | null>(null), [next, setNext] = useState<string | null>(null);
   const [coverage, setCoverage] = useState<keyof typeof exactLookupMiss | null>(null);
@@ -168,6 +197,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
         <button className="btn small" onClick={() => setTraceTransferId(null)}>返回传递明细</button>
         <p>原包摘要：<code style={{ overflowWrap: 'anywhere' }}>{trace.packetId}</code></p>
         <p>当前工作已核对页中有 {scopedItems.length} 条传递匹配此原包。其他接收方的发送与接收、跨机器传递及业务完成情况无法由此判断。</p>
+        <p className="team-meta">Tab 切换接收方，↑ / ↓ 在同一接收方的记录间移动，Home / End 跳至首条或末条。</p>
       </> : <p>当前工作已读取并核对 {items.length} 条传递，{acknowledged} 条有接收确认。明细筛选期间，汇总仍覆盖这些记录。仅统计已核对的页，不代表业务验收。</p>}
       {coverage === 'more' && <p>还有后续传递记录未核对。</p>}
       {coverage === 'complete' && <p>已核对至列表末页。</p>}
@@ -179,15 +209,14 @@ function RunContextReceipts({ runId }: { runId: string }) {
       </label>}
       {!trace && pendingReceiversOnly && acknowledged === items.length
         ? <p>已核对的记录中没有待接收确认的传递。</p>
-        : <ul>{receivers.map(([id,row], i) =>
-          (trace || !pendingReceiversOnly || row.acknowledged < row.receipts.length) && <li key={id}>
-            <strong>{row.name || '未命名接收方'}{(repeatedNames.get(row.name) ?? 0) > 1 ? '（同名项 '+(i+1)+'）' : ''}</strong>
-            {trace ? <ul>{row.receipts.map(receipt => <li key={receipt.transferId}>
-              <code style={{ overflowWrap: 'anywhere' }}>{receipt.transferId}</code>
-              {' · '}{receipt.stage === 'acknowledged' ? '已接收确认' : '待接收确认'}
-              {!receipt.recipientAuthorized && ' · 授权已移除'}
-            </li>)}</ul> : <>{"："}{row.acknowledged} / {row.receipts.length}</>}
-          </li>)}</ul>}
+        : <ul>{receivers.map(([id, row], i) => {
+          const name = (row.name || '未命名接收方') +
+            ((repeatedNames.get(row.name) ?? 0) > 1 ? `（同名项 ${i + 1}）` : '');
+          return (trace || !pendingReceiversOnly || row.acknowledged < row.receipts.length) && <li key={id}>
+            <strong>{name}</strong>
+            {trace ? <TraceReceipts receiver={name} receipts={row.receipts} /> : <>{"："}{row.acknowledged} / {row.receipts.length}</>}
+          </li>;
+        })}</ul>}
     </section>}
     {items !== null && !trace && <p role="status">
       本次已复核 {reviewed.size} / {items.length} 条已核对记录。{coverage !== 'complete' && '后续页尚未核对，复核范围不完整。'}

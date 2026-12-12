@@ -491,6 +491,24 @@ async function checkConversationTurnFinder(browser,url){
   await expect(result.first()).toBeFocused();
   await expect(input).toHaveValue("同一条关键词");
   assert.ok(reads.some(([machineId,conversationId])=>machineId===b.machineId&&conversationId===id));
+  const expectEscapeToInput=async(turn,field,value)=>{
+   await page.clock.pauseAt(await page.evaluate(()=>Date.now())+1_000);
+   const before=reads.slice();
+   await expect(turn).toBeFocused();
+   await page.keyboard.press("Escape");
+   await expect(field).toBeFocused();
+   await expect(field).toHaveValue(value);
+   assert.deepEqual(reads,before);
+   await page.clock.resume();
+  };
+  await page.keyboard.press("Enter");
+  await expect(turns.first()).toBeFocused();
+  second.items[0]={...second.items[0],message:"乙侧更新"};
+  await expect.poll(async()=>{
+   await page.clock.fastForward(5_000);
+   return result.allTextContents();
+  },{timeout:10_000}).toEqual(["第 2 轮 · 记录 2 · 问题"]);
+  await expectEscapeToInput(turns.first(),input,"同一条关键词");
   await list.getByRole("button",{name:/丙的原会话/}).press("Enter");
   await expect(turns).toHaveCount(1);
   await finder.locator("summary").press("Enter");
@@ -602,7 +620,7 @@ async function checkConversationTurnFinder(browser,url){
    await page.clock.fastForward(5_000);
    return neighborButtons.allTextContents();
   },{timeout:10_000}).toEqual(["定位第 10 轮（较低编号）","定位第 32 轮（较高编号）"]);
-  await page.keyboard.press("Escape");
+  await expectEscapeToInput(turns.filter({hasText:"回执：turn-finder-a / 3"}),ordinal,"30");
   await expect(neighbors.locator("button:focus")).toHaveCount(0);
   assert.deepEqual(unplanned,[]);
   assert.deepEqual(errors,[]);

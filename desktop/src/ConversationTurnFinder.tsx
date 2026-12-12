@@ -149,6 +149,7 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
   rememberLocation: boolean;
 }) {
   const listId = useId();
+  const searchInput = useRef<HTMLInputElement>(null);
   const [input, setInput] = useState("");
   const [scope, setScope] = useState<TurnSearchScope>("both");
   const [hitFilter, setHitFilter] = useState<TurnHitType | "all">("all");
@@ -177,9 +178,12 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
       if (!jump?.turn || event.target !== jump.turn || event.key !== "Escape" || event.defaultPrevented ||
           event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
       returnPoint.current = null;
-      if (!jump.button.isConnected || !jump.button.closest("details")?.open) return;
+      if (jump.turn.dataset.turnRecord !== jump.recordId) return;
+      const target = jump.button.isConnected && !jump.button.disabled
+        ? jump.button : searchInput.current;
+      if (!target?.isConnected || !target.closest("details")?.open) return;
       event.preventDefault();
-      jump.button.focus();
+      target.focus();
     };
     document.addEventListener("focusin", trackFocus);
     document.addEventListener("keydown", returnToResult);
@@ -392,6 +396,7 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
     {!byTurn && <>
       <label htmlFor={listId}>搜索当前会话文字</label>
       <input id={listId} type="search" maxLength={120} value={input} aria-describedby={listId + "-scope"}
+        ref={searchInput}
         onChange={event => {
           setInput(event.currentTarget.value);
           if (!event.currentTarget.value.trim()) setHitFilter("all");
@@ -450,6 +455,7 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
     {byTurn && <>
       <label htmlFor={listId + "-turn"}>轮次编号</label>
       <input id={listId + "-turn"} type="text" inputMode="numeric" value={turnInput} aria-describedby={listId + "-scope"}
+        ref={searchInput}
         onChange={event => {
           setTurnInput(event.currentTarget.value);
           resetSearch();

@@ -267,7 +267,21 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(traceReceivers).toHaveCount(2);
   await expect(traceReceivers.nth(0).getByRole("listitem")).toHaveText(["x1 · 已接收确认","x3 · 已接收确认"]);
   await expect(trace.getByText("x4",{exact:true})).toHaveCount(0);
-  await trace.getByRole("button",{name:"返回传递明细",exact:true}).press("Enter");
+  const back=trace.getByRole("button",{name:"返回传递明细",exact:true});
+  const traced=name=>trace.getByRole("listitem",{name,exact:true});
+  const first=traced("同名成员（同名项 1），第 1 条，共 2 条，已接收确认");
+  const last=traced("同名成员（同名项 1），第 2 条，共 2 条，已接收确认");
+  const peer=traced("同名成员（同名项 2），第 1 条，共 1 条，待接收确认 · 授权已移除");
+  for(const [key,destination] of [
+   ["Tab",back],["Tab",first],["ArrowUp",first],["ArrowDown",last],
+   ["ArrowDown",last],["Shift+ArrowUp",last],["Home",first],["End",last],
+   ["Tab",peer],["ArrowUp",peer],["Shift+Tab",last],["ArrowUp",first],
+   ["Tab",peer],["Shift+Tab",first],["Shift+Tab",back],
+  ]){
+   await page.keyboard.press(key);
+   await expect(destination).toBeFocused();
+  }
+  await page.keyboard.press("Enter");
   await expect(trace).toHaveCount(0);
   await expect(openTrace).toBeFocused();
   await expect(filtered).toContainText("显示 1 / 4 条已核对记录");

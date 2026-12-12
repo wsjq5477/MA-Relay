@@ -16,7 +16,7 @@ async function checkAuditComparison(browser, url) {
   const other = row(a.machineId,"another-task","succeeded",{updatedAt:"2031-01-11T00:00:00.250Z"});
   const repeated = row(a.machineId,"ambiguous-task","succeeded");
   const errors=[], unexpected=[];
-  let change=false, snapshotReads=0;
+  let change=false, snapshotReads=0, rpcCalls=0;
   let currentOther=[other];
   let includeSecond=true;
   try {
@@ -26,6 +26,7 @@ async function checkAuditComparison(browser, url) {
       if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
       if(u.pathname!=="/rpc")return route.continue();
       const {method,params={}}=request.postDataJSON();
+      rpcCalls++;
       let result;
       if(method==="preview.preferences")result={directory:"E:/Synthetic-Audit-Comparison",platform:"win32",theme:"dark",distribution:""};
       if(method==="snapshot"){
@@ -57,6 +58,10 @@ async function checkAuditComparison(browser, url) {
         },
       });
     });
+    // Pause before navigation, before the application schedules polling.
+    const now=Date.now();
+    await page.clock.install({time:new Date(now-60_000)});
+    await page.clock.pauseAt(new Date(now));
     await page.goto(url);
     await page.locator(".sidebar").getByRole("button",{name:"执行审计",exact:true}).press("Enter");
     const audit=page.locator(".execution-audit");
@@ -66,6 +71,8 @@ async function checkAuditComparison(browser, url) {
     await expect(list.getByRole("button")).toHaveCount(6);
     await control.press("Enter");
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("0/2");
+    const locate=panel.getByRole("button",{name:/^定位记录 [AB]$/});
+    await expect(locate).toHaveCount(0);
     const choose=(machineId,id)=>list.getByRole("button",{name:"选入对比："+machineId+" / "+id,exact:true});
     await expect(choose(a.machineId,"ambiguous-task")).toHaveCount(0);
     await expect(list.getByRole("button",{name:/选入对比：.*no-source/})).toHaveCount(0);
@@ -92,8 +99,22 @@ async function checkAuditComparison(browser, url) {
     await filters.getByRole("button",{name:"全部",exact:true}).press("Enter");
     await expect(choose(a.machineId,"another-task")).toBeDisabled();
     const copy=panel.getByRole("button",{name:"复制对比收据",exact:true});
-    await expect(copy).toBeDisabled();
-    await expect(copy).toHaveAccessibleDescription("记录 B 为历史快照，无法生成当前收据");
+    const focusBlocked=async (slot,reason)=>{
+      const target=panel.getByRole("group",{name:"记录 "+slot,exact:true});
+      await expect(copy).toBeDisabled();
+      await expect(copy).toHaveAccessibleDescription(reason);
+      await expect(locate).toHaveAccessibleName("定位记录 "+slot);
+      const before=rpcCalls;
+      assert.equal(snapshotReads,1);
+      await locate.press("Enter");
+      await page.clock.runFor(32);
+      await expect(target).toBeFocused();
+      await expect(target).toHaveAccessibleDescription(reason);
+      await expect(target.getByRole("button",{name:"移除记录 "+slot,exact:true})).toHaveCount(1);
+      assert.equal(snapshotReads,1);
+      assert.equal(rpcCalls,before);
+    };
+    await focusBlocked("B","记录 B 为历史快照，无法生成当前收据");
     await choose(b.machineId,"equal-task").press("Enter");
     await choose(a.machineId,"another-task").press("Enter");
     const summaryLine=async (field,result)=>{
@@ -136,6 +157,14 @@ async function checkAuditComparison(browser, url) {
     await expect(delta).toHaveText("记录更新时间差（UTC）：B 晚于 A 500 毫秒");
     assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     await expect(copy).toBeEnabled();
+    await expect(locate).toHaveCount(0);
+    await search.fill(other.requestId);
+    await expect(search).toBeFocused();
+    await focusBlocked("A","记录 A 不在当前筛选结果中");
+    await expect(search).toHaveValue(other.requestId);
+    await search.clear();
+    await expect(copy).toBeEnabled();
+    await page.clock.resume();
     await copy.press("Enter");
     await copy.press("Enter");
     assert.deepEqual(await page.evaluate(()=>window.auditComparisonCopies),[receiptText,receiptText]);

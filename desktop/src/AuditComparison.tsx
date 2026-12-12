@@ -411,6 +411,8 @@ function observedUpdateDelta(deltaMs: number | null) {
   return `B ${deltaMs > 0 ? "晚于" : "早于"} A ${Math.abs(deltaMs)} 毫秒`;
 }
 
+const recordLabel = (slot: Slot) => slot === 0 ? "记录 A" : "记录 B";
+
 function comparisonUnavailableText(unavailable?: ComparisonUnavailable) {
   if (!unavailable) return "核对当前范围内的两条当前记录后可复制。";
   if (!("slot" in unavailable)) {
@@ -420,7 +422,7 @@ function comparisonUnavailableText(unavailable?: ComparisonUnavailable) {
       case "selection-incomplete": return "请选择两条不同的原任务";
     }
   }
-  const record = `记录 ${unavailable.slot === 0 ? "A" : "B"}`;
+  const record = recordLabel(unavailable.slot);
   switch (unavailable.reason) {
     case "changed": return `${record} 已变化，请移除后重新选择`;
     case "historical": return `${record} 为历史快照，无法生成当前收据`;
@@ -438,6 +440,8 @@ export function AuditComparisonPanel({ selected, clear, receipt, unavailable }: 
   receipt: ComparisonReceipt | null;
 }) {
   const reasonId = useId();
+  const blockedRecord = useRef<HTMLDivElement>(null);
+  const blockedSlot = !receipt && unavailable && "slot" in unavailable ? unavailable.slot : undefined;
 
   if (unavailable?.reason === "inactive") return null;
 
@@ -451,12 +455,19 @@ export function AuditComparisonPanel({ selected, clear, receipt, unavailable }: 
         {selected.length > 0 && <button type="button" className="text-btn" onClick={() => clear()}>清空对比</button>}
       </div>
       {selected.map(({ slot, verification, coverage }) => (
-        <div key={slot}>
+        <div
+          key={slot}
+          role="group"
+          aria-label={recordLabel(slot)}
+          aria-describedby={slot === blockedSlot ? reasonId : undefined}
+          ref={slot === blockedSlot ? blockedRecord : null}
+          tabIndex={-1}
+        >
           {coverage && <p role="status">{coverage}</p>}
           {verification !== "verified" && (
-            <p role="status">记录 {slot === 0 ? "A" : "B"}：{verification === "changed" ? "记录已变化" : "暂无法核对"}</p>
+            <p role="status">{recordLabel(slot)}：{verification === "changed" ? "记录已变化" : "暂无法核对"}</p>
           )}
-          <button type="button" className="text-btn" onClick={() => clear(slot)}>移除记录 {slot === 0 ? "A" : "B"}</button>
+          <button type="button" className="text-btn" onClick={() => clear(slot)}>移除{recordLabel(slot)}</button>
         </div>
       ))}
       {a && b && (
@@ -476,6 +487,11 @@ export function AuditComparisonPanel({ selected, clear, receipt, unavailable }: 
       <div id={reasonId} role="status" style={{ overflowWrap: "anywhere" }}>
         {receipt ? null : comparisonUnavailableText(unavailable)}
       </div>
+      {blockedSlot !== undefined && (
+        <button type="button" className="text-btn" aria-describedby={reasonId} onClick={() => blockedRecord.current?.focus()}>
+          定位{recordLabel(blockedSlot)}
+        </button>
+      )}
     </section>
   );
 }
