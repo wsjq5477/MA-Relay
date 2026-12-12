@@ -201,6 +201,11 @@ async function checkDshRefresh(browser, previewOrigin) {
     const review = section.getByRole("region", { name: "原会话交接审阅", exact: true });
     const checklist = review.getByRole("textbox", { name: "交接清单文本", exact: true });
     const nextChoice = review.getByRole("button", { name: /^前往「/ });
+    const comparison = review.getByRole("region", { name: "清单基线比较", exact: true });
+    const pinBaseline = comparison.getByRole("button", { name: "固定当前清单为基线", exact: true });
+    const replaceBaseline = comparison.getByRole("button", { name: "用当前清单替换基线", exact: true });
+    const changes = comparison.getByRole("listitem");
+    const noChanges = comparison.getByText("操作员标记与基线相同。", { exact: true });
     const agreement = "操作员标记一致";
     const mismatch = "操作员标记不匹配";
     const unresolved = "待核实";
@@ -341,8 +346,24 @@ async function checkDshRefresh(browser, previewOrigin) {
       "未选择", "待核实", "不同任务", "待核实", "其他会话有返回",
     ], reviewedRecord);
     await expect(checklist).toHaveValue(checklistText(mixedReadback, [unsupplied, unresolved, mismatch, mismatch], unresolved));
+    await expect(pinBaseline).toBeVisible();
+    await expect(noChanges).toHaveCount(0);
+    await pinBaseline.click();
+    await expect(noChanges).toBeVisible();
     await readbackChoice("DSH 配置档").selectOption("checked");
     await expect(nextChoice).toHaveAccessibleName("前往「进程分离独立核对」");
+    await readbackChoice("DSH 安装").selectOption("checked");
+    await readbackChoice("进程分离独立核对").selectOption("no");
+    await readbackChoice("是否观察到重复派发").selectOption("no");
+    await expect(changes).toHaveText([
+      "DSH 安装：操作员标记不匹配 → 操作员标记一致",
+      "DSH 配置档：待核实 → 操作员标记一致",
+      "进程分离独立核对：未提供 → 操作员标记不匹配",
+      "是否观察到重复派发：待核实 → 未观察到",
+    ]);
+    await replaceBaseline.click();
+    await expect(noChanges).toBeVisible();
+    await expect(changes).toHaveCount(0);
 
     await refreshTo(3);
     await expect(liveStatus).toHaveText("正在读取连接状态…");
@@ -362,7 +383,10 @@ async function checkDshRefresh(browser, previewOrigin) {
 
     await openReview();
     await expect(checklist).toHaveValue(checklistText());
+    await expect(pinBaseline).toBeVisible();
+    await expect(noChanges).toHaveCount(0);
     await selectReconnect(fullReconnect, fullLabels);
+    await pinBaseline.click();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     const alternate = targets.find(target => target.nodeId !== expectedParams.nodeId);
@@ -374,6 +398,8 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expectConfirmed(enabledRow, disable);
     await openReview();
     await expect(checklist).toHaveValue(checklistText());
+    await expect(pinBaseline).toBeVisible();
+    await expect(noChanges).toHaveCount(0);
     assert.deepEqual(seen.slice(4), [{ method: "dsh.status", params: expectedParams }]);
   } finally {
     releaseRefresh();

@@ -42,6 +42,9 @@ const reviewLabels={
  agreement:'操作员标记一致',
 } as const;
 type ReviewState=keyof typeof reviewLabels;
+const comparisonLabels={...reviewLabels,observed:repeatDispatch[1],notObserved:repeatDispatch[2]} as const;
+type ComparisonState=keyof typeof comparisonLabels;
+const repeatReviewStates={'':'unsupplied',yes:'observed',no:'notObserved',unknown:'unresolved'} as const;
 
 function reviewState(status:ReadbackStatus|ReconnectStatus,agreement:'checked'|'yes'):ReviewState{
  if(status==='')return 'unsupplied';
@@ -58,6 +61,7 @@ function summarizeReview(items:readonly {state:ReviewState}[]){
 function ReadbackRecord({editable}:{editable:boolean}){
  const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
  const [reconnect,setReconnect]=useState<Partial<Record<ReconnectField,ReconnectStatus>>>({});
+ const [baseline,setBaseline]=useState<readonly ComparisonState[]|null>(null);
  const choices=useRef<Partial<Record<ReadbackField|ReconnectField,HTMLSelectElement|null>>>({});
  const observations=reconnectFields.map(([field,yes,no])=>({
   field,labels:{'':'未选择',yes,no,unknown:'待核实'},status:reconnect[field]??'',
@@ -70,9 +74,15 @@ function ReadbackRecord({editable}:{editable:boolean}){
   ...(hasReconnect?['重连观察',...observations.map(({field,labels,status})=>`${field}：${labels[status]}`)]:[]),
  ].join('\n');
  const readbackReview=readbackFields.map(field=>({field,state:reviewState(statuses[field]??'','checked')}));
- const [repeatField,observed,notObserved]=repeatDispatch;
+ const [repeatField]=repeatDispatch;
  const reconnectReview=observations.filter(({field})=>field!==repeatField).map(({field,status})=>({field,state:reviewState(status,'yes')}));
- const repeatLabel={'':reviewLabels.unsupplied,yes:observed,no:notObserved,unknown:reviewLabels.unresolved}[reconnect[repeatField]??''];
+ const repeatState=repeatReviewStates[reconnect[repeatField]??''];
+ const repeatLabel=comparisonLabels[repeatState];
+ const comparison=[...readbackReview,...reconnectReview,{field:repeatField,state:repeatState}];
+ const changes=baseline?.flatMap((before,index)=>{
+  const current=comparison[index];
+  return current&&current.state!==before?[{...current,before}]:[];
+ })??[];
  const nextField=readbackReview.find(({state})=>state==='unsupplied'||state==='unresolved')?.field
   ??(hasReconnect?observations.find(({status})=>status===''||status==='unknown')?.field:undefined);
  const checklist=[
@@ -127,6 +137,16 @@ function ReadbackRecord({editable}:{editable:boolean}){
      交接清单文本
      <textarea readOnly rows={hasReconnect?15:11} value={checklist} style={{display:'block',width:'100%'}}/>
     </label>
+    <section aria-label="清单基线比较">
+     <button type="button" className="btn" onClick={()=>setBaseline(comparison.map(({state})=>state))}>
+      {baseline===null?'固定当前清单为基线':'用当前清单替换基线'}
+     </button>
+     <div aria-live="polite">
+      {baseline!==null&&(changes.length===0?<p>操作员标记与基线相同。</p>:<ul>
+       {changes.map(({field,before,state})=><li key={field}>{field}：{comparisonLabels[before]} → {comparisonLabels[state]}</li>)}
+      </ul>)}
+     </div>
+    </section>
    </section>
   </details>}
  </>;
