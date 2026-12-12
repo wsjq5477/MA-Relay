@@ -21,6 +21,7 @@ async function checkMarkdownNotePreview(browser,url){
   const comparison=box.getByRole("region",{name:"版本对比",exact:true});
   const candidate=comparison.getByLabel("本地对比记忆 Markdown 文件",{exact:true});
   const comparisonStatus=comparison.getByRole("status"),delta=comparison.locator("dl");
+  const conclusion=comparison.locator("[aria-live=polite] > p").filter({hasText:/^(不可评估|审阅受阻|证据不足|需要复核|可继续审阅)：/});
   const load=(raw,input=picker)=>input.setInputFiles({name:"PRIVATE-FILENAME.md",mimeType:"text/markdown",buffer:Buffer.from(raw)});
   const value={id:"a".repeat(64),spaceId:"PRIVATE-SPACE",state:"published",author:"PRIVATE-AUTHOR"};
   const raw=JSON.stringify(value), doc=h=>"---\n"+h+"\n---\nPRIVATE-CONTENT 中🙂";
@@ -50,17 +51,20 @@ async function checkMarkdownNotePreview(browser,url){
   for(const patch of [{spaceId:"PRIVATE-OTHER-SPACE"},{id:"b".repeat(64)}]){
    await load(doc(JSON.stringify({...pending,...patch})),candidate);
    await expect(mismatch).toBeVisible();
+   await expect(conclusion).toHaveText("不可评估：记录身份不一致");
    await expect(delta).toHaveCount(0);
   }
   await load(matching,candidate);
   await expect(sameState).toBeVisible();
   await expect(delta.getByText("来源声明相同",{exact:true})).toBeVisible();
+  await expect(conclusion).toHaveText("可继续审阅：来源声明一致，真实性未验证");
   await load(doc(JSON.stringify({...pending,state:"deleted"})),candidate);
   await expect(delta.getByText("声明状态不同",{exact:true})).toBeVisible();
   await expect(delta.getByText("来源声明相同",{exact:true})).toBeVisible();
   await load(doc(JSON.stringify({...pending,sourceRef:pending.sourceRef+"/other"})),candidate);
   await expect(sameState).toBeVisible();
   await expect(delta.getByText("来源声明不同",{exact:true})).toBeVisible();
+  await expect(conclusion).toHaveText("需要复核：来源声明冲突");
   await expect(box).not.toContainText(/PRIVATE-|[ab]{64}|中🙂/);
   await expect(box.locator("a,[href],[src],[download]")).toHaveCount(0);
   assert.ok(await comparison.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -69,6 +73,7 @@ async function checkMarkdownNotePreview(browser,url){
    await load(doc(JSON.stringify({...pending,sourceRef})),candidate);
    await expect(sameState).toBeVisible();
    await expect(delta.getByText(label,{exact:true})).toBeVisible();
+   await expect(conclusion).toHaveText(sourceRef===undefined ? "证据不足：来源声明不完整" : "审阅受阻：来源声明无效");
    await expect(delta.getByText("已声明，未验证",{exact:true})).toBeVisible();
    await expect(delta.getByText(/^来源声明(相同|不同)$/)).toHaveCount(0);
   }
@@ -89,6 +94,7 @@ async function checkMarkdownNotePreview(browser,url){
    await expect(sameState).toBeVisible();
    await load(delayed,input);
    await expect(slotStatus).toHaveText("正在读取本地文件。");
+   await expect(conclusion).toHaveCount(0);
    await expect(delta).toHaveCount(0);
    await load("PRIVATE-INVALID-NOTE",input);
    await expect(slotStatus).toHaveText("无法预览此文件。");

@@ -8,6 +8,29 @@ const states = new Set(["pending", "publishing", "published", "deleting", "delet
 type Source = { kind: "absent" | "invalid" } | { kind: "valid"; value: string };
 type Preview = { bytes: number; id: string; spaceId: string; state: string; source: Source };
 type State = Preview | "reading" | "oversize" | "invalid" | null;
+
+const provenanceLabels = {
+  identityMismatch: "不可评估：记录身份不一致",
+  invalid: "审阅受阻：来源声明无效",
+  absent: "证据不足：来源声明不完整",
+  conflict: "需要复核：来源声明冲突",
+  consistent: "可继续审阅：来源声明一致，真实性未验证",
+};
+type ProvenanceAssessment = keyof typeof provenanceLabels;
+
+function assessProvenance(preview: Preview | null, candidate: Preview | null): ProvenanceAssessment | null {
+  if (!preview || !candidate) return null;
+  if (preview.id !== candidate.id || preview.spaceId !== candidate.spaceId) {
+    return "identityMismatch";
+  }
+
+  const first = preview.source;
+  const second = candidate.source;
+  if (first.kind === "invalid" || second.kind === "invalid") return "invalid";
+  if (first.kind !== "valid" || second.kind !== "valid") return "absent";
+  return first.value === second.value ? "consistent" : "conflict";
+}
+
 const sourceLabels = {
   absent: "未声明",
   invalid: "声明无效",
@@ -102,6 +125,7 @@ export default function MarkdownNotePreview() {
   const second = useNoteSlot();
   const preview = first.preview;
   const candidate = second.preview;
+  const provenance = assessProvenance(preview, candidate);
 
   return (
     <details className="settings-local-inspection">
@@ -148,6 +172,7 @@ export default function MarkdownNotePreview() {
           </button>
           <div role="status">{second.status}</div>
           <div aria-live="polite">
+            {provenance && <p>{provenanceLabels[provenance]}</p>}
             {preview && candidate && (
               preview.id === candidate.id && preview.spaceId === candidate.spaceId ? (
                 <dl>

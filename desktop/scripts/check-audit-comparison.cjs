@@ -18,6 +18,7 @@ async function checkAuditComparison(browser, url) {
   const errors=[], unexpected=[];
   let change=false, snapshotReads=0;
   let currentOther=[other];
+  let includeSecond=true;
   try {
     page.on("pageerror",error=>errors.push(error.message));
     await page.route("**/*",async route=>{
@@ -29,8 +30,9 @@ async function checkAuditComparison(browser, url) {
       if(method==="preview.preferences")result={directory:"E:/Synthetic-Audit-Comparison",platform:"win32",theme:"dark",distribution:""};
       if(method==="snapshot"){
         snapshotReads++;
+        const secondRecord=change?{...second,status:"cancelled",historical:false}:second;
         result={directory:"E:/Synthetic-Audit-Comparison",configured:true,machines:[a,b],nodes:[],agents:{revision:1,connected:currentOther.length>0,items:[]},
-          tasks:[first,change?{...second,status:"cancelled",historical:false}:second,missing,...currentOther,repeated,{...repeated}],conversations:[]};
+          tasks:[first,...(includeSecond?[secondRecord]:[]),missing,...currentOther,repeated,{...repeated}],conversations:[]};
       }
       if(method==="graphPending")result=[];
       if(method==="graphLayout")result={version:1,layoutRevision:1,groups:{},nodes:{},viewport:{x:0,y:0,zoom:1}};
@@ -126,6 +128,10 @@ async function checkAuditComparison(browser, url) {
       // Let the clipboard continuation and React update run before checking absence.
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     },{index,succeeded});
+    const filteredCoverage="已加载，当前筛选未显示";
+    const sameMachineCoverage="该机器已有任务，已加载记录中未见此项";
+    const uncoveredMachineCoverage="已加载记录未覆盖该机器";
+    const coverage=(slot,text=/已加载/)=>remove(slot).locator("xpath=..").getByText(text,{exact:true});
 
     await expect(delta).toHaveText("记录更新时间差（UTC）：B 晚于 A 500 毫秒");
     assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -175,6 +181,11 @@ async function checkAuditComparison(browser, url) {
     await expect(copy).toBeDisabled();
     assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
 
+    await search.fill(first.requestId);
+    await expect(choose(b.machineId,"equal-task")).toHaveCount(0);
+    await expect(coverage("B")).toHaveCount(0);
+    await search.clear();
+
     change=true;
     await refresh();
     await expect(held("B","记录已变化")).toBeVisible();
@@ -186,7 +197,26 @@ async function checkAuditComparison(browser, url) {
     await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("2/2");
     await expect(delta).toHaveText("记录更新时间差（UTC）：相同（0 毫秒）。跨机器时钟可能有偏差。");
     await expect(copy).toBeEnabled();
+    await search.fill(other.requestId);
+    await expect(coverage("A",filteredCoverage)).toBeVisible();
+    includeSecond=false;
+    await refresh();
+    await expect(coverage("A",filteredCoverage)).toBeVisible();
+    await expect(coverage("B",uncoveredMachineCoverage)).toBeVisible();
+    await expect(copy).toBeDisabled();
+    includeSecond=true;
+    await refresh();
+    await search.clear();
+    await expect(copy).toBeEnabled();
+    await expect(panel.getByText(/已加载/)).toHaveCount(0);
     await choose(b.machineId,"equal-task").press("Enter");
+
+    await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("1/2");
+    await search.fill(other.requestId);
+    await expect(coverage("A",filteredCoverage)).toBeVisible();
+    await expect(copy).toBeDisabled();
+    await search.clear();
+    await expect(coverage("A")).toHaveCount(0);
 
     await choose(a.machineId,"another-task").press("Enter");
     await expect(copy).toBeEnabled();
@@ -259,6 +289,7 @@ async function checkAuditComparison(browser, url) {
     await refreshWithOther();
     await expect(held("A","暂无法核对")).toBeVisible();
     await expect(remove("B")).toBeVisible();
+    await expect(coverage("A",sameMachineCoverage)).toBeVisible();
     await expect(copy).toBeDisabled();
     await expect(choose(a.machineId,"another-task")).toHaveCount(0);
     await expect(copied).toHaveCount(0);
@@ -271,6 +302,8 @@ async function checkAuditComparison(browser, url) {
     await expect(choose(a.machineId,"another-task")).toBeVisible();
     await refreshWithOther(invalidOther,{...invalidOther,requestId:"collision-request"});
     await expect(choose(a.machineId,"another-task")).toHaveCount(0);
+    await search.fill(first.requestId);
+    await expect(coverage("A")).toHaveCount(0);
     await search.clear();
     await expect(held("A","暂无法核对")).toBeVisible();
     await expect(copy).toBeDisabled();
@@ -282,6 +315,15 @@ async function checkAuditComparison(browser, url) {
     await expect(copy).toBeDisabled();
     await expect(table).toHaveCount(0);
     await expect(choose(a.machineId,"another-task")).toBeDisabled();
+    await search.fill("changed-request");
+    await expect(coverage("B",filteredCoverage)).toBeVisible();
+    await expect(coverage("A")).toHaveCount(0);
+    await page.locator(".machine-tabs").getByRole("button",{name:b.name,exact:true}).press("Enter");
+    await expect(panel).toHaveCount(0);
+    await search.clear();
+    await control.press("Enter");
+    await expect(panel.locator(".audit-comparison-title").getByRole("status")).toContainText("0/2");
+    await expect(panel.getByText(/已加载/)).toHaveCount(0);
     assert.equal(await page.evaluate(()=>window.auditComparisonCopies.length),9);
     assert.doesNotMatch((await page.evaluate(()=>window.auditComparisonCopies)).join("\n"),
       /SENSITIVE-FIXTURE-ONLY|compare-audit-(?:east|west)|equal-task|another-task|request-/);

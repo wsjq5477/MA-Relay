@@ -58,7 +58,12 @@ const idle = (scope: string): Choice => ({ scope, open: false, selected: emptySe
 
 type Observations = Map<string, Fact | null>;
 type Verification = "verified" | "unverified" | "changed";
-type SelectedSlot = { slot: Slot; item: SlotFact; verification: Verification };
+type SelectedSlot = {
+  slot: Slot;
+  item: SlotFact;
+  verification: Verification;
+  coverage?: string | undefined;
+};
 
 function observe(observations: Observations, task: Task) {
   const key = identity(task);
@@ -194,7 +199,20 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
 
   for (const slot of slots) {
     const item = view.selected[slot];
-    if (item) selected.push({ slot, item, verification: verify(item, source, visible) });
+    if (!item) continue;
+
+    const verification = verify(item, source, visible);
+    let coverage: string | undefined;
+    if (open && current && !item.historical && verification === "unverified" && !visible.has(item.key)) {
+      if (source.get(item.key)) {
+        coverage = "已加载，当前筛选未显示";
+      } else if (!source.has(item.key)) {
+        coverage = tasks.some(task => task.machineId === item.machineId)
+          ? "该机器已有任务，已加载记录中未见此项"
+          : "已加载记录未覆盖该机器";
+      }
+    }
+    selected.push({ slot, item, verification, coverage });
   }
 
   useEffect(() => {
@@ -429,8 +447,9 @@ export function AuditComparisonPanel({ selected, clear, receipt, unavailable }: 
         <p role="status">已选 {selected.length}/2。{selected.length < 2 ? "选两条原任务后查看对比。" : null}</p>
         {selected.length > 0 && <button type="button" className="text-btn" onClick={() => clear()}>清空对比</button>}
       </div>
-      {selected.map(({ slot, verification }) => (
+      {selected.map(({ slot, verification, coverage }) => (
         <div key={slot}>
+          {coverage && <p role="status">{coverage}</p>}
           {verification !== "verified" && (
             <p role="status">记录 {slot === 0 ? "A" : "B"}：{verification === "changed" ? "记录已变化" : "暂无法核对"}</p>
           )}
