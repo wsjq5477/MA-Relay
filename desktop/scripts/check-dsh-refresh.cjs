@@ -44,6 +44,7 @@ async function checkDshRefresh(browser, previewOrigin) {
   const seen = [];
   const unexpected = [];
   let armedReads = 0;
+  let armedConfigure = false;
   let releaseRefresh;
   let staleRequest;
   const refreshGate = new Promise(resolve => { releaseRefresh = resolve; });
@@ -107,6 +108,14 @@ async function checkDshRefresh(browser, previewOrigin) {
         targets = [makeDshRefreshNode(seed), makeDshRefreshNode(seed, alternateIdentity)];
         json.result.nodes = targets;
         return route.fulfill({response, json});
+      }
+      if (method === "dsh.configure" && armedConfigure) {
+        armedConfigure = false;
+        const target = targets.find(({ nodeId }) => nodeId === expectedParams.nodeId);
+        if (!target || !isDeepStrictEqual(rpc.params, { ...expectedParams, adapter: target.adapter, url: serviceOrigin, enabled: false })) {
+          return reject(route, "dsh.configure used unexpected target parameters");
+        }
+        return route.fulfill(success(target, false));
       }
       if (method !== "dsh.status") {
         if (!allowedReads.has(method)) return reject(route, `Unexpected RPC: ${String(method)}`);
@@ -211,7 +220,7 @@ async function checkDshRefresh(browser, previewOrigin) {
     const comparison = review.getByRole("region", { name: "清单基线比较", exact: true });
     const pinBaseline = comparison.getByRole("button", { name: "固定当前清单为基线", exact: true });
     const replaceBaseline = comparison.getByRole("button", { name: "用当前清单替换基线", exact: true });
-    const changes = comparison.getByRole("listitem");
+    const changes = comparison.locator(":scope > [aria-live=polite]").getByRole("listitem");
     const noChanges = comparison.getByText("操作员标记与基线相同。", { exact: true });
     const agreement = "操作员标记一致";
     const mismatch = "操作员标记不匹配";
@@ -289,7 +298,7 @@ async function checkDshRefresh(browser, previewOrigin) {
     }
 
     async function expectConfirmed(row, toggle) {
-      await expect(liveStatus).toHaveText(/^当前节点已加载这条连接/);
+      await expect(liveStatus.filter({hasText:/^当前节点已加载这条连接/})).toHaveText(/^当前节点已加载这条连接/);
       await expect(history).toHaveCount(0);
       await expect(row).toBeVisible();
       await expect(address).toBeEnabled();
@@ -412,6 +421,124 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(readinessStatus).toHaveText("操作员标记的核对清单已完成");
     await expect(blockers).toHaveCount(0);
 
+    const peerToggle = comparison.getByText("对比同事清单", { exact: true });
+    const peerInput = comparison.getByRole("textbox", { name: "粘贴同事清单 JSON", exact: true });
+    const previewPeer = button("预览清单");
+    const peerPreview = comparison.getByRole("region", { name: "同事清单预览", exact: true });
+    const adoptPeer = button("设为比较基线");
+    const cancelPeer = comparison.getByRole("button", { name: "取消", exact: true });
+    const peerSource = comparison.getByText("同事清单", { exact: true });
+    const clearPeer = button("清除同事基线");
+    const exportJson = comparison.getByRole("textbox", { name: "复制用清单 JSON", exact: true });
+
+    async function pastePeer(text) {
+      await peerInput.fill(text);
+      await previewPeer.press("Enter");
+      await expect(peerInput).toHaveValue("");
+    }
+
+    await page.setViewportSize({ width: 390, height: 640 });
+    await peerToggle.press("Enter");
+    await page.evaluate(() => {
+      window.dshFixtureStorageWrites = 0;
+      for (const method of ["setItem", "removeItem", "clear"]) {
+        const original = Storage.prototype[method];
+        Storage.prototype[method] = function (...args) {
+          window.dshFixtureStorageWrites++;
+          return Reflect.apply(original, this, args);
+        };
+      }
+    });
+    const currentRecord = await readbackRecord.inputValue();
+    const currentChecklist = await checklist.inputValue();
+    const currentChanges = await changes.allTextContents();
+    const fullItems = Object.fromEntries([...readbackFields, ...reconnectFields].map(field => [field, field === repeatField ? "notObserved" : "agreement"]));
+    const fullJson = JSON.stringify({ version: 1, scope: "readback-reconnect", items: fullItems });
+    await expect(exportJson).toHaveJSProperty("readOnly", true);
+    await expect(exportJson).toHaveValue(fullJson);
+    const items = { ...fullItems, [readbackFields[0]]: "mismatch", [readbackFields[1]]: "unsupplied", [readbackFields[2]]: "unresolved", [repeatField]: "observed" };
+    const reordered = JSON.stringify({ items: Object.fromEntries(Object.entries(items).reverse()), scope: "readback-reconnect", version: 1 });
+    const invalidPeer = comparison.getByText("清单 JSON 无效或超过 4096 字节。", { exact: true });
+    const maxSize = 4096 - Buffer.byteLength(fullJson) + fullJson.length;
+    const envelope = (items, version = 1, scope = "readback-reconnect") => JSON.stringify({ version, scope, items });
+    for (const invalid of [
+      "", "{", "null", "[]", envelope(items, 2), envelope(items, "1"), envelope(items, 1, "other"),
+      envelope(null), envelope(Object.values(items)), envelope({ ...items, 机器: {} }),
+      envelope({ ...items, 机器: true }), envelope({ ...items, 机器: "checked" }),
+      envelope({ ...items, 机器: "observed" }), envelope({ ...items, [repeatField]: "agreement" }),
+      envelope({ ...items, [repeatField]: "yes" }), envelope({ ...items, 机器: "synthetic-copy-exclusion-marker" }),
+      envelope({ ...items, token: "synthetic-copy-exclusion-marker" }), envelope({ ...items, ["__proto__"]: "agreement" }),
+      envelope({ ...items, 机器: undefined }), envelope({ ...items, 机器: undefined, 节点: "agreement" }),
+      envelope(items, 1, "readback"), fullJson.replace('"version":1', '"vers\\u0069on":1,"version":1'),
+      fullJson.replace('"机器":', '"\\u673a器":"agreement","机器":'), fullJson.padEnd(maxSize + 1),
+      JSON.stringify({ version: 1, scope: "readback-reconnect", items, connectionId: nodeIdentity.nodeId }),
+    ]) {
+      await pastePeer(invalid);
+      await expect(invalidPeer).toBeVisible();
+      await expect(peerPreview).toHaveCount(0);
+      await expect(adoptPeer).toBeDisabled();
+    }
+    await expect(changes).toHaveText(currentChanges);
+
+    await pastePeer(fullJson.padEnd(maxSize));
+    await expect(peerPreview.getByText("操作员标记与同事清单相同。", { exact: true })).toBeVisible();
+    await pastePeer(reordered);
+    await expect(peerPreview).toContainText("未提供 1 项 · 操作员标记不匹配 1 项 · 待核实 1 项 · 操作员标记一致 8 项 · 已观察到 1 项 · 未观察到 0 项");
+    await expect(peerPreview.getByRole("listitem")).toHaveText([
+      `本次读回记录：${mismatch} → ${agreement}`,
+      `原会话标识：${unsupplied} → ${agreement}`,
+      `机器：${unresolved} → ${agreement}`,
+      "是否观察到重复派发：已观察到 → 未观察到",
+    ]);
+    await expect(peerPreview).not.toContainText(/synthetic-|127\.0\.0\.1/);
+    await expect(readbackRecord).toHaveValue(currentRecord);
+    await expect(checklist).toHaveValue(currentChecklist);
+    await expect(readinessStatus).toHaveText("操作员标记的核对清单已完成");
+    await expect(blockers).toHaveCount(0);
+    await expect(changes).toHaveText(currentChanges);
+    await peerInput.fill(fullJson);
+    await expect(peerPreview).toHaveCount(0);
+    await expect(adoptPeer).toBeDisabled();
+    await pastePeer(reordered);
+    await cancelPeer.press("Enter");
+    await expect(peerPreview).toHaveCount(0);
+    await expect(changes).toHaveText(currentChanges);
+    await pastePeer(reordered);
+    await adoptPeer.press("Enter");
+    await expect(peerSource).toBeVisible();
+    await expect(changes.last()).toHaveText("是否观察到重复派发：已观察到 → 未观察到");
+    await expect(readbackRecord).toHaveValue(currentRecord);
+    await expect(checklist).toHaveValue(currentChecklist);
+    await replaceBaseline.click();
+    await expect(peerSource).toHaveCount(0);
+    await expect(noChanges).toBeVisible();
+    await pastePeer(reordered);
+    await adoptPeer.press("Enter");
+    await clearPeer.press("Enter");
+    await expect(pinBaseline).toBeVisible();
+    await pastePeer(reordered);
+    await adoptPeer.press("Enter");
+    await pastePeer(reordered);
+    await scope.selectOption("readback");
+    await expect(peerSource).toHaveCount(0);
+    await expect(peerPreview).toHaveCount(0);
+    const shortJson = envelope(Object.fromEntries(readbackFields.map(field => [field, "agreement"])), 1, "readback");
+    await expect(exportJson).toHaveValue(shortJson);
+    await pastePeer(reordered);
+    await expect(adoptPeer).toBeDisabled();
+    await pastePeer(shortJson);
+    await expect(adoptPeer).toBeEnabled();
+    await cancelPeer.press("Enter");
+    await expect(peerPreview).toHaveCount(0);
+    await scope.selectOption("readback-reconnect");
+    await pastePeer(reordered);
+    await adoptPeer.press("Enter");
+    await pastePeer(reordered);
+    await expect(review.getByText(`这里记录操作员的核对和观察。${checklistEvidence}`, { exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.dshFixtureStorageWrites)).toBe(0);
+    await page.setViewportSize({ width: 800, height: 600 });
+
     await refreshTo(3);
     await expect(liveStatus).toHaveText("正在读取连接状态…");
     await expectHistory();
@@ -435,6 +562,9 @@ async function checkDshRefresh(browser, previewOrigin) {
 
     await scope.selectOption("readback");
     await expect(readinessStatus).toHaveText("有未提供项");
+    await peerToggle.press("Enter");
+    await expect(peerInput).toHaveValue("");
+    await expect(adoptPeer).toBeDisabled();
     const staleResponse = page.waitForResponse(response => response.request() === staleRequest);
     releaseRefresh();
     await (await staleResponse).finished();
@@ -443,9 +573,14 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(enabledRow).toHaveCount(0);
     await expect(scope).toHaveValue("readback");
     await expect(readinessStatus).toHaveText("有未提供项");
+    await expect(peerPreview).toHaveCount(0);
+    await expect(peerSource).toHaveCount(0);
 
     await selectReconnect(fullReconnect, fullLabels);
     await pinBaseline.click();
+    await pastePeer(shortJson);
+    await adoptPeer.press("Enter");
+    await pastePeer(shortJson);
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     const alternate = targets.find(target => target.nodeId !== expectedParams.nodeId);
@@ -459,6 +594,21 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(checklist).toHaveValue(checklistText());
     await expect(pinBaseline).toBeVisible();
     await expect(noChanges).toHaveCount(0);
+    await peerToggle.press("Enter");
+    await expect(peerInput).toHaveValue("");
+    await expect(adoptPeer).toBeDisabled();
+    await scope.selectOption("readback");
+    await pastePeer(shortJson);
+    await adoptPeer.press("Enter");
+    await pastePeer(shortJson);
+    armedConfigure = true;
+    await disable.click();
+    await expectConfirmed(disabledRow, enable);
+    await openReview();
+    await expect(pinBaseline).toBeVisible();
+    await peerToggle.press("Enter");
+    await expect(peerSource).toHaveCount(0);
+    await expect(adoptPeer).toBeDisabled();
     assert.deepEqual(seen.slice(5), [{ method: "dsh.status", params: expectedParams }]);
   } finally {
     releaseRefresh();

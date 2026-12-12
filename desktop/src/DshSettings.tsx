@@ -61,18 +61,72 @@ function reviewState(status:ReadbackStatus|ReconnectStatus,agreement:'checked'|'
  return status===agreement?'agreement':'mismatch';
 }
 
-function summarizeReview(items:readonly {state:ReviewState}[]){
- return Object.entries(reviewLabels).map(([state,label])=>
+function summarizeReview(items:readonly {state:ComparisonState}[],labels:Partial<Record<ComparisonState,string>>=reviewLabels){
+ return Object.entries(labels).map(([state,label])=>
   `${label} ${items.filter(item=>item.state===state).length} 项`,
  ).join(' · ');
+}
+
+type ChecklistField=ReadbackField|ReconnectField;
+type ChecklistItem={readonly field:ChecklistField;readonly state:ComparisonState};
+type PeerChecklist={readonly scope:Exclude<ReadinessScope,''>;readonly items:readonly ChecklistItem[]};
+type ChecklistBaseline={source:'local';items:readonly ChecklistItem[]}|({source:'peer'}&PeerChecklist);
+const checklistFields=[...readbackFields,...reconnectFields.map(([field])=>field)];
+const checklistJsonLimit=4096;
+const invalidChecklist='清单 JSON 无效或超过 4096 字节。';
+
+function isChecklistObject(value:unknown):value is Record<string,unknown>{
+ return typeof value==='object'&&value!==null&&!Array.isArray(value);
+}
+
+function parsePeerChecklist(text:string):PeerChecklist|null{
+ if(text.length>checklistJsonLimit||new TextEncoder().encode(text).length>checklistJsonLimit)return null;
+ try{
+  const value:unknown=JSON.parse(text);
+  if(!isChecklistObject(value)||Object.keys(value).length!==3||value.version!==1)return null;
+  const {scope,items}=value;
+  if((scope!=='readback'&&scope!=='readback-reconnect')||!isChecklistObject(items))return null;
+  const fields=scope==='readback'?readbackFields:checklistFields;
+  const keys=Object.keys(items);if(keys.length!==fields.length||fields.some(field=>!keys.includes(field)))return null;
+  // The validated shape needs one colon per root or item member. Any duplicate
+  // adds a colon, even if its name is escaped or its earlier value is overwritten.
+  if((text.replace(/"(?:[^"\\]|\\[\s\S])*"/g,'').match(/:/g)?.length??0)!==3+fields.length)return null;
+  const parsed:ChecklistItem[]=[];
+  for(const field of fields){
+   const state=items[field];
+   if(state==='unsupplied'||state==='unresolved'){parsed.push({field,state});continue;}
+   if(field===repeatDispatch[0]){if(state!=='observed'&&state!=='notObserved')return null;}
+   else if(state!=='agreement'&&state!=='mismatch')return null;
+   parsed.push({field,state});
+  }
+  return {scope,items:parsed};
+ }catch{return null;}
+}
+
+function ChecklistDifferences({before,current,unchanged}:{before:readonly ChecklistItem[];current:readonly ChecklistItem[];unchanged:string}){
+ const changes=before.flatMap(({field,state})=>{
+  const match=current.find(item=>item.field===field);
+  return match&&match.state!==state?[{field,before:state,after:match.state}]:[];
+ });
+ return changes.length===0?<p>{unchanged}</p>:<ul>
+  {changes.map(({field,before,after})=><li key={field}>{field}：{comparisonLabels[before]} → {comparisonLabels[after]}</li>)}
+ </ul>;
 }
 
 function ReadbackRecord({editable}:{editable:boolean}){
  const [statuses,setStatuses]=useState<Partial<Record<ReadbackField,ReadbackStatus|''>>>({});
  const [reconnect,setReconnect]=useState<Partial<Record<ReconnectField,ReconnectStatus>>>({});
  const [scope,setScope]=useState<ReadinessScope>('');
- const [baseline,setBaseline]=useState<readonly ComparisonState[]|null>(null);
+ const [baseline,setBaseline]=useState<ChecklistBaseline|null>(null);
+ const [peerInput,setPeerInput]=useState('');
+ const [peerPreview,setPeerPreview]=useState<PeerChecklist|null>(null);
+ const [peerError,setPeerError]=useState(false);
  const choices=useRef<Partial<Record<ReadbackField|ReconnectField,HTMLSelectElement|null>>>({});
+ function clearPeerDraft(){
+  setPeerInput('');
+  setPeerPreview(null);
+  setPeerError(false);
+ }
  const observations=reconnectFields.map(([field,yes,no])=>({
   field,labels:{'':'未选择',yes,no,unknown:'待核实'},status:reconnect[field]??'',
  }));
@@ -89,15 +143,11 @@ function ReadbackRecord({editable}:{editable:boolean}){
  const repeatState=repeatReviewStates[reconnect[repeatField]??''];
  const repeatLabel=comparisonLabels[repeatState];
  const comparison=[...readbackReview,...reconnectReview,{field:repeatField,state:repeatState}];
- const changes=baseline?.flatMap((before,index)=>{
-  const current=comparison[index];
-  return current&&current.state!==before?[{...current,before}]:[];
- })??[];
  const nextField=readbackReview.find(({state})=>state==='unsupplied'||state==='unresolved')?.field
   ??(hasReconnect?observations.find(({status})=>status===''||status==='unknown')?.field:undefined);
- const fieldOrder=[...readbackFields,...reconnectFields.map(([field])=>field)];
  const scopedItems=scope===''?[]:scope==='readback'?readbackReview
-  :[...comparison].sort((a,b)=>fieldOrder.indexOf(a.field)-fieldOrder.indexOf(b.field));
+  :[...comparison].sort((a,b)=>checklistFields.indexOf(a.field)-checklistFields.indexOf(b.field));
+ const peerJson=scope===''?'':JSON.stringify({version:1,scope,items:Object.fromEntries(scopedItems.map(({field,state})=>[field,state]))});
  const blockers=blockingStates.flatMap(reason=>scopedItems
   .filter(({state})=>(state==='observed'?'mismatch':state)===reason)
   .map(item=>({...item,reason})),
@@ -162,6 +212,8 @@ function ReadbackRecord({editable}:{editable:boolean}){
       <select value={scope} onChange={event=>{
        const selected=readinessScopes.find(([value])=>value===event.target.value);
        setScope(selected?.[0]??'');
+       clearPeerDraft();
+       if(baseline?.source==='peer')setBaseline(null);
       }}>
        {readinessScopes.map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select>
@@ -176,15 +228,54 @@ function ReadbackRecord({editable}:{editable:boolean}){
      交接清单文本
      <textarea readOnly rows={hasReconnect?15:11} value={checklist} style={{display:'block',width:'100%'}}/>
     </label>
-    <section aria-label="清单基线比较">
-     <button type="button" className="btn" onClick={()=>setBaseline(comparison.map(({state})=>state))}>
+    <section aria-label="清单基线比较" style={{overflowWrap:'anywhere'}}>
+     <button type="button" className="btn" onClick={()=>setBaseline({source:'local',items:comparison})}>
       {baseline===null?'固定当前清单为基线':'用当前清单替换基线'}
      </button>
      <div aria-live="polite">
-      {baseline!==null&&(changes.length===0?<p>操作员标记与基线相同。</p>:<ul>
-       {changes.map(({field,before,state})=><li key={field}>{field}：{comparisonLabels[before]} → {comparisonLabels[state]}</li>)}
-      </ul>)}
+      {baseline?.source==='peer'&&<p>同事清单</p>}
+      {baseline&&<ChecklistDifferences before={baseline.items} current={comparison} unchanged="操作员标记与基线相同。"/>}
      </div>
+     {baseline?.source==='peer'&&<button type="button" className="btn" onClick={()=>setBaseline(null)}>清除同事基线</button>}
+     <label>
+      复制用清单 JSON
+      <textarea readOnly disabled={scope===''} rows={3} value={peerJson} style={{display:'block',width:'100%',boxSizing:'border-box'}}/>
+     </label>
+     <details>
+      <summary>对比同事清单</summary>
+      <label>
+       粘贴同事清单 JSON
+       <textarea rows={3} value={peerInput} spellCheck={false} style={{display:'block',width:'100%',boxSizing:'border-box'}}
+        onChange={event=>{
+         const raw=event.target.value;
+         const oversize=raw.length>checklistJsonLimit||new TextEncoder().encode(raw).length>checklistJsonLimit;
+         setPeerInput(oversize?'':raw);
+         setPeerPreview(null);
+         setPeerError(oversize);
+        }}/>
+      </label>
+      <button type="button" className="btn" onClick={()=>{
+       const preview=parsePeerChecklist(peerInput);
+       setPeerInput('');
+       setPeerPreview(preview);
+       setPeerError(preview===null);
+      }}>预览清单</button>
+      <button type="button" className="btn" onClick={clearPeerDraft}>取消</button>
+      <div aria-live="polite">
+       {peerError&&<p>{invalidChecklist}</p>}
+       {peerPreview&&<section aria-label="同事清单预览">
+        <p>操作员陈述 · {readinessScopes.find(([value])=>value===peerPreview.scope)?.[1]}</p>
+        <p>{summarizeReview(peerPreview.items,comparisonLabels)}</p>
+        <ChecklistDifferences before={peerPreview.items} current={comparison} unchanged="操作员标记与同事清单相同。"/>
+        {peerPreview.scope!==scope&&<p>选择与同事清单相同的核对范围后重新预览。</p>}
+       </section>}
+      </div>
+      <button type="button" className="btn" disabled={!peerPreview||peerPreview.scope!==scope} onClick={()=>{
+       if(!peerPreview||peerPreview.scope!==scope)return;
+       setBaseline({source:'peer',...peerPreview});
+       clearPeerDraft();
+      }}>设为比较基线</button>
+     </details>
     </section>
    </section>
   </details>}
