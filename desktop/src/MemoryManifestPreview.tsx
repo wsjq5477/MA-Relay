@@ -154,6 +154,7 @@ export default function MemoryManifestPreview() {
   const picker = useRef<HTMLInputElement>(null);
   const example = useRef<HTMLTextAreaElement>(null);
   const repair = useRef<HTMLTextAreaElement>(null);
+  const repairTargets = useRef<Partial<Record<ToolRole, HTMLTableRowElement | null>>>({});
   const gapSummaryText = useRef<HTMLTextAreaElement>(null);
   const paste = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
@@ -538,6 +539,18 @@ export default function MemoryManifestPreview() {
                 <p aria-live="polite">
                   共 {repairRows.length} 项，显示 {visibleRepairRows.length} 项。
                 </p>
+                <div role="group" aria-label="定位映射角色" style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                  {visibleRepairRows.map(({ role }) => (
+                    <button
+                      key={role}
+                      type="button"
+                      className="btn small"
+                      onClick={() => repairTargets.current[role]?.focus()}
+                    >
+                      定位 {role}
+                    </button>
+                  ))}
+                </div>
                 <table aria-label="逐项映射对照">
                   <thead>
                     <tr>
@@ -549,7 +562,11 @@ export default function MemoryManifestPreview() {
                   </thead>
                   <tbody>
                     {visibleRepairRows.map(({ role, status, changed }) => (
-                      <tr key={role}>
+                      <tr
+                        key={role}
+                        tabIndex={-1}
+                        ref={row => { repairTargets.current[role] = row; }}
+                      >
                         <th scope="row">{role}</th>
                         <td>{status}</td>
                         <td>{requirements.tools[role]}</td>

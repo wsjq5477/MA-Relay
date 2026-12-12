@@ -84,6 +84,23 @@ function compareDrafts(saved: string, edited: string) {
   return { matched: before.length - removed, removed, added, changes, remaining: removed + added - changes.length };
 }
 
+function MergeReview({ detected, edited }: { detected: string; edited: string }) {
+  const diff = useMemo(() => compareDrafts(detected, edited), [detected, edited]);
+  if (diff === null) return <p>段数过多，请手动核对上方两份备注。</p>;
+  const { matched, removed, added, changes, remaining } = diff;
+  if (!changes.length) return <p>按句或行核对后内容一致，合并仍会保留两份。</p>;
+  return <>
+    <p>{`当前编辑有 ${added} 段未匹配，检测到的草稿有 ${removed} 段未匹配。`}{matched > 0 && `匹配的 ${matched} 段会保留两份。`}</p>
+    <ul aria-label="合并前未匹配的片段" style={{ paddingInlineStart: "1.25rem" }}>
+      {changes.map(({ kind, source }, index) => <li key={index}
+        style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        {kind === "added" ? "当前编辑：" : "检测到的草稿："}{source}
+      </li>)}
+    </ul>
+    {remaining > 0 && <p>{`另有 ${remaining} 段未显示，请核对原文。`}</p>}
+  </>;
+}
+
 export default function TeamHandoffDraft({ scope, verified }: { scope: string; verified: boolean }) {
   // Each mounted editor owns one exact scope; the caller keys it by that scope.
   const storageKey = storagePrefix + scope;
@@ -92,6 +109,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   const [text, setText] = useState(saved);
   const [checkpoint, setCheckpoint] = useState<UndoCheckpoint | null>(null);
   const [conflict, setConflict] = useState<(DraftSnapshot & { warning?: string }) | null>(null);
+  const [mergeReviewed, setMergeReviewed] = useState(false);
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
   const [reviewSource, setReviewSource] = useState<DraftSnapshot | null>(null);
@@ -111,6 +129,9 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
     () => reviewText !== null && reviewSource === stored ? compareDrafts(saved, reviewText) : undefined,
     [reviewSource, reviewText, saved, stored],
   );
+
+  // Failed rechecks replace the conflict object even when its text is unchanged.
+  useLayoutEffect(() => { setMergeReviewed(false); }, [conflict, text, open, writable]);
 
   useLayoutEffect(() => {
     if (reviewText === null || !stored) {
@@ -186,6 +207,7 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
   }
   function resolveConflict(choice: "keep" | "load" | "merge") {
     if (!writable || !conflict || !editor.current?.closest("details")?.open) return;
+    if (choice === "merge" && !mergeReviewed) return;
     const next = choice === "merge" ? combined : choice === "load" ? conflict.text : text;
     if (next === null || next.length > limit) return;
     const current = read(storageKey);
@@ -226,7 +248,9 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       <button type="button" className="btn small" onClick={() => resolveConflict("keep")}>保留当前编辑</button>
       <button type="button" className="btn small" onClick={() => resolveConflict("load")}>载入并替换当前编辑</button>
     </div>}
-    {writable && (conflict ? <details key="conflict">
+    {writable && (conflict ? <details key="conflict" onToggle={event => {
+      if (!event.currentTarget.open) setMergeReviewed(false);
+    }}>
       <summary>比较当前编辑和检测到的草稿</summary>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 14rem), 1fr))", gap: "0.5rem" }}>
         <label>
@@ -241,9 +265,15 @@ export default function TeamHandoffDraft({ scope, verified }: { scope: string; v
       {combined !== null && (combined.length > limit
         ? <p>合并后超过 {limit} 个字符。请先缩短当前编辑或手动复制需要的内容。</p>
         : <>
+          <MergeReview detected={conflict.text} edited={text} />
           <label htmlFor={`${id}-combined`}>合并预览</label>
           <textarea id={`${id}-combined`} value={combined} rows={4} readOnly />
-          <button type="button" className="btn small" onClick={event => {
+          <label>
+            <input type="checkbox" checked={mergeReviewed}
+              onChange={event => setMergeReviewed(event.currentTarget.checked)} />
+            我已核对两份备注
+          </label>
+          <button type="button" className="btn small" disabled={!mergeReviewed} onClick={event => {
             if (event.currentTarget.closest("details")?.open) resolveConflict("merge");
           }}>确认合并，暂不保存</button>
         </>)}

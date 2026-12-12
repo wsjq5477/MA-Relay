@@ -317,12 +317,37 @@ function RoleHandoffChecklist({ side, preview, evidence, selectionRevision }: {
   evidence: ReturnType<typeof artifactEvidence>;
   selectionRevision: number;
 }) {
-  const roles = preview.roleUsage.filter(role => role.unconditionalSteps + role.conditionalSteps > 0);
+  const roles = preview.roleUsage
+    .filter(role => role.unconditionalSteps + role.conditionalSteps > 0)
+    .map(role => ({ ...role, ready: 0, conditions: [] as string[] }));
   const [rolePosition, setRolePosition] = useState(roles[0]?.position ?? 1);
   const { statuses, pendingByStep, blockers } = evidence;
+  const byRole = new Map(roles.map(role => [role.position, role] as const));
+  preview.stepRoleOrdinals.forEach((ordinal, index) => {
+    const role = byRole.get(ordinal);
+    if (!role) return;
+    const status = statuses[index] ?? "unknown";
+    if (status === "matches") role.ready++;
+    const condition = preview.stepConditions[index];
+    if (!condition) return;
+    const branch = evidence.branches[index] ?? "unknown";
+    const outcome = branch === "matches"
+      ? `${branchLabels[branch]}，${rehearsalStepLabels[status]}` : branchLabels[branch];
+    role.conditions.push(`${displaySource(index + 1)}需${displayCondition(condition)}（${outcome}）`);
+  });
 
   return <section aria-label={`${side}角色交接清单`}>
     <h3>角色交接清单</h3>
+    {roles.some(role => role.conditionalSteps > 0) && <ul aria-label={`${side}分支角色预演`}
+      aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+      {roles.map(({ position, binding, ready, unconditionalSteps, conditionalSteps, conditions }) =>
+        <li key={position}>{[
+          `角色 ${position}（${bindingNames[binding]}） · 预演就绪 ${ready}/${unconditionalSteps + conditionalSteps} 步`,
+          `无条件 ${unconditionalSteps} 步`,
+          ...conditions,
+        ].join(" · ")}</li>,
+      )}
+    </ul>}
     <label>核对角色
       <select value={rolePosition} onChange={event => setRolePosition(Number(event.currentTarget.value))}>
         {roles.map(({ position, binding }) => <option key={position} value={position}>

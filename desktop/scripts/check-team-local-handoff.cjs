@@ -309,12 +309,32 @@ async function checkTeamLocalHandoff(browser,url){
    await expect(preview).toHaveAttribute("readonly","");
    await expect(preview).toHaveValue(changed+suffix);
    await expect(field).toHaveValue(changed);
+   const edits=draft.getByRole("list",{name:"合并前未匹配的片段",exact:true});
+   const reviewed=draft.getByRole("checkbox",{name:"我已核对两份备注",exact:true});
+   async function acknowledge(){
+    await expect(reviewed).not.toBeChecked();
+    await expect(merge).toBeDisabled();
+    await reviewed.press("Space");
+    await expect(merge).toBeEnabled();
+   }
+   await expect(edits.locator("li")).toHaveText([
+    `检测到的草稿：${remote}`,"当前编辑：Repeat line.","当前编辑：保留 内容。",`当前编辑：${markup}`,
+   ]);
+   await expect(edits.locator("[data-handoff-probe]")).toHaveCount(0);
+   await acknowledge();
+   await field.fill(` ${remote} \n${markup}`);
+   await expect(edits.locator("li")).toHaveText([`当前编辑：${markup}`]);
+   await expect(merge).toBeDisabled();
+   await field.fill(` ${remote} `);
+   await expect(draft.getByText("按句或行核对后内容一致，合并仍会保留两份。",{exact:true})).toBeVisible();
    await field.fill(exact+"乙");
    await expect(merge).toHaveCount(0);
+   await expect(reviewed).toHaveCount(0);
    await expect(edited).toHaveValue(exact+"乙");
    await expect(detected).toHaveValue(remote);
    await field.fill(exact);
    await expect(preview).toHaveValue(exact+suffix);
+   await acknowledge();
    assert.deepEqual(await probe.evaluate(p=>p.calls),[]);
 
    await compete(reordered);
@@ -322,15 +342,20 @@ async function checkTeamLocalHandoff(browser,url){
    await expect(draft.getByRole("status")).toContainText("本机草稿再次变化");
    await expect(save).toBeDisabled();
    await expect(field).toHaveValue(exact);
+   await acknowledge();
+   assert.deepEqual(await probe.evaluate(p=>p.calls),["getItem"]);
    await compete("{");
    await merge.press("Enter");
    await expect(draft.getByRole("status")).toContainText("无法核对本机草稿");
    await expect(field).toHaveValue(exact);
    await expect(detected).toHaveValue(remote);
+   await acknowledge();
+   assert.deepEqual(await probe.evaluate(p=>p.calls),["getItem","getItem"]);
    assert.equal(await readDraft(),"{");
    await compete(reordered);
    await merge.press("Enter");
    await expect(field).toHaveValue(exact+suffix);
+   await expect(draft.getByRole("status")).toHaveText("两份备注已合并，尚未保存。");
    await expect(field).toBeFocused();
    await expect(save).toBeEnabled();
    await expect(undo).toHaveCount(0);

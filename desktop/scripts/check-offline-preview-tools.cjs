@@ -1640,6 +1640,14 @@ async function checkWorkflowRecipePreview(browser,url){
   const artifact = rows.last();
   const review = "产物引用 · 第 3 步 · 待事前审查";
   const checkLine = status => `核对结果引用 · 第 2 步 · ${status}`;
+  const rolePlan = side => pane(side).getByRole("list", { name: `${side}分支角色预演`, exact: true });
+  const oldRoles = rolePlan("旧版").getByRole("listitem");
+  const producerRole = (ready, outcome) =>
+    `角色 1（调用方） · 预演就绪 ${ready}/2 步 · 无条件 1 步 · 第 1 步需输入 1 的选项 2（${outcome}）`;
+  const receiverRole = (ready, outcome) =>
+    `角色 2（小队） · 预演就绪 ${ready}/2 步 · 无条件 1 步 · 第 4 步需输入 2 的选项 1（${outcome}）`;
+  const pendingRoles = [producerRole(0, "待定"), receiverRole(0, "待定")];
+  await expect(oldRoles).toHaveText(pendingRoles);
   await receiver("新版").selectOption("4");
   await input("新版", 1).selectOption("1");
   await expect(receiver("旧版").getByRole("option")).toHaveText(["第 2 步 · 角色 2", "第 4 步 · 角色 2"]);
@@ -1652,6 +1660,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(gate).toHaveValue("");
   await upstream.selectOption("1");
   await gate.selectOption("2");
+  await expect(oldRoles).toHaveText([producerRole(0, "条件未满足"), receiverRole(0, "条件未满足")]);
   await expect(old).toContainText("第 4 步 · 条件未满足，跳过");
   await expect(rows).toHaveCount(0);
   await expect(old.getByRole("button")).toHaveCount(0);
@@ -1682,6 +1691,17 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(rows).toHaveText([checkLine("符合预演条件"), review]);
   await expect(old.getByRole("button")).toHaveCount(0);
   await expect(receiver("旧版")).toHaveValue("4");
+  await expect(oldRoles).toHaveText([
+    producerRole(1, "条件符合，预演就绪"), receiverRole(1, "条件符合，前序交接受阻"),
+  ]);
+  await expect(rolePlan("新版").getByRole("listitem")).toHaveText([
+    producerRole(0, "条件未满足"), receiverRole(0, "待定"),
+  ]);
+  assert.ok(await rolePlan("旧版").evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  assert.doesNotMatch(await rolePlan("旧版").evaluate(element => element.outerHTML),
+    /PRIVATE-|private-[a-d]|fixture-|receiver-fixture|(?:producer|receiver)-(?:choice|role)/);
+  await button(branch("旧版"), "清空旧版预演选择").press("Space");
+  await expect(oldRoles).toHaveText(pendingRoles);
 
   await paste("旧版", { ...recipe, steps: [...recipe.steps.slice(0, 3), { ...recipe.steps[3], reviewBefore: true }] });
   await expect(receiver("旧版")).toHaveValue("2");
