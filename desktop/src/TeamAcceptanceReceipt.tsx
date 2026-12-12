@@ -4,7 +4,7 @@ import type { TeamContext } from "./team-types";
 const states = new Set(["waiting", "ready", "running", "blocked", "review", "completed"]);
 const isLedgerTaskId = (id: string) => id.length > 0 && id.length <= 128 && !/[^A-Za-z0-9_-]/.test(id);
 type LedgerSnapshot = { key: string; text: string };
-type ReceiptProps = { text: string; ledger?: LedgerSnapshot | null };
+type ReceiptProps = { text: string; verificationNote?: string; ledger?: LedgerSnapshot | null };
 
 export function teamAcceptanceReceipt(context: TeamContext): string | null {
   return teamAcceptanceReceiptData(context)?.text ?? null;
@@ -55,22 +55,27 @@ export function teamAcceptanceReceiptData(context: TeamContext): ReceiptProps | 
     "等待、就绪或进行中：" + underway,
     "总工作验收记录：" + (overall ? "已记录" : "未记录"),
   ].join("\n");
-  if (!canShowLedger || !context.run) return { text, ledger: null };
+  const verificationNote = [
+    counts.blocked.verification > 0 ? `独立复验任务受阻 ${counts.blocked.verification} 项。` : "",
+    counts.completed.verification === 0 ? "未见明确标为独立复验的已验收任务。" : "",
+  ].join("");
+  if (!canShowLedger || !context.run) return { text, verificationNote, ledger: null };
   const ledgerText = rowCount === 0 ? "" :
     ["任务 ID\t记录类型\t记录状态", ...rows.review, ...rows.blocked, ...rows.completed].join("\n");
-  return { text, ledger: { key: JSON.stringify([context.run.runId, context.run.revision, ledgerText]), text: ledgerText } };
+  return { text, verificationNote, ledger: { key: JSON.stringify([context.run.runId, context.run.revision, ledgerText]), text: ledgerText } };
 }
 
 export default function TeamAcceptanceReceipt(props: ReceiptProps) {
   return <Receipt key={props.text} {...props} />;
 }
 
-function Receipt({ text, ledger }: ReceiptProps) {
+function Receipt({ text, verificationNote, ledger }: ReceiptProps) {
   const manual = useRef<HTMLDetailsElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const [feedback, setFeedback] = useState("");
   return <div className="team-acceptance-receipt">
+    {verificationNote && <p>当前快照：{verificationNote}</p>}
     <button type="button" className="btn small" onClick={async event => {
       const trigger = event.currentTarget, ticket = ++generation.current;
       setFeedback("");

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { toolLabel } from "./agent-tools";
 import { connectionCapability, hasReviewedCapabilityAdapter } from "./connection-capabilities";
 import type { AgentNode, Machine } from "./types";
@@ -208,6 +208,7 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
   const id = useId();
   const [goal, setGoal] = useState<0 | 1 | 2 | null>(null);
   const [evidenceFilter, setEvidenceFilter] = useState<EvidenceFilter>("all");
+  const evidenceSelect = useRef<HTMLSelectElement>(null);
   const [limit, setLimit] = useState(pageSize);
   const data = useMemo(() => open && !unavailable ? compare(machines, nodes, filter) : null,
     [open, unavailable, machines, nodes, filter]);
@@ -229,6 +230,7 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
       : group.rows
   })).filter(group=>group.rows.length);
   const count = filtered?.reduce((sum, group)=>sum+group.rows.length,0) ?? 0;
+  const hiddenCount = goalCounts ? goalCounts[0] + goalCounts[1] + goalCounts[2] - count : 0;
   let remaining = limit;
   return (
     <details className="agent-capability-comparison" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -251,7 +253,7 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
             {goalCounts && <p role="status">已记录支持 {goalCounts[0]} · 已记录不支持 {goalCounts[1]} · 未确认 {goalCounts[2]}</p>}
             {goalCounts && <label>
               能力证据状态
-              <select value={evidenceFilter} onChange={event => {
+              <select ref={evidenceSelect} value={evidenceFilter} onChange={event => {
                 setEvidenceFilter(event.currentTarget.value as EvidenceFilter);
                 setLimit(pageSize);
               }}>
@@ -261,6 +263,10 @@ export default function AgentCapabilityComparison({ machines, nodes, filter, una
                 <option value="unsupported">已记录不支持</option>
               </select>
             </label>}
+            {hiddenCount > 0 && <button type="button" className="btn" onClick={() => {
+              setEvidenceFilter("all");
+              evidenceSelect.current?.focus();
+            }}>清除证据状态筛选（已隐藏 {hiddenCount} 个 Agent）</button>}
             {zeroSupport && <p role="status">{zeroSupport}</p>}
             {stale && goal !== null && <p>清单未刷新，不按旧能力筛选。</p>}
           </section>

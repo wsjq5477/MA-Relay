@@ -82,6 +82,9 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(status).toContainText("fixture private summary only");
 
     const receipt=status.locator(".team-acceptance-receipt");
+    const missingVerification="当前快照：未见明确标为独立复验的已验收任务。";
+    const verificationNote=receipt.locator(":scope > p").filter({hasText:"当前快照："});
+    await expect(verificationNote).toHaveText(missingVerification);
     const receiptFeedback=receipt.locator(":scope > [role=status]");
     const receiptText=receipt.locator('textarea[aria-label="小队验收摘要文本"]');
     const preview=receipt.getByText("预览验收摘要",{exact:true});
@@ -293,6 +296,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     series="stale";
     await refresh.press("Enter");
     await expect(status).toContainText("无法确认最新验收进度");
+    await expect(verificationNote).toHaveCount(0);
     await expect(copy).toHaveCount(0);
     await expect(box).toHaveCount(0);
     await expect(openLedger).toHaveCount(0);
@@ -348,6 +352,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(copy).toBeVisible();
     await preview.press("Enter");
     await expect(receiptText).toBeVisible();
+    await expect(verificationNote).toHaveText(missingVerification);
     await expect(receiptText).toHaveValue([
       "小队工作验收摘要","总任务：0",
       "已验收：0（交付任务 0，独立复验任务 0，类型未确认 0）",
@@ -405,6 +410,7 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     ].join("\n");
     await refresh.press("Enter");
     await expect(receiptText).toHaveValue(expectedMixed);
+    await expect(verificationNote).toHaveText("当前快照：独立复验任务受阻 1 项。");
     await expect(ledgerText).toHaveCount(0);
     await openLedger.press("Enter");
     const reviewRows=[

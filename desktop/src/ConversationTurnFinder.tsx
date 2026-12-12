@@ -33,6 +33,14 @@ export function searchableTurnAnswer(task: Task, scope: TurnSearchScope, adapter
   };
 }
 
+function turnMatch(task: Task, scope: TurnSearchScope, needle: string, adapter?: ToolKind) {
+  const questionText = scope === "answer" ? "" : task.message ?? "";
+  const { text: answerText, previewSource } = searchableTurnAnswer(task, scope, adapter);
+  const question = questionText.toLocaleLowerCase().includes(needle);
+  const answer = answerText.toLocaleLowerCase().includes(needle);
+  return { questionText, answerText, previewSource, question, answer };
+}
+
 type PreviewSource = { field: "问题" | "原始回答"; source: string };
 
 const previewMatchLimit = 100;
@@ -153,12 +161,6 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
   const resultButtons = useRef(new Map<string, HTMLButtonElement>());
   const nextResultFocus = useRef<string | null>(null);
 
-  useLayoutEffect(() => {
-    const id = nextResultFocus.current;
-    nextResultFocus.current = null;
-    if (id !== null) resultButtons.current.get(id)?.focus();
-  }, [page]);
-
   useEffect(() => {
     const trackFocus = (event: FocusEvent) => {
       const jump = returnPoint.current;
@@ -266,11 +268,8 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
       hitType: TurnHitType; previews: PreviewSource[] }> = [];
     let hasSearchableText = false;
     records.forEach((task, index) => {
-      const questionText = scope === "answer" ? "" : task.message ?? "";
-      const { text: answerText, previewSource } = searchableTurnAnswer(task, scope, adapter);
+      const { questionText, answerText, previewSource, question, answer } = turnMatch(task, scope, needle, adapter);
       hasSearchableText ||= questionText.trim() !== "" || answerText.trim() !== "";
-      const question = questionText.toLocaleLowerCase().includes(needle);
-      const answer = answerText.toLocaleLowerCase().includes(needle);
       if (!question && !answer) return;
       const hitType = question && answer ? "both" : question ? "question" : "answer";
       counts[hitType]++;
@@ -304,8 +303,22 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * pageSize;
   const shown = rows.slice(start, start + pageSize);
+
+  useLayoutEffect(() => {
+    const id = nextResultFocus.current;
+    if (id === null) return;
+    const index = rows.findIndex(row => row.id === id);
+    if (index >= 0 && Math.floor(index / pageSize) !== currentPage) {
+      setPage(Math.floor(index / pageSize));
+      return;
+    }
+    nextResultFocus.current = null;
+    resultButtons.current.get(id)?.focus();
+  }, [rows, currentPage]);
+
   const countRecord = (recordId: string) => records.filter(task => turnRecordId(task) === recordId).length;
   const lastVerifiedMatches = lastVerifiedId === null ? 0 : countRecord(lastVerifiedId);
+  let canReveal = false;
   let lastVerifiedStatus = "可返回上次定位的原轮次。";
   if (lastVerifiedId !== null) {
     if (lastVerifiedMatches === 0) {
@@ -315,10 +328,16 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
     } else if (!needle) {
       lastVerifiedStatus = "可返回上次定位的原轮次。";
     } else if (!results.rows.some(row => row.id === lastVerifiedId)) {
-      lastVerifiedStatus = "原轮次未命中当前搜索条件。";
+      const original = scope !== "both" && records.find(task => turnRecordId(task) === lastVerifiedId);
+      if (original) {
+        const { question, answer } = turnMatch(original, "both", needle, adapter);
+        canReveal = question || answer;
+      }
+      lastVerifiedStatus = canReveal ? "原轮次被当前搜索范围隐藏。" : "原轮次未命中当前搜索条件。";
     } else {
       const index = rows.findIndex(row => row.id === lastVerifiedId);
       if (index < 0) {
+        canReveal = true;
         lastVerifiedStatus = "原轮次被当前匹配类型隐藏。";
       } else if (index < start || index >= start + shown.length) {
         lastVerifiedStatus = `原轮次位于第 ${Math.floor(index / pageSize) + 1} 页。`;
@@ -421,6 +440,12 @@ function TurnFinder({ records, adapter, locate, rememberLocation }: Props & {
         返回上次定位轮次
       </button>
       <span id={listId + "-last-verified"} aria-live="polite">{lastVerifiedStatus}</span>
+      {canReveal && <button type="button" className="text-btn" onClick={() => {
+        resetSearch();
+        setScope("both");
+        setHitFilter("all");
+        nextResultFocus.current = lastVerifiedId;
+      }}>在全部匹配中显示原轮次</button>}
     </>}
     {byTurn && <>
       <label htmlFor={listId + "-turn"}>轮次编号</label>

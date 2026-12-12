@@ -2239,6 +2239,8 @@ async function checkWorkflowDraftPrompts(browser, url) {
   await first.fill(" \t\n");
   await expect(show).toBeDisabled();
   await expect(issues.getByRole("button")).toHaveText(["填写第一步提示词（非空白，最多 4096 个字符）"]);
+  const undoFirst = box.getByRole("button", { name: "撤销清空第一步提示词", exact: true });
+  await expect(undoFirst).toHaveCount(0);
   await first.fill(firstPrompt);
   await expect(json).toHaveCount(0);
   await show.press("Enter");
@@ -2274,10 +2276,27 @@ async function checkWorkflowDraftPrompts(browser, url) {
   await locateFirst.press("Enter");
   await expect(first).toBeFocused();
   await expect(first).toHaveAccessibleDescription("交接方式已切换为产物交接。请核对此提示词。");
+  await first.fill("");
   await first.fill(" \t\n");
   await expect(locateFirst).toHaveCount(0);
   await expect(show).toBeDisabled();
+  await summary.press("Space");
+  await expect(box).toBeHidden();
+  await summary.press("Enter");
+  await expect(first).toHaveValue(" \t\n");
+  await first.press("Tab");
+  await expect(undoFirst).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(first).toBeFocused();
+  await expect(first).toHaveValue(firstPrompt);
+  await expect(second).toHaveValue(secondPrompt);
+  await expect(undoFirst).toHaveCount(0);
+  await expect(locateFirst).toBeVisible();
+  await expect(show).toBeDisabled();
+  await expect(json).toHaveCount(0);
+  await first.fill(" \t\n");
   await first.fill(`${firstPrompt}\n补充一行。`);
+  await expect(undoFirst).toHaveCount(0);
   await expect(locateFirst).toBeVisible();
   await expect(show).toBeDisabled();
   await first.fill(firstPrompt);
@@ -2318,6 +2337,7 @@ async function checkWorkflowDraftPrompts(browser, url) {
   ]));
   await secondToggle.check();
   await expect(second).toHaveValue("");
+  await expect(box.getByRole("button", { name: "撤销清空第二步提示词", exact: true })).toHaveCount(0);
   await expect(show).toBeDisabled();
   await expect(json).toHaveCount(0);
 

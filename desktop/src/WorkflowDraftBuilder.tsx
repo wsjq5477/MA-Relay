@@ -36,7 +36,7 @@ const issueGroups: { label: string; keys: NameKey[] }[] = [
 
 type RoleBinding = "invoker" | "team";
 type PromptKey = (typeof promptFields)[number]["key"];
-type CustomPrompt = { text: string; handoff: boolean | null };
+type CustomPrompt = { text: string; handoff: boolean | null; clearedText: string };
 
 type Draft = {
   names: Record<NameKey, string>;
@@ -242,7 +242,7 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
             <input id={`${promptId}-custom`} type="checkbox" checked={prompt !== null}
               onChange={event => editPrompt(
                 key,
-                event.currentTarget.checked ? { text: "", handoff: null } : null,
+                event.currentTarget.checked ? { text: "", handoff: null, clearedText: "" } : null,
               )} />
             自定义{label}
           </label>
@@ -253,12 +253,18 @@ export default function WorkflowDraftBuilder({ result, onResultChange }: {
               autoComplete="off" spellCheck={false} style={fieldStyle}
               onChange={event => {
                 const text = event.currentTarget.value;
+                const hasText = Boolean(text.trim());
                 editPrompt(key, {
                   text,
-                  handoff: prompt.handoff ?? (text.trim() ? draft.handoff : null),
+                  handoff: prompt.handoff ?? (hasText ? draft.handoff : null),
+                  clearedText: hasText ? "" : (prompt.text.trim() ? prompt.text : prompt.clearedText),
                 });
               }} />
           </label>}
+          {prompt?.clearedText && <button type="button" onClick={() => {
+            editPrompt(key, { ...prompt, text: prompt.clearedText, clearedText: "" });
+            document.getElementById(promptId)?.focus();
+          }}>撤销清空{label}</button>}
           {needsReview && prompt !== null && <div>
             <p id={`${promptId}-handoff-note`}>
               交接方式已切换为{draft.handoff ? "产物交接" : "纯文本"}。请核对此提示词。
