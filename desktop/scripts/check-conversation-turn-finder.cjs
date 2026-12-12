@@ -2,7 +2,7 @@ const assert=require("node:assert/strict");
 const {expect}=require("../node_modules/@playwright/test");
 async function checkConversationTurnFinder(browser,url){
  const origin=new URL(url).origin;
- const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block"});
+ const page=await browser.newPage({viewport:{width:390,height:850},serviceWorkers:"block",locale:"en-US"});
  const errors=[],unplanned=[],reads=[];
  const machine=(machineId,name)=>({machineId,name,kind:"windows",platform:"win32",online:true});
  const a=machine("turn-finder-a","轮次机器甲"),b=machine("turn-finder-b","轮次机器乙");
@@ -17,8 +17,9 @@ async function checkConversationTurnFinder(browser,url){
       result:{message:"回执："+m.machineId+" / "+turn},updatedAt:"2031-01-01T01:00:00.000Z"};
   })});
  const first=build(a,"甲的原会话",118),second=build(b,"乙的原会话",2);
- first.items[0].message="甲侧敏感合成字段\n<b>甲</b> 同一条关键词 同一条关键词"+"延".repeat(40)+"甲尾敏感合成字段";
+ first.items[0].message="甲侧敏感合成字段İ😀\n<b>甲</b> 同一条关键词 同一条关键词"+"延".repeat(40)+"甲尾敏感合成字段";
  first.items[1].message="乙 同一条关键词";
+ first.items[33].message="İ · I "+"i ".repeat(100);
  const empty=build(c,"丙的原会话",1);
  empty.items[0].turn=0;
  empty.items[0].message="";
@@ -81,6 +82,10 @@ async function checkConversationTurnFinder(browser,url){
   const result=matches.getByRole("button",{name:/^(第 \d+ 轮|轮次编号未知) · 记录 /});
   const preview=matches.getByRole("button",{name:/^匹配预览，/});
   const excerpt=matches.locator("p:has(mark)");
+  const matchNavigation=matches.getByRole("group",{name:"字段内匹配",exact:true});
+  const previousMatch=matchNavigation.getByRole("button",{name:"上一处匹配",exact:true});
+  const nextMatch=matchNavigation.getByRole("button",{name:"下一处匹配",exact:true});
+  const matchPosition=matchNavigation.locator("[aria-live]");
   await expect(result).toHaveCount(25);
   await expect(input).toBeFocused();
   const status=finder.getByRole("status");
@@ -105,6 +110,25 @@ async function checkConversationTurnFinder(browser,url){
    const bounds=await control.boundingBox();
    assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=390,JSON.stringify(bounds));
   }
+  await expect(matchPosition).toHaveText("第 1 处，共 2 处");
+  await expect(previousMatch).toHaveAttribute("aria-disabled","true");
+  await page.keyboard.press("Tab");
+  await expect(previousMatch).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(nextMatch).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(excerpt).toHaveText("问题：…</b> 同一条关键词 同一条关键词"+"延".repeat(12)+"…");
+  await expect(excerpt.locator("mark")).toHaveText(["同一条关键词"]);
+  await expect(nextMatch).toHaveAttribute("aria-disabled","true");
+  await page.keyboard.press("Enter");
+  await expect(matchPosition).toHaveText("第 2 处，共 2 处");
+  await expect(nextMatch).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(previousMatch).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(matchPosition).toHaveText("第 1 处，共 2 处");
+  await page.keyboard.press("Shift+Tab");
+  await expect(preview.first()).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(preview.first()).toBeFocused();
   await expect(preview.first()).toHaveAttribute("aria-expanded","false");
@@ -370,6 +394,26 @@ async function checkConversationTurnFinder(browser,url){
   await page.keyboard.press("Escape");
   await expect(result.nth(1)).toBeFocused();
   await expect(input).toHaveValue(" 同一条关键词 ");
+  await preview.nth(1).press("Enter");
+  await nextMatch.press("Enter");
+  await expect(matchPosition).toHaveText("第 2 处，共 2 处");
+  first.items[1]={...first.items[1],message:"甲侧更新 · 同一条关键词"};
+  await expect.poll(async()=>{
+   await page.clock.fastForward(5_000);
+   return (await turns.nth(1).textContent())?.includes("甲侧更新");
+  },{timeout:10_000}).toBe(true);
+  await expect(input).toHaveValue(" 同一条关键词 ");
+  await expect(preview.nth(1)).toHaveAttribute("aria-expanded","false");
+  await expect(excerpt).toHaveCount(0);
+  await preview.nth(1).press("Enter");
+  await expect(excerpt).toHaveText("问题：甲侧更新 · 同一条关键词");
+  await expect(matchNavigation).toHaveCount(0);
+  await role.selectOption("question");
+  await input.fill("i");
+  await expect(result).toHaveText(["第 34 轮 · 记录 34 · 问题"]);
+  await preview.first().press("Enter");
+  await expect(excerpt.locator("mark")).toHaveText(["I"]);
+  await expect(matchPosition).toHaveText("已加载摘录中的匹配，第 1 处（仅显示前 100 处）");
   assert.deepEqual(unplanned,[]);
   assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

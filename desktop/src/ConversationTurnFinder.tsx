@@ -25,7 +25,11 @@ function originalTurnAnswer(task: Task) {
 
 type PreviewSource = { field: "问题" | "原始回答"; source: string };
 
-function firstMatchSnippet(source: string, needle: string) {
+const previewMatchLimit = 100;
+
+function matchSnippets(source: string, needle: string) {
+  const snippets: Array<{ before: string; match: string; after: string }> = [];
+  if (!needle) return { snippets, truncated: false };
   const folded = source.toLocaleLowerCase();
   const offsets = new Map<number, number>();
   if (folded.length !== source.length) {
@@ -37,7 +41,7 @@ function firstMatchSnippet(source: string, needle: string) {
       lowered += character.toLocaleLowerCase().length;
       offsets.set(lowered, original);
     }
-    if (lowered !== folded.length) return null;
+    if (lowered !== folded.length) return { snippets, truncated: false };
   }
   for (let hit = folded.indexOf(needle); hit >= 0; hit = folded.indexOf(needle, hit + 1)) {
     const end = hit + needle.length;
@@ -46,33 +50,62 @@ function firstMatchSnippet(source: string, needle: string) {
     if (first === undefined || last === undefined) continue;
     const match = source.slice(first, last);
     if (offsets.size && match.toLocaleLowerCase() !== needle) continue;
-    const before = source.slice(Math.max(0, first - 12), first).split(/[\r\n\u2028\u2029]/).at(-1) ?? "";
-    const after = source.slice(last, last + 12).split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
-    return {
+    if (snippets.length === previewMatchLimit) return { snippets, truncated: true };
+    let beforeStart = Math.max(0, first - 12);
+    let afterEnd = Math.min(source.length, last + 12);
+    if ((source.codePointAt(beforeStart - 1) ?? 0) > 0xffff) beforeStart++;
+    if ((source.codePointAt(afterEnd - 1) ?? 0) > 0xffff) afterEnd--;
+    const before = source.slice(beforeStart, first).split(/[\r\n\u2028\u2029]/).at(-1) ?? "";
+    const after = source.slice(last, afterEnd).split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
+    snippets.push({
       before: (first > before.length ? "…" : "") + before,
       match,
       after: after + (last + after.length < source.length ? "…" : ""),
-    };
+    });
   }
-  return null;
+  return { snippets, truncated: false };
 }
 
 function TurnMatchPreview({ field, source, needle, label }: PreviewSource & { needle: string; label: string }) {
   const id = useId();
   const [openedSource, setOpenedSource] = useState<string | null>(null);
+  const [matchIndex, setMatchIndex] = useState(0);
   const expanded = openedSource === source;
-  const snippet = useMemo(() => expanded ? firstMatchSnippet(source, needle) : null, [expanded, source, needle]);
+  const matches = useMemo(() => expanded ? matchSnippets(source, needle) : null, [expanded, source, needle]);
+  const snippet = matches?.snippets[matchIndex];
   useLayoutEffect(() => {
-    if (openedSource !== null && !expanded) setOpenedSource(null);
+    if (openedSource !== null && !expanded) {
+      setOpenedSource(null);
+      setMatchIndex(0);
+    }
   }, [expanded, openedSource]);
   return <>
     <button type="button" className="text-btn" aria-label={`匹配预览，${label}`}
-      aria-controls={id} aria-expanded={expanded} onClick={() => setOpenedSource(expanded ? null : source)}>
+      aria-controls={id} aria-expanded={expanded} onClick={() => {
+        setOpenedSource(expanded ? null : source);
+        setMatchIndex(0);
+      }}>
       匹配预览
     </button>
     <p id={id} hidden={!expanded} style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
       {expanded && (snippet ? <>{field}：{snippet.before}<mark>{snippet.match}</mark>{snippet.after}</> : "无法在原文准确标记此匹配。")}
     </p>
+    {matches && matches.snippets.length > 1 && <div role="group" aria-label="字段内匹配">
+      <button type="button" className="text-btn" aria-controls={id}
+        aria-disabled={matchIndex === 0} onClick={() => setMatchIndex(index => Math.max(0, index - 1))}>
+        上一处匹配
+      </button>
+      <span aria-live="polite" aria-atomic="true">
+        {matches.truncated
+          ? `已加载摘录中的匹配，第 ${matchIndex + 1} 处（仅显示前 ${matches.snippets.length} 处）`
+          : `第 ${matchIndex + 1} 处，共 ${matches.snippets.length} 处`}
+      </span>
+      <button type="button" className="text-btn" aria-controls={id}
+        aria-disabled={matchIndex === matches.snippets.length - 1}
+        onClick={() => setMatchIndex(index => Math.min(matches.snippets.length - 1, index + 1))}>
+        下一处匹配
+      </button>
+    </div>}
   </>;
 }
 
