@@ -31,10 +31,12 @@ async function checkTeamAcceptanceReceipt(browser,url) {
         });
         window.teamReceiptCopies.push(text);  }}}); });
     page.on("pageerror",e=>errors.push(e.message));
+    let rpcCalls=0;
     await page.route("**/*",async route=>{
       const req=route.request(),u=new URL(req.url());
       if(u.origin!==origin){unexpected.push(u.origin);return route.abort();}
       if(u.pathname!=="/rpc")return route.continue();
+      rpcCalls++;
       const {method,params={}}=req.postDataJSON();let result;
       const requestedRun=[run,otherRun].find(candidate=>candidate.runId===params.runId);
       if(method==="snapshot")result={directory:"",configured:true,teamSpaceSupported:true,machines:[],nodes:[],agents:{revision:1,connected:true,items:[]},tasks:[],conversations:[]};
@@ -163,11 +165,18 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(receiptText).toHaveValue(expected);
     await openLedger.press("Enter");
     await expect(ledgerText).toHaveValue(expectedLedger);
+    const verificationOnly=ledger.getByRole("checkbox",{name:"仅看独立复验任务",exact:true});
+    await verificationOnly.check();
+    await expect(ledger.getByRole("status")).toHaveText("当前筛选下没有验收条目。");
+    await expect(ledgerCopy).toHaveCount(0);
+    await expect(receiptText).toHaveValue(expected);
     items[1].workItemId="review-current";
     const currentLedger=expectedLedger.replace("review\tdelivery\treview","review-current\tdelivery\treview");
     await refresh.press("Enter");
     await expect(ledgerText).toHaveCount(0);
+    await expect(ledger).toHaveJSProperty("open",false);
     await openLedger.press("Enter");
+    await expect(verificationOnly).not.toBeChecked();
     await expect(ledgerText).toHaveValue(currentLedger);
     await openLedger.press("Enter");
     await expect(ledgerText).toHaveCount(0);
@@ -473,6 +482,24 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     assert.equal(await ledgerText.evaluate(box=>box.selectionEnd-box.selectionStart),0);
     await ledgerStatus.selectOption("all");
     await expect(ledgerText).toHaveValue(mixedLedger);
+    const callsBeforeVerification=rpcCalls;
+    await verificationOnly.check();
+    await expect(ledgerText).toHaveValue([ledgerHeader,reviewRows[1],blockedRows[1],acceptedRows[1]].join("\n"));
+    await ledgerStatus.selectOption("review");
+    const verificationReview=[ledgerHeader,reviewRows[1]].join("\n");
+    await expect(ledgerText).toHaveValue(verificationReview);
+    await locate.fill("unknown-kind");
+    await locate.press("Enter");
+    await expect(locateFeedback).toHaveText("此任务 ID 在当前筛选下不可见。");
+    await ledgerCopy.press("Enter");
+    await expect(ledgerFeedback).toHaveText("已复制验收条目元数据。");
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[...copyHistory,filteredLedger,verificationReview]);
+    await expect(receiptText).toHaveValue(expectedMixed);
+    await verificationOnly.uncheck();
+    await expect(ledgerText).toHaveValue(filteredLedger);
+    await expect(locateFeedback).toBeEmpty();
+    await expect(ledgerFeedback).toHaveCount(0);
+    assert.equal(rpcCalls,callsBeforeVerification);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

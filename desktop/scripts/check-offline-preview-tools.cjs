@@ -95,6 +95,7 @@ async function checkAcpBundlePeek(browser,url){
   const fileRows = box.getByRole("list", {name:"文件内容核对",exact:true})
     .getByRole("listitem");
   const differencesOnly = box.getByRole("checkbox", {name:"仅显示差异",exact:true});
+  const review = box.getByRole("combobox", {name:"待核对项",exact:true});
   const copy = box.getByRole("button", {name:"复制文件比较摘要",exact:true});
   const copied = box.getByText("已复制摘要。", {exact:true});
   const identityToggle = box.getByText("核对交付包", {exact:true});
@@ -150,6 +151,7 @@ async function checkAcpBundlePeek(browser,url){
   await chooseSecond(wrapped);
   await compare.press("Enter");
   await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
+  await expect(review.getByRole("option")).toHaveText(["交付包 · 原始字节 SHA-256 · 不同"]);
   await expectIdentity(rawDifferent, sameVersion);
   await expectCopy(`package-bytes differ\ndeclared-version match\n${allFilesMatch}\n${copyFooter}`);
   await expect(fingerprint(box)).toHaveCount(0);
@@ -202,6 +204,7 @@ async function checkAcpBundlePeek(browser,url){
   await expectCopy(`package-bytes differ\ndeclared-version differ\n${allFilesMatch}\n${copyFooter}`);
   await useSecond(value);
   await expect(difference).toHaveText("声明版本、名称、描述和四个文件内容一致。");
+  await expect(review).toHaveCount(0);
   await expectIdentity(rawSame, sameVersion);
   await expectCopy(`package-bytes match\ndeclared-version match\n${allFilesMatch}\n${copyFooter}`);
   await expect(fileRows).toHaveCount(0);
@@ -246,6 +249,7 @@ async function checkAcpBundlePeek(browser,url){
   await expect(rollbackWarning).toHaveCount(0);
   await expect(fileRows).toHaveCount(0);
   await expect(differencesOnly).toHaveCount(0);
+  await expect(review).toHaveCount(0);
   await expect(copy).toHaveCount(0);
   await box.getByRole("button",{name:"清空对比包",exact:true}).press("Enter");
   await expect(difference).toHaveCount(0);
@@ -286,6 +290,7 @@ async function checkAcpBundlePeek(browser,url){
     )).toBe(5);
     await expect(second.getByRole("status")).toHaveText("正在读取源码包。");
     await expect(copy).toHaveCount(0);
+    await expect(review).toHaveCount(0);
     await expect(identityToggle).toHaveCount(0);
   }
 
@@ -390,7 +395,52 @@ async function checkAcpBundlePeek(browser,url){
     "adapter.cjs match", "launch.example.json unknown", "README.md differ", "smoke.cjs match",
     copyFooter,
   ].join("\n"));
+
+  // The declared display name collides with a changed filename. Both digest failures report 比较未知.
+  await useSecond({
+    ...pendingVersion,
+    manifest: { ...pendingVersion.manifest, name: "README.md", description: "PRIVATE-COLLISION" },
+    files: { ...incompleteFiles, "README.md": "PRIVATE-PARTIAL" },
+  });
+  const targets = [
+    ["package:bytes", "交付包 · 原始字节 SHA-256 · 比较未知", labels.filter({ hasText: rawUnknown })],
+    ["package:declared-version", "交付包 · 声明版本 · 不同", labels.filter({ hasText: differentVersion })],
+    ["package:declared-name", "交付包 · 声明名称 · 不同", labels.filter({ hasText: "声明名称不同" })],
+    ["package:declared-description", "交付包 · 声明描述 · 不同", labels.filter({ hasText: "声明描述不同" })],
+    ["file:launch.example.json", "文件 · launch.example.json · 比较未知", fileRows.filter({ hasText: unknownRow })],
+    ["file:README.md", "文件 · README.md · 不同", fileRows.filter({ hasText: differentRow })],
+  ];
+  const options = review.getByRole("option");
+  await expect(options).toHaveText(targets.map(([, label]) => label));
+  await expect(review).toHaveValue("package:bytes");
+  await expect(identity).toBeHidden();
+  const prefix = await review.getAttribute("id");
+  for (let i = targets.length - 1; i >= 0; i--) {
+    const [value, label, row] = targets[i];
+    await expect(options.nth(i)).toHaveJSProperty("label", label);
+    await expect(options.nth(i)).toHaveAccessibleName(label);
+    await differencesOnly.press("Tab");
+    await expect(review).toBeFocused();
+    await page.keyboard.press(i === targets.length - 1 ? "End" : "ArrowUp");
+    await expect(review).toHaveValue(value);
+    await expect(review).toBeFocused();
+    await page.keyboard.press("Tab");
+    const jump = box.getByRole("button", { name: `定位 ${label}`, exact: true });
+    await expect(jump).toBeFocused();
+    await expect(jump).toHaveAttribute("aria-controls", `${prefix}-${value}`);
+    await page.keyboard.press(i % 2 ? "Enter" : "Space");
+    await expect(row).toBeVisible();
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute("id", `${prefix}-${value}`);
+    await expect(row).toHaveAccessibleName(label);
+    if (value.startsWith("file:")) await expect(identity).toBeHidden();
+  }
+  await expect(differencesOnly).toBeChecked();
+  assert.deepEqual(await clipboardWrites(), copiedSummaries);
+  assert.doesNotMatch(await box.evaluate(element => element.outerHTML), /SECRET-|PRIVATE-|私有名字|private note|[a-f0-9]{64}/);
+  await review.press("End");
   await differencesOnly.press("Space");
+  await expect(review).toHaveValue("file:README.md");
   await page.evaluate(() => { delete crypto.subtle.digest; });
 
   await page.evaluate(()=>Object.defineProperty(crypto,"subtle",{configurable:true,value:undefined}));
@@ -398,6 +448,7 @@ async function checkAcpBundlePeek(browser,url){
   await expect(difference).toHaveText(
     "声明版本不同。文件内容比较未知：adapter.cjs、launch.example.json、README.md、smoke.cjs。",
   );
+  await expect(review).toHaveValue("package:bytes");
   await expectIdentity(rawUnknown, differentVersion);
   await expect(second).toContainText("仅显示包内声明");
   await expect(revealFingerprint(second)).toHaveCount(0);

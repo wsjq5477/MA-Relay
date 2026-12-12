@@ -115,21 +115,34 @@ function LedgerContents({ text }: { text: string }) {
   const [taskId, setTaskId] = useState("");
   const [locationFeedback, setLocationFeedback] = useState("");
   const [status, setStatus] = useState("all");
-  const visibleText = status === "all" ? text : text.split("\n")
-    .filter((row, index) => index === 0 || row.endsWith(`\t${status}`)).join("\n");
-  return <>
+  const [verificationOnly, setVerificationOnly] = useState(false);
+  function changeFilters(nextStatus: string, nextVerificationOnly: boolean) {
+    generation.current++;
+    setStatus(nextStatus);
+    setVerificationOnly(nextVerificationOnly);
+    setFeedback("");
+    setLocationFeedback("");
+  }
+  const filters = <>
     <p>清单只含任务 ID、记录类型和记录状态。可选中文本或复制到本机剪贴板。</p>
-    <label>记录状态 <select value={status} onChange={event => {
-      generation.current++;
-      setStatus(event.currentTarget.value);
-      setFeedback("");
-      setLocationFeedback("");
-    }}>
+    <label>记录状态 <select value={status} onChange={event => changeFilters(event.currentTarget.value, verificationOnly)}>
       <option value="all">全部</option>
       <option value="review">待验收</option>
       <option value="blocked">受阻</option>
       <option value="completed">已验收</option>
     </select></label>
+    <label><input type="checkbox" checked={verificationOnly}
+      onChange={event => changeFilters(status, event.currentTarget.checked)} />仅看独立复验任务</label>
+  </>;
+  const [header, ...entries] = text.split("\n");
+  const rows = entries.filter(row => {
+    const [, kind, state] = row.split("\t");
+    return (status === "all" || state === status) && (!verificationOnly || kind === "verification");
+  });
+  if (!rows.length) return <>{filters}<p role="status">当前筛选下没有验收条目。</p></>;
+  const visibleText = [header, ...rows].join("\n");
+  return <>
+    {filters}
     <form autoComplete="off" onSubmit={event => {
       event.preventDefault();
       const box = field.current;
@@ -142,7 +155,7 @@ function LedgerContents({ text }: { text: string }) {
         setLocationFeedback(!valid
           ? "任务 ID 须为 1–128 个英文字母、数字、下划线或连字符。"
           : text.includes(rowPrefix)
-            ? "此任务 ID 在当前状态筛选下不可见。"
+            ? (verificationOnly ? "此任务 ID 在当前筛选下不可见。" : "此任务 ID 在当前状态筛选下不可见。")
             : "当前验收条目清单中没有此任务 ID。");
         return;
       }
@@ -174,7 +187,7 @@ function LedgerContents({ text }: { text: string }) {
         field.current?.select();
       }
     }}>复制条目元数据</button>
-    <textarea key={status} aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={visibleText} style={{ whiteSpace: "pre", lineHeight: 1.5 }} />
+    <textarea key={`${status}-${verificationOnly}`} aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={visibleText} style={{ whiteSpace: "pre", lineHeight: 1.5 }} />
     {feedback && <p role="status">{feedback}</p>}
   </>;
 }

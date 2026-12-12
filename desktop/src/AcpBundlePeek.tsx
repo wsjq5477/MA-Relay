@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 const expectedFiles = ["adapter.cjs", "launch.example.json", "README.md", "smoke.cjs"] as const;
 const maxBundle = 4 * 1024 * 1024;
@@ -270,12 +270,15 @@ export default function AcpBundlePeek() {
   const packages = useRef<[DigestBundle | null, DigestBundle | null]>([null, null]);
   const [comparison, setComparison] = useState<Comparison>(null);
   const [differencesOnly, setDifferencesOnly] = useState(false);
+  const reviewId = useId();
+  const [reviewKey, setReviewKey] = useState("");
   const [copyStatus, setCopyStatus] = useState<"copying" | "copied" | "failed" | null>(null);
   const copyGeneration = useRef(0);
 
   function updatePackage(slot: 0 | 1, bundle: DigestBundle | null) {
     copyGeneration.current++;
     setCopyStatus(null);
+    setReviewKey("");
     packages.current[slot] = bundle;
     const [first, second] = packages.current;
     if (!first || !second) {
@@ -333,6 +336,26 @@ export default function AcpBundlePeek() {
     ? comparison.files.filter(({ status }) => !showDifferences || status !== "match")
     : [];
 
+  const targets: { value: string; id: string; label: string }[] = [];
+  if (canFilter) {
+    const { rawMatch, versionChange, declarations } = comparison;
+    const add = (value: string, title: string, status: ComparisonStatus) => {
+      if (status === "match") return;
+      targets.push({ value, id: `${reviewId}-${value}`, label: `${title} · ${declarationStatusLabels[status]}` });
+    };
+    add("package:bytes", "交付包 · 原始字节 SHA-256", rawMatch === null ? "unknown" : rawMatch ? "match" : "differ");
+    add("package:declared-version", "交付包 · 声明版本", versionChange ? "differ" : "match");
+    for (const { key, label, copyKey } of declarationFields) {
+      add(`package:${copyKey}`, `交付包 · ${label}`, declarations[key]);
+    }
+    for (const { before, status } of visibleFiles) add(`file:${before.name}`, `文件 · ${before.name}`, status);
+  }
+  const selected = targets.find(item => item.value === reviewKey) ?? targets[0];
+  function reviewRow(value: string) {
+    const item = targets.find(target => target.value === value);
+    return item ? { id: item.id, tabIndex: -1, "aria-label": item.label } : {};
+  }
+
   return <details className="settings-local-inspection">
     <summary>预览 ACP 源码包</summary>
     <section aria-label="ACP 源码包离线预览">
@@ -353,15 +376,33 @@ export default function AcpBundlePeek() {
         {comparison.versionChange &&
           isStableVersionRollback(comparison.versionChange.before, comparison.versionChange.after) &&
           <p role="status">对比包声明的版本更低。若非有意回退，请重新选择对比包。</p>}
+        {selected && <div>
+          <label htmlFor={reviewId}>待核对项</label>
+          <select id={reviewId} value={selected.value} style={{ maxWidth: "100%" }}
+            onChange={event => setReviewKey(event.currentTarget.value)}>
+            {targets.map(({ value, label }) =>
+              <option key={value} value={value} aria-label={label}>{label}</option>)}
+          </select>
+          <button type="button" className="btn small" aria-label={`定位 ${selected.label}`}
+            aria-controls={selected.id} onClick={() => {
+              const row = document.getElementById(selected.id);
+              const details = row?.closest("details");
+              if (details && !details.open) details.open = true;
+              row?.focus();
+            }}>定位</button>
+        </div>}
         <details>
           <summary>核对交付包</summary>
           <ul aria-label="交付包核对结果">
-            <li>{comparison.rawMatch === null ? "所选包原始字节 SHA-256 比较未知"
+            <li {...reviewRow("package:bytes")}>{comparison.rawMatch === null ? "所选包原始字节 SHA-256 比较未知"
               : comparison.rawMatch ? "所选包原始字节 SHA-256 一致" : "所选包原始字节 SHA-256 不同"}</li>
-            <li>{comparison.versionChange ? "声明版本不同" : "声明版本相同"}</li>
+            <li {...reviewRow("package:declared-version")}>{comparison.versionChange ? "声明版本不同" : "声明版本相同"}</li>
             {declarationFields
               .filter(({ key }) => !showDifferences || comparison.declarations[key] !== "match")
-              .map(({ key, label }) => <li key={key}>{label}{declarationStatusLabels[comparison.declarations[key]]}</li>)}
+              .map(({ key, label, copyKey }) =>
+                <li key={copyKey} {...reviewRow(`package:${copyKey}`)}>
+                  {label}{declarationStatusLabels[comparison.declarations[key]]}
+                </li>)}
           </ul>
         </details>
         {comparison.files.some(({ before, after }) => before.missingContent || after.missingContent) &&
@@ -369,7 +410,7 @@ export default function AcpBundlePeek() {
         {visibleFiles.length > 0 &&
           <ul aria-label="文件内容核对">
             {visibleFiles.map(({ before, after, status }) =>
-              <li key={before.name}>
+              <li key={before.name} {...reviewRow(`file:${before.name}`)}>
                 {before.name} · {status === "match" ? "内容一致" : status === "differ" ? "内容有差异" : "比较未知"}
                 {" · 原包 "}{before.bytes} 字节{before.missingContent ? "（缺少内容）" : ""}
                 {" → 对比包 "}{after.bytes} 字节{after.missingContent ? "（缺少内容）" : ""}
