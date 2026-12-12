@@ -40,6 +40,7 @@ type Integrity =
 type Baseline = Pick<Preview, "id" | "version" | "protocol"> & {
   selection: number;
   statuses: ReadonlyMap<ToolRole, MappingStatus>;
+  purposeStatuses: ReadonlyMap<Scope, MappingStatus>;
   fromFile: boolean; fileDigest: string | null;
 };
 
@@ -217,6 +218,12 @@ export default function MemoryManifestPreview() {
       const before = baseline.statuses.get(role) ?? "未知";
       return before === after ? [] : [{ role, before, after }];
     }))
+    : [];
+  const purposeChanges = baseline && handoff?.sameProvider && handoff.sameProtocol
+    ? handoff.candidate.review.flatMap(({ scope, status: after }) => {
+      const before = baseline.purposeStatuses.get(scope) ?? "未知";
+      return before === after ? [] : [{ label: scope[0], before, after }];
+    })
     : [];
   const requirements = preview && preparation[preview.protocol];
   const exampleRequirements = preview && preview.protocol !== exampleProtocol
@@ -425,7 +432,11 @@ export default function MemoryManifestPreview() {
             const { id, version, protocol, selection, review } = preview;
             const statuses = new Map(review.flatMap(({ mappings }) =>
               mappings.map(({ role, status }) => [role, status] as const)));
-            setBaseline({ id, version, protocol, selection, statuses, fromFile: Boolean(fileBytes), fileDigest });
+            const purposeStatuses = new Map(review.map(({ scope, status }) => [scope, status] as const));
+            setBaseline({
+              id, version, protocol, selection, statuses, purposeStatuses,
+              fromFile: Boolean(fileBytes), fileDigest,
+            });
           }}>
             将当前清单设为基线
           </button>
@@ -446,13 +457,22 @@ export default function MemoryManifestPreview() {
               <p>提供方标识{handoff.sameProvider ? "完全一致" : "不同"}。</p>
               <p>声明协议{handoff.sameProtocol ? "一致" : "不同"}。</p>
               {handoff.sameProvider && handoff.sameProtocol ? (
-                mappingChanges.length > 0 ? (
-                  <ul aria-label="逐项映射状态变化">
-                    {mappingChanges.map(({ role, before, after }) => (
-                      <li key={role}>{role}：基线 {before} → 候选 {after}</li>
-                    ))}
-                  </ul>
-                ) : <p>逐项映射状态没有变化。</p>
+                <>
+                  {purposeChanges.length > 0 ? (
+                    <ul aria-label="用途状态变化">
+                      {purposeChanges.map(({ label, before, after }) => (
+                        <li key={label}>{label}：{before} → {after}</li>
+                      ))}
+                    </ul>
+                  ) : <p>用途审阅状态没有变化。</p>}
+                  {mappingChanges.length > 0 ? (
+                    <ul aria-label="逐项映射状态变化">
+                      {mappingChanges.map(({ role, before, after }) => (
+                        <li key={role}>{role}：基线 {before} → 候选 {after}</li>
+                      ))}
+                    </ul>
+                  ) : <p>逐项映射状态没有变化。</p>}
+                </>
               ) : <p>无法比较逐项映射状态。提供方标识和声明协议需一致。</p>}
               <p role="status">原始文件字节：{byteComparison}。</p>
               <p>实际兼容性、安装状态、工具可用性和操作权限均未知。</p>

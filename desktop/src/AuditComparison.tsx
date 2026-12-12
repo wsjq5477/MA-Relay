@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { labels } from "./api";
 import type { Task } from "./types";
 import { formatUtcTimestamp } from "./UtcTimestamp";
@@ -79,6 +79,15 @@ function withSlot(selection: Selection, slot: Slot, item: SlotFact | null): Sele
 }
 
 type ComparisonReceipt = { key: string; text: string; updateDeltaMs: number | null };
+type ComparisonUnavailable =
+  | { available: false; reason: "inactive" | "snapshot-unverified" | "selection-incomplete" }
+  | {
+    available: false;
+    reason: "changed" | "historical" | "source-missing" | "duplicate" | "filtered-out" | "facts-mismatch";
+    slot: Slot;
+  };
+type ComparisonEligibility = { available: true; receipt: ComparisonReceipt } | ComparisonUnavailable;
+
 
 function comparisonStatus(status: Fact["status"]) {
   return Object.hasOwn(labels, status) ? labels[status] : null;
@@ -92,39 +101,54 @@ function comparisonSummaryLine(label: string, a: string | null, b: string | null
   return `${label}：${comparisonResult(a, b)}（A ${a ?? unknown}，B ${b ?? unknown}）`;
 }
 
-export function buildAuditComparisonReceipt(
+function evaluateAuditComparisonReceipt(
   scope: string,
   current: boolean,
   tasks: readonly Task[],
   filtered: readonly { task: Task }[],
   choice: Choice,
-): ComparisonReceipt | null {
-  if (!current || choice.scope !== scope || !choice.open || choice.selected.length !== 2) {
-    return null;
-  }
+): ComparisonEligibility {
+  if (choice.scope !== scope || !choice.open) return { available: false, reason: "inactive" };
+  if (!current) return { available: false, reason: "snapshot-unverified" };
 
   const [a, b] = choice.selected;
-  if (!a || !b || a.key === b.key) return null;
-
-  for (const item of [a, b]) {
-    if (item.historical || item.changed) return null;
-
-    const source = tasks.filter(task => identity(task) === item.key);
-    const visible = filtered.filter(({ task }) => identity(task) === item.key);
-    if (source.length !== 1 || visible.length !== 1) return null;
-
-    for (const task of [source[0]!, visible[0]!.task]) {
-      if (!same(facts(task, item.key), item)) {
-        return null;
-      }
-    }
+  if (choice.selected.length !== 2 || !a || !b || a.key === b.key) {
+    return { available: false, reason: "selection-incomplete" };
   }
+
+  const pair = [a, b] as const;
+  const changed = slots.find(slot => pair[slot].changed);
+  if (changed !== undefined) return { available: false, reason: "changed", slot: changed };
+
+  const historical = slots.find(slot => pair[slot].historical);
+  if (historical !== undefined) return { available: false, reason: "historical", slot: historical };
+
+  const matches = slots.map(slot => ({
+    slot,
+    source: tasks.filter(task => identity(task) === pair[slot].key),
+    visible: filtered.filter(({ task }) => identity(task) === pair[slot].key),
+  }));
+
+  const missing = matches.find(({ source }) => source.length === 0);
+  if (missing) return { available: false, reason: "source-missing", slot: missing.slot };
+
+  const duplicate = matches.find(({ source, visible }) => source.length > 1 || visible.length > 1);
+  if (duplicate) return { available: false, reason: "duplicate", slot: duplicate.slot };
+
+  const hidden = matches.find(({ visible }) => visible.length === 0);
+  if (hidden) return { available: false, reason: "filtered-out", slot: hidden.slot };
+
+  const mismatch = matches.find(({ slot, source, visible }) => {
+    const item = pair[slot];
+    return !same(facts(source[0]!, item.key), item) || !same(facts(visible[0]!.task, item.key), item);
+  });
+  if (mismatch) return { available: false, reason: "facts-mismatch", slot: mismatch.slot };
 
   const updateDeltaMs = a.updatedAt === null || b.updatedAt === null
     ? null
     : Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
 
-  return {
+  const receipt: ComparisonReceipt = {
     key: JSON.stringify([scope, a.key, b.key]),
     updateDeltaMs,
     text: [
@@ -137,6 +161,18 @@ export function buildAuditComparisonReceipt(
       ]),
     ].join("\n"),
   };
+  return { available: true, receipt };
+}
+
+export function buildAuditComparisonReceipt(
+  scope: string,
+  current: boolean,
+  tasks: readonly Task[],
+  filtered: readonly { task: Task }[],
+  choice: Choice,
+): ComparisonReceipt | null {
+  const comparison = evaluateAuditComparisonReceipt(scope, current, tasks, filtered, choice);
+  return comparison.available ? comparison.receipt : null;
 }
 
 export function useAuditComparison(scope: string, tasks: Task[], filtered: readonly { task: Task }[], current: boolean) {
@@ -153,7 +189,9 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
     return { source, visible };
   }, [open, current, tasks, filtered]);
 
+  const comparison = evaluateAuditComparisonReceipt(scope, current, tasks, filtered, state);
   const selected: SelectedSlot[] = [];
+
   for (const slot of slots) {
     const item = view.selected[slot];
     if (item) selected.push({ slot, item, verification: verify(item, source, visible) });
@@ -219,7 +257,8 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
     clear,
     select,
     row,
-    receipt: buildAuditComparisonReceipt(scope, current, tasks, filtered, state),
+    receipt: comparison.available ? comparison.receipt : null,
+    unavailable: comparison.available ? undefined : comparison,
   };
 }
 
@@ -351,11 +390,36 @@ function observedUpdateDelta(deltaMs: number | null) {
   return `B ${deltaMs > 0 ? "晚于" : "早于"} A ${Math.abs(deltaMs)} 毫秒`;
 }
 
-export function AuditComparisonPanel({ selected, clear, receipt }: {
+function comparisonUnavailableText(unavailable?: ComparisonUnavailable) {
+  if (!unavailable) return "核对当前范围内的两条当前记录后可复制。";
+  if (!("slot" in unavailable)) {
+    switch (unavailable.reason) {
+      case "inactive": return "";
+      case "snapshot-unverified": return "当前快照未验证";
+      case "selection-incomplete": return "请选择两条不同的原任务";
+    }
+  }
+  const record = `记录 ${unavailable.slot === 0 ? "A" : "B"}`;
+  switch (unavailable.reason) {
+    case "changed": return `${record} 已变化，请移除后重新选择`;
+    case "historical": return `${record} 为历史快照，无法生成当前收据`;
+    case "source-missing": return `当前快照未包含${record}`;
+    case "duplicate": return `${record} 存在重复匹配，无法唯一核对`;
+    case "filtered-out": return `${record} 不在当前筛选结果中`;
+    case "facts-mismatch": return `${record} 与所选记录不一致`;
+  }
+}
+
+export function AuditComparisonPanel({ selected, clear, receipt, unavailable }: {
   selected: SelectedSlot[];
+  unavailable?: ComparisonUnavailable;
   clear: (slot?: Slot) => void;
   receipt: ComparisonReceipt | null;
 }) {
+  const reasonId = useId();
+
+  if (unavailable?.reason === "inactive") return null;
+
   const a = selected.find(item => item.slot === 0 && item.verification === "verified")?.item;
   const b = selected.find(item => item.slot === 1 && item.verification === "verified")?.item;
   const updateDeltaMs = receipt?.updateDeltaMs ?? null;
@@ -385,11 +449,11 @@ export function AuditComparisonPanel({ selected, clear, receipt }: {
       {receipt ? (
         <ComparisonReceiptCopy key={JSON.stringify([receipt.key, receipt.text])} text={receipt.text}/>
       ) : (
-        <div>
-          <button type="button" className="btn small" disabled>复制对比收据</button>
-          <p>核对当前范围内的两条当前记录后可复制。</p>
-        </div>
+        <button type="button" className="btn small" aria-describedby={reasonId} disabled>复制对比收据</button>
       )}
+      <div id={reasonId} role="status" style={{ overflowWrap: "anywhere" }}>
+        {receipt ? null : comparisonUnavailableText(unavailable)}
+      </div>
     </section>
   );
 }

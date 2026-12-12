@@ -343,7 +343,7 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
         {auditControls?.presets}
         <button type="button" className="text-btn audit-comparison-toggle" ref={compareToggle}
           aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
-        {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} clear={slot => {
+        {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} unavailable={comparison.unavailable} clear={slot => {
           comparison.clear(slot);
           compareToggle.current?.focus();
         }} />}

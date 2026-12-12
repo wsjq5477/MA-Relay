@@ -91,6 +91,7 @@ async function checkAuditComparison(browser, url) {
     await expect(choose(a.machineId,"another-task")).toBeDisabled();
     const copy=panel.getByRole("button",{name:"复制对比收据",exact:true});
     await expect(copy).toBeDisabled();
+    await expect(copy).toHaveAccessibleDescription("记录 B 为历史快照，无法生成当前收据");
     await choose(b.machineId,"equal-task").press("Enter");
     await choose(a.machineId,"another-task").press("Enter");
     const summaryLine=async (field,result)=>{
@@ -156,6 +157,7 @@ async function checkAuditComparison(browser, url) {
     await expect(remove("B")).toBeVisible();
     await expect(table).toHaveCount(0);
     await expect(copy).toBeDisabled();
+    await expect(copy).toHaveAccessibleDescription("记录 A 不在当前筛选结果中");
     await search.clear();
     await expect(held("A","暂无法核对")).toHaveCount(0);
     await expect(copy).toBeEnabled();
@@ -177,6 +179,7 @@ async function checkAuditComparison(browser, url) {
     await refresh();
     await expect(held("B","记录已变化")).toBeVisible();
     await expect(copy).toBeDisabled();
+    await expect(copy).toHaveAccessibleDescription("记录 B 已变化，请移除后重新选择");
     await remove("B").press("Enter");
     await expect(choose(b.machineId,"equal-task")).toBeEnabled();
     await choose(b.machineId,"equal-task").press("Enter");

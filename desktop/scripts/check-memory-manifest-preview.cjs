@@ -334,6 +334,10 @@ async function checkMemoryManifestPreview(browser,url){
   const handoffDisclosure=box.getByText("查看版本交接对照",{exact:true});
   const handoffView=box.getByRole("region",{name:"版本交接对照",exact:true});
   const changes=handoffView.getByRole("list",{name:"逐项映射状态变化",exact:true});
+  const purposeChanges=handoffView.getByRole("list",{name:"用途状态变化",exact:true});
+  const purposeRows=purposeChanges.getByRole("listitem");
+  const purposeUnchanged=box.getByText("用途审阅状态没有变化。",{exact:true});
+  const writeRecovery="贡献（写入）：缺少映射 → 可立即审阅";
   const pinned=box.getByText(/^已固定基线版本 1\.2\.3。/);
   await expect(pin).toHaveCount(0);
   await load(JSON.stringify(handoffBase));
@@ -343,6 +347,7 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(pinned).toContainText("请预览候选清单。");
   await expect(handoffDisclosure).toHaveCount(0);
   await paste.fill(JSON.stringify(handoffNext));
+  await expect(handoffDisclosure).toHaveCount(0);
   await previewPaste.press("Enter");
   await expect(paste).toHaveValue("");
   await expect(handoffView).toHaveCount(0);
@@ -358,6 +363,7 @@ async function checkMemoryManifestPreview(browser,url){
    "read：基线 映射与声明协议不符 → 候选 可立即审阅",
    "write：基线 缺少映射 → 候选 可立即审阅",
   ]);
+  await expect(purposeRows).toHaveText([writeRecovery]);
   await expect(handoffView).not.toContainText(/PRIVATE|handoff-memory|bm_|note_/);
   await expect(box).not.toContainText(/PRIVATE|private-name/);
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -370,6 +376,8 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(handoffView).toContainText("候选版本 2.0.1。");
   await expect(handoffView).toContainText("逐项映射状态没有变化。");
   await expect(changes).toHaveCount(0);
+  await expect(purposeUnchanged).toBeVisible();
+  await expect(purposeChanges).toHaveCount(0);
 
   await paste.fill("{");
   await previewPaste.press("Enter");
@@ -379,12 +387,31 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(handoffView).toHaveCount(0);
   await expect(pinned).toContainText("请预览候选清单。");
 
+  const categoryNext={...handoffBase,version:"2.0.2",toolMapping:{
+   ...handoffBase.toolMapping,read:"bm_search",delete:"bm_delete",
+  }};
+  const categoryRaw=JSON.stringify(categoryNext);
+  await load(categoryRaw);
+  await handoffDisclosure.press("Enter");
+  await expect(handoffView).toContainText("候选版本 2.0.2。");
+  await expect(purposeRows).toHaveText([
+   "查找（搜索和读取）：映射与声明协议不符 → 同一工具映射到多个操作",
+   "移除（删除）：映射与声明协议不符 → 可立即审阅",
+  ]);
+  assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+
+  await load(categoryRaw.padEnd(4097));
+  await expect(status).toHaveText("清单超过 4 KiB。");
+  await expect(handoffDisclosure).toHaveCount(0);
+
   await load(JSON.stringify({...handoffNext,id:"other-memory",name:handoffBase.name}));
   await handoffDisclosure.press("Enter");
   await expect(handoffView).toContainText("提供方标识不同。");
   await expect(handoffView).toContainText("声明协议一致。");
   await expect(handoffView).toContainText("无法比较逐项映射状态。");
   await expect(changes).toHaveCount(0);
+  await expect(purposeChanges).toHaveCount(0);
+  await expect(purposeUnchanged).toHaveCount(0);
   await load(JSON.stringify({...handoffNext,protocol:"agentbridge-memory-v1"}));
   await expect(picked).toContainText("agentbridge-memory-v1");
   await handoffDisclosure.press("Enter");
@@ -392,8 +419,42 @@ async function checkMemoryManifestPreview(browser,url){
   await expect(handoffView).toContainText("声明协议不同。");
   await expect(handoffView).toContainText("无法比较逐项映射状态。");
   await expect(changes).toHaveCount(0);
+  await expect(purposeChanges).toHaveCount(0);
+  await expect(purposeUnchanged).toHaveCount(0);
+
+  await picker.evaluate((input, raw)=>{
+   const file=new File([raw],"stale-private.synthetic.json");
+   Object.defineProperty(file,"arrayBuffer",{value:()=>new Promise(resolve=>{
+    window.finishManifestRead=()=>resolve(new TextEncoder().encode(raw).buffer);
+   })});
+   const transfer=new DataTransfer();
+   transfer.items.add(file);
+   input.files=transfer.files;
+   input.dispatchEvent(new Event("change",{bubbles:true}));
+  },categoryRaw);
+  await expect(status).toHaveText("正在读取本地清单。");
+  await expect(handoffDisclosure).toHaveCount(0);
+  await paste.fill(JSON.stringify(handoffNext));
+  await previewPaste.press("Enter");
+  await handoffDisclosure.press("Enter");
+  await expect(purposeRows).toHaveText([writeRecovery]);
+  await page.evaluate(async()=>{
+   window.finishManifestRead();
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  await expect(handoffView).toContainText("候选版本 2.0.0。");
+  await expect(purposeRows).toHaveText([writeRecovery]);
+
+  await pin.press("Enter");
+  const repinned=box.getByText(/^已固定基线版本 2\.0\.0。/);
+  await expect(repinned).toHaveText("已固定基线版本 2.0.0。请预览候选清单。");
+  await expect(handoffDisclosure).toHaveCount(0);
+  await load(JSON.stringify(handoffBase));
+  await expect(picked).toContainText("1.2.3");
+  await handoffDisclosure.press("Enter");
+  await expect(purposeRows).toHaveText(["贡献（写入）：可立即审阅 → 缺少映射"]);
   await clear.press("Enter");
-  await expect(pinned).toHaveCount(0);
+  await expect(repinned).toHaveCount(0);
   await expect(handoffDisclosure).toHaveCount(0);
   assert.deepEqual(await effects.jsonValue(),[]);
   assert.deepEqual(outbound,[]);
