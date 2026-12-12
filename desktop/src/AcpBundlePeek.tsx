@@ -231,6 +231,19 @@ type BundleComparison = {
 };
 type Comparison = "different-id" | BundleComparison | null;
 
+function isStableVersionRollback(before: string, after: string): boolean {
+  const stable = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+  if (!stable.test(before) || !stable.test(after)) return false;
+
+  const afterParts = after.split(".");
+  for (const [index, previous] of before.split(".").entries()) {
+    const current = afterParts[index]!;
+    if (current.length !== previous.length) return current.length < previous.length;
+    if (current !== previous) return current < previous;
+  }
+  return false;
+}
+
 function comparisonSummary(comparison: "different-id" | BundleComparison, differencesOnly: boolean): string {
   if (comparison === "different-id") return "插件标识不同，无法比较文件内容。";
 
@@ -337,6 +350,9 @@ export default function AcpBundlePeek() {
         {comparisonSummary(comparison, showDifferences)}
       </p>}
       {canFilter && <>
+        {comparison.versionChange &&
+          isStableVersionRollback(comparison.versionChange.before, comparison.versionChange.after) &&
+          <p role="status">对比包声明的版本更低。若非有意回退，请重新选择对比包。</p>}
         <details>
           <summary>核对交付包</summary>
           <ul aria-label="交付包核对结果">

@@ -77,6 +77,7 @@ async function checkAcpBundlePeek(browser,url){
   const partner=box.locator('input[aria-label="选择对比 ACP 源码包"]');
   const compare=box.getByRole("button",{name:"预览对比包",exact:true});
   const difference=box.getByRole("status",{name:"文件内容比较",exact:true});
+  const rollbackWarning = box.getByText("对比包声明的版本更低。若非有意回退，请重新选择对比包。", { exact: true });
   const first = box.getByRole("group", {name:"选择 ACP 源码包", exact:true});
   const second = box.getByRole("group", {name:"选择对比 ACP 源码包", exact:true});
   const revealFingerprint = slot => slot.getByRole("button", {name:"显示文件 SHA-256", exact:true});
@@ -133,6 +134,7 @@ async function checkAcpBundlePeek(browser,url){
   await view(JSON.stringify({...value,manifest:{...value.manifest,description:undefined}}, null, 2));
   await useSecond({...value,manifest:{...value.manifest,name:"SECRET-CHANGED-DECLARATION",description:""}});
   await expect(difference).toHaveText("声明版本相同。声明名称不同。声明描述不同。四个声明文件的内容一致。");
+  await expect(rollbackWarning).toHaveCount(0);
   await differencesOnly.press("Space");
   await expect(difference).toHaveText("声明名称不同。声明描述不同。");
   await identityToggle.press("Enter");
@@ -209,9 +211,39 @@ async function checkAcpBundlePeek(browser,url){
   await expect(revealFingerprint(box)).toHaveCount(2);
   await expect(fingerprint(box)).toHaveCount(0);
   await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
+  await expect(rollbackWarning).toHaveCount(0);
 
-  await useSecond({...value,manifest:{...value.manifest,id:"fixture.other"}});
+  const withVersion = version => ({ ...value, manifest: { ...value.manifest, version } });
+  for (const [before, after, warns] of [
+    ["1.10.0", "1.9.0", true],
+    ["1.9.0", "1.10.0", false],
+    ["9007199254740993.0.0", "9007199254740992.0.0", true],
+    ["2.0.0", "1.9.9-rc.1", false],
+    ["2.0.0-rc.1", "1.9.9", false],
+    ["2.0.0", "1.9.9", true],
+  ]) {
+    await view(JSON.stringify(withVersion(before), null, 2));
+    await useSecond(withVersion(after));
+    await expect(difference).toHaveText("声明版本不同。四个声明文件的内容一致。");
+    if (warns) await expect(rollbackWarning).toBeVisible();
+    else await expect(rollbackWarning).toHaveCount(0);
+  }
+  await differencesOnly.press("Space");
+  await expect(difference).toHaveText("声明版本 2.0.0 → 1.9.9。");
+  await expect(rollbackWarning).toBeVisible();
+  await differencesOnly.press("Space");
+
+  await first.getByRole("button", { name: "清空源码包", exact: true }).press("Enter");
+  await expect(rollbackWarning).toHaveCount(0);
+  await view(JSON.stringify(withVersion("2.0.0"), null, 2));
+  await expect(rollbackWarning).toBeVisible();
+  await second.getByRole("button", { name: "清空对比包", exact: true }).press("Enter");
+  await expect(rollbackWarning).toHaveCount(0);
+
+  await view(valid);
+  await useSecond({ ...value, manifest: { ...value.manifest, id: "fixture.other", version: "1.2.2" } });
   await expect(difference).toContainText("插件标识不同");
+  await expect(rollbackWarning).toHaveCount(0);
   await expect(fileRows).toHaveCount(0);
   await expect(differencesOnly).toHaveCount(0);
   await expect(copy).toHaveCount(0);
@@ -248,7 +280,7 @@ async function checkAcpBundlePeek(browser,url){
       };
       window.acpComparisonGate = { digests, release };
     });
-    await useSecond(pendingVersion);
+    await useSecond(withVersion("1.2.2"));
     await expect.poll(() => page.evaluate(
       () => window.acpComparisonGate.digests.length,
     )).toBe(5);
@@ -278,6 +310,7 @@ async function checkAcpBundlePeek(browser,url){
   await releaseSecond();
   await expect(fingerprint(second)).toHaveValue(replacementDigest);
   await expect(difference).toHaveText(replacementSummary);
+  await expect(rollbackWarning).toHaveCount(0);
   await expect(labels).toHaveText([rawDifferent, differentVersion, "声明名称相同", "声明描述相同"]);
   await expect(fileRows.last()).toHaveText(
     "smoke.cjs · 内容有差异 · 原包 13 字节 → 对比包 24 字节",
