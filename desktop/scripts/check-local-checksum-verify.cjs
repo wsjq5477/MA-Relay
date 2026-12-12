@@ -123,6 +123,13 @@ async function checkLocalChecksumVerify(browser,url) {
   const row=name=>coverage.getByRole("listitem").filter({has:page.getByText(name,{exact:true})});
   const other=name=>({...f(truth),name});
   const bad=Buffer.from([0,255,34,3,28]);
+  const readsBeforePathManifest=await page.evaluate(()=>window.testFileReads);
+  await manifestInput.fill(manifest+"\n"+hash+"  ./SECRET-PATH/other.bin");
+  await expect(manifestInput).toHaveAttribute("aria-invalid","true");
+  await expect(region.getByText(/^未核对：第 2 行包含路径。/)).toBeVisible();
+  await expect(region.getByText(/^未核对：第 2 行包含路径。/)).not.toContainText("SECRET-PATH");
+  await expect(verify).toBeDisabled();
+  assert.equal(await page.evaluate(()=>window.testFileReads),readsBeforePathManifest);
   await manifestInput.fill(`${manifest}\n${hash}  second.bin\n${hash}  absent.bin`);
   await expect(track).not.toBeChecked();
   await expect(coverage.getByRole("listitem")).toHaveCount(0);

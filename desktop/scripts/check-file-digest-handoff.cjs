@@ -162,7 +162,7 @@ async function checkFileDigestHandoff(browser,url) {
    [`${otherEntry}\n${hash}  Synthetic.bin`,missing],
    [`${selectedEntry}\n${hash}  synthetic.bin`,duplicate],
    [`${selectedEntry}\n${mismatchHash}  synthetic.bin`,duplicate],
-   [`${selectedEntry}\n${otherHash}  nested/${otherName}`,invalid],
+   [`${selectedEntry}\n${otherHash}  nested/${otherName}`,"未核对：第 2 行包含路径。请向发布方索取仅含文件名的 SHA256SUMS 清单。也可将原清单中已有的无路径条目原样复制到单独的清单中。"],
    [`${selectedEntry}\n${otherHash}  ${otherName}\u0085`,invalid],
    [`${selectedEntry}\n${malformed}  ${otherName}`,invalid],
    [Array.from({length:33},(_,index)=>`${hash}  fixture-${index}.bin`).join("\n"),"未核对：清单最多 32 条。"],

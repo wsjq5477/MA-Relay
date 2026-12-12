@@ -107,18 +107,18 @@ async function checkAcpBundlePeek(browser,url){
   async function expectIdentity(raw, version) {
     await expect(identity).toBeHidden();
     await identityToggle.press("Enter");
-    await expect(labels).toHaveText([raw, version]);
+    await expect(labels).toHaveText(await differencesOnly.isChecked() ? [raw, version] : [raw, version, "声明名称相同", "声明描述相同"]);
     assert.ok(await box.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   }
   const clipboardWrites = () => page.evaluate(() => window.acpComparisonCopies);
   const copiedSummaries = [];
   const allFilesMatch = "adapter.cjs match\nlaunch.example.json match\nREADME.md match\nsmoke.cjs match";
-  const copyFooter = "仅比较所选包的原始字节、声明版本和文件内容，不验证来源或安装。";
+  const copyFooter = "仅比较所选包的原始字节、清单声明和文件内容。来源与安装状态须另行核验。";
   async function expectCopy(expected, key = "Enter") {
     assert.deepEqual(await clipboardWrites(), copiedSummaries);
     await copy.press(key);
     await expect(copied).toBeVisible();
-    copiedSummaries.push(expected);
+    copiedSummaries.push(expected.includes("declared-name ") ? expected : expected.replace(/(declared-version [^\n]+\n)/, "$1declared-name match\ndeclared-description match\n"));
     assert.deepEqual(await clipboardWrites(), copiedSummaries);
   }
   await page.evaluate(() => {
@@ -130,6 +130,17 @@ async function checkAcpBundlePeek(browser,url){
   });
   await expect(differencesOnly).toHaveCount(0);
   await expect(copy).toHaveCount(0);
+  await view(JSON.stringify({...value,manifest:{...value.manifest,description:undefined}}, null, 2));
+  await useSecond({...value,manifest:{...value.manifest,name:"SECRET-CHANGED-DECLARATION",description:""}});
+  await expect(difference).toHaveText("声明版本相同。声明名称不同。声明描述不同。四个声明文件的内容一致。");
+  await differencesOnly.press("Space");
+  await expect(difference).toHaveText("声明名称不同。声明描述不同。");
+  await identityToggle.press("Enter");
+  await expect(labels).toHaveText([rawDifferent,sameVersion,"声明名称不同","声明描述不同"]);
+  await expect(box).not.toContainText(/SECRET-|私有名字/);
+  await expectCopy(["package-bytes differ","declared-version match","declared-name differ","declared-description differ",allFilesMatch,copyFooter].join("\n"));
+  await differencesOnly.press("Space");
+  await view(valid);
   const wrapped = Buffer.from(`\ufeff${valid.replace(/\n/g, "\r\n")}\r\n`, "utf8");
   const originalDigest = sha256(Buffer.from(valid, "utf8"));
   const wrappedDigest = sha256(wrapped);
@@ -188,7 +199,7 @@ async function checkAcpBundlePeek(browser,url){
   await expect(fileRows).toHaveCount(0);
   await expectCopy(`package-bytes differ\ndeclared-version differ\n${allFilesMatch}\n${copyFooter}`);
   await useSecond(value);
-  await expect(difference).toHaveText("所比较的声明版本和四个文件内容一致。");
+  await expect(difference).toHaveText("声明版本、名称、描述和四个文件内容一致。");
   await expectIdentity(rawSame, sameVersion);
   await expectCopy(`package-bytes match\ndeclared-version match\n${allFilesMatch}\n${copyFooter}`);
   await expect(fileRows).toHaveCount(0);
@@ -267,7 +278,7 @@ async function checkAcpBundlePeek(browser,url){
   await releaseSecond();
   await expect(fingerprint(second)).toHaveValue(replacementDigest);
   await expect(difference).toHaveText(replacementSummary);
-  await expect(labels).toHaveText([rawDifferent, differentVersion]);
+  await expect(labels).toHaveText([rawDifferent, differentVersion, "声明名称相同", "声明描述相同"]);
   await expect(fileRows.last()).toHaveText(
     "smoke.cjs · 内容有差异 · 原包 13 字节 → 对比包 24 字节",
   );

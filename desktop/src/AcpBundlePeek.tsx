@@ -11,11 +11,18 @@ const reviewSteps: Record<ArtifactOverview["name"], string> = {
   "smoke.cjs": "核对自检脚本会检查什么，以及是否会修改文件。",
 };
 type Overview = { id: string; version: string; files: readonly ArtifactOverview[] };
+type ManifestDeclarations = { name: string; description: string | undefined };
 type ParsedBundle = {
   overview: Overview;
+  declarations: ManifestDeclarations;
   contents: readonly Uint8Array[];
 };
-type DigestBundle = { overview: Overview; digests: readonly (string | null)[]; fileDigest: string | null };
+type DigestBundle = {
+  overview: Overview;
+  declarations: ManifestDeclarations;
+  digests: readonly (string | null)[];
+  fileDigest: string | null;
+};
 const compatibilityStatus = {
   "bundle-schema": "源码包格式版本不受支持。请向提供方索取 schemaVersion 为 1 的 ACP 源码包。",
   "manifest-schema": "清单格式版本不受支持。请向提供方索取 manifest.schemaVersion 为 1 的 ACP 源码包。",
@@ -72,7 +79,11 @@ function parseAcpBundle(source: Uint8Array): ParsedBundle | CompatibilityIssue |
       artifacts.push({ name, bytes, missingContent: entry.trim().length === 0 });
       contents.push(utf8.encode(JSON.stringify(entry)));
     }
-    return { overview: { id: meta.id, version: meta.version, files: artifacts }, contents };
+    return {
+      overview: { id: meta.id, version: meta.version, files: artifacts },
+      declarations: { name: meta.name, description: meta.description },
+      contents,
+    };
   } catch {
     return null;
   }
@@ -157,7 +168,7 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
         ]);
         if (!isCurrent()) return;
         setState({ overview: bundle.overview, fileDigest });
-        onResult({ overview: bundle.overview, digests, fileDigest });
+        onResult({ overview: bundle.overview, declarations: bundle.declarations, digests, fileDigest });
       } catch {
         if (isCurrent()) setState("invalid");
       } finally {
@@ -197,14 +208,25 @@ function BundlePicker({ label, action, clearLabel, hideOverview, onResult }: {
   </div>;
 }
 
+type ComparisonStatus = "match" | "differ" | "unknown";
 type FileComparison = {
   before: ArtifactOverview;
   after: ArtifactOverview;
-  status: "match" | "differ" | "unknown";
+  status: ComparisonStatus;
+};
+const declarationFields = [
+  { key: "name", label: "声明名称", copyKey: "declared-name" },
+  { key: "description", label: "声明描述", copyKey: "declared-description" },
+] as const;
+const declarationStatusLabels: Record<ComparisonStatus, string> = {
+  match: "相同",
+  differ: "不同",
+  unknown: "比较未知",
 };
 type BundleComparison = {
   rawMatch: boolean | null;
   versionChange: { before: string; after: string } | null;
+  declarations: Record<keyof ManifestDeclarations, ComparisonStatus>;
   files: readonly FileComparison[];
 };
 type Comparison = "different-id" | BundleComparison | null;
@@ -213,17 +235,22 @@ function comparisonSummary(comparison: "different-id" | BundleComparison, differ
   if (comparison === "different-id") return "插件标识不同，无法比较文件内容。";
 
   const { versionChange, files } = comparison;
+  const declarations = declarationFields
+    .filter(({ key }) => comparison.declarations[key] !== "match")
+    .map(({ key, label }) => `${label}${declarationStatusLabels[comparison.declarations[key]]}。`)
+    .join("");
   const changed = files.filter(({ status }) => status === "differ");
   const unknown = files.filter(({ status }) => status === "unknown");
   const content = [
     changed.length ? `文件内容有差异：${changed.map(({ before }) => before.name).join("、")}。` : "",
     unknown.length ? `文件内容比较未知：${unknown.map(({ before }) => before.name).join("、")}。` : "",
   ].join("");
+  if (differencesOnly && !versionChange && !declarations && !content) return "声明版本、名称、描述和四个文件内容一致。";
   if (differencesOnly) {
     const version = versionChange ? `声明版本 ${versionChange.before} → ${versionChange.after}。` : "";
-    return (version + content) || "所比较的声明版本和四个文件内容一致。";
+    return version + declarations + content;
   }
-  return `${versionChange ? "声明版本不同。" : "声明版本相同。"}${content || "四个声明文件的内容一致。"}`;
+  return `${versionChange ? "声明版本不同。" : "声明版本相同。"}${declarations}${content || "四个声明文件的内容一致。"}`;
 }
 
 export default function AcpBundlePeek() {
@@ -251,24 +278,29 @@ export default function AcpBundlePeek() {
       ? null : first.fileDigest === second.fileDigest;
     const beforeVersion = first.overview.version, afterVersion = second.overview.version;
     const versionChange = beforeVersion === afterVersion ? null : { before: beforeVersion, after: afterVersion };
+    const declarations: BundleComparison["declarations"] = {
+      name: first.declarations.name === second.declarations.name ? "match" : "differ",
+      description: first.declarations.description === second.declarations.description ? "match" : "differ",
+    };
     const files = first.overview.files.map((before, index): FileComparison => {
       const left = first.digests[index] ?? null;
       const right = second.digests[index] ?? null;
       const status = left === null || right === null ? "unknown" : left === right ? "match" : "differ";
       return { before, after: second.overview.files[index]!, status };
     });
-    setComparison({ rawMatch, versionChange, files });
+    setComparison({ rawMatch, versionChange, declarations, files });
   }
 
   async function copyComparison(button: HTMLButtonElement) {
     if (!comparison || comparison === "different-id" || copyStatus === "copying") return;
     const generation = ++copyGeneration.current;
-    const { rawMatch, versionChange, files } = comparison;
+    const { rawMatch, versionChange, declarations, files } = comparison;
     const text = [
       `package-bytes ${rawMatch === null ? "unknown" : rawMatch ? "match" : "differ"}`,
       `declared-version ${versionChange ? "differ" : "match"}`,
+      ...declarationFields.map(({ key, copyKey }) => `${copyKey} ${declarations[key]}`),
       ...files.map(({ before, status }) => `${before.name} ${status}`),
-      "仅比较所选包的原始字节、声明版本和文件内容，不验证来源或安装。",
+      "仅比较所选包的原始字节、清单声明和文件内容。来源与安装状态须另行核验。",
     ].join("\n");
 
     setCopyStatus("copying");
@@ -291,7 +323,7 @@ export default function AcpBundlePeek() {
   return <details className="settings-local-inspection">
     <summary>预览 ACP 源码包</summary>
     <section aria-label="ACP 源码包离线预览">
-      <p>选择由 AgentBridge 导出的规范格式 JSON。可选第二个包，比较同一插件的四个声明文件。不联网、不安装、不运行代码，也不验证发布者。</p>
+      <p>选择由 AgentBridge 导出的规范格式 JSON。可选第二个包，核对同一插件的清单声明和四个文件内容。不联网、不安装、不运行代码，也不验证发布者。</p>
       <BundlePicker label="选择 ACP 源码包" action="预览源码包" clearLabel="清空源码包"
         hideOverview={showDifferences} onResult={bundle => updatePackage(0, bundle)} />
       <BundlePicker label="选择对比 ACP 源码包" action="预览对比包" clearLabel="清空对比包"
@@ -311,6 +343,9 @@ export default function AcpBundlePeek() {
             <li>{comparison.rawMatch === null ? "所选包原始字节 SHA-256 比较未知"
               : comparison.rawMatch ? "所选包原始字节 SHA-256 一致" : "所选包原始字节 SHA-256 不同"}</li>
             <li>{comparison.versionChange ? "声明版本不同" : "声明版本相同"}</li>
+            {declarationFields
+              .filter(({ key }) => !showDifferences || comparison.declarations[key] !== "match")
+              .map(({ key, label }) => <li key={key}>{label}{declarationStatusLabels[comparison.declarations[key]]}</li>)}
           </ul>
         </details>
         {comparison.files.some(({ before, after }) => before.missingContent || after.missingContent) &&

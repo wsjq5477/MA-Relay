@@ -8,6 +8,7 @@ const maxManifestLength = 8192;
 const maxManifestEntries = 32;
 const sha = /^[0-9a-f]{64}$/i;
 const manifestLine = /^([0-9a-f]{64}) [ *]([^/\\:\x00-\x1f\x7f-\x9f]+)$/i;
+const pathManifestLine = /^[0-9a-f]{64} [ *]([^\\:\x00-\x1f\x7f-\x9f]*\/[^\\:\x00-\x1f\x7f-\x9f]*)$/i;
 const lineBreak = /[\r\n\u0085\u2028\u2029]/;
 const manifestControl = /[\x00-\x09\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]|\r(?!\n)/;
 const manifestLimitHint = `未核对：清单最多 ${maxManifestLength} 个字符。`;
@@ -32,9 +33,14 @@ function parseManifest(text: string): { entries?: Map<string, string>; error?: s
   if (lines.length > maxManifestEntries) return { error: `未核对：清单最多 ${maxManifestEntries} 条。` };
 
   const entries = new Map<string, string>();
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const entry = manifestLine.exec(line);
-    if (!entry) return { error: manifestFormatHint };
+    if (!entry) {
+      const path = pathManifestLine.exec(line)?.[1];
+      if (!path || path.trim() !== path) return { error: manifestFormatHint };
+      return { error: `未核对：第 ${index + 1} 行包含路径。请向发布方索取仅含文件名的 SHA256SUMS 清单。`
+        + '也可将原清单中已有的无路径条目原样复制到单独的清单中。' };
+    }
     const [, hash, name] = entry;
     if (!hash || !name || name !== name.trim() || name === '.' || name === '..') return { error: manifestFormatHint };
     if (entries.has(name)) return { error: '未核对：清单包含重复的文件名。' };
