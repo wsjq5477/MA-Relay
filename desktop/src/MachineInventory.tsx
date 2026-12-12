@@ -72,6 +72,19 @@ interface Props {
   configure?: (node: AgentNode) => void;
 }
 
+function machineObservationWarning(machine: Machine) {
+  if (machine.kind !== "ssh" || machine.removed) return "";
+
+  const stage = machine.connectionState ?? machine.stage;
+  if (machine.online === true && (stage === "disconnected" || stage === "disconnected_manual")) {
+    return "在线标记与断开记录不一致";
+  }
+  if (machine.online === false && stage === "online") {
+    return "离线标记与在线阶段不一致";
+  }
+  return "";
+}
+
 const machineKind = (machine: Machine) =>
   machine.kind === "windows"
     ? "Windows 本机"
@@ -524,6 +537,7 @@ export default function MachineInventory(props: Props) {
             ? sshStageLabel(machine.connectionState || machine.stage)
             : "离线";
         const maintenance = machine.daemonMaintenance;
+        const observationWarning = machineObservationWarning(machine);
         const upgradeReceipt =
           machine.kind === "ssh" &&
           (maintenance?.action === "upgrade" || maintenance?.action === "replace")
@@ -573,6 +587,11 @@ export default function MachineInventory(props: Props) {
                 </div>
                 <div className="inventory-machine-meta">
                   <span>{machineKind(machine)}</span>
+                  {observationWarning && (
+                    <span className="ui-status" data-tone="warning">
+                      {props.stale ? `上次记录：${observationWarning}` : observationWarning}
+                    </span>
+                  )}
                   <span>
                     {visible.length === owned.length
                       ? `${owned.length} 个工具`
