@@ -191,10 +191,17 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(checklist.getByRole("status")).toHaveText("已复制复核摘要。");
     assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[expected,expectedLedger,expectedReview]);
 
+    const ledgerStatus=ledger.getByRole("combobox",{name:"记录状态",exact:true});
+    const ledgerFeedback=ledger.locator(":scope > [role=status]");
     await openLedger.press("Enter");
+    await ledgerStatus.selectOption("review");
     await locate.fill("review-current");
     await locate.press("Enter");
     await expect(locateFeedback).toHaveText("已定位当前清单中的任务。");
+    await page.evaluate(()=>{window.blockTeamClipboard=true;});
+    await ledgerCopy.press("Enter");
+    await expect(ledgerFeedback).toHaveText("剪贴板不可用，可从清单字段手动复制。");
+    await page.evaluate(()=>{window.blockTeamClipboard=false;});
     run.revision++;
     await refresh.press("Enter");
     await expect(reviewCopy).toBeVisible();
@@ -202,8 +209,11 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(checklist.getByRole("status")).toHaveCount(0);
     await expect(locatorForm).toHaveCount(0);
     await openLedger.press("Enter");
+    await expect(ledgerStatus).toHaveValue("all");
     await expect(locate).toHaveValue("");
     await expect(locateFeedback).toBeEmpty();
+    await expect(ledgerFeedback).toHaveCount(0);
+    assert.equal(await ledgerText.evaluate(box=>box.selectionEnd-box.selectionStart),0);
     await openLedger.press("Enter");
     await page.evaluate(()=>{window.holdTeamClipboard=true;});
     await reviewCopy.press("Enter");
@@ -397,24 +407,66 @@ async function checkTeamAcceptanceReceipt(browser,url) {
     await expect(receiptText).toHaveValue(expectedMixed);
     await expect(ledgerText).toHaveCount(0);
     await openLedger.press("Enter");
-    await expect(ledgerText).toHaveValue([
-      ledgerHeader,
+    const reviewRows=[
       "review-current\tdelivery\treview",
       "verification-review\tverification\treview",
       "unknown-kind\tunknown\treview",
+    ];
+    const blockedRows=[
       "blocked\tdelivery\tblocked",
       "verification-blocked\tverification\tblocked",
+    ];
+    const acceptedRows=[
       "accepted\tdelivery\tcompleted",
       "verification-completed\tverification\tcompleted",
       "legacy-kind\tunknown\tcompleted",
-    ].join("\n"));
+    ];
+    const mixedLedger=[ledgerHeader,...reviewRows,...blockedRows,...acceptedRows].join("\n");
+    await expect(ledgerText).toHaveValue(mixedLedger);
     await preview.press("Enter");
     await expect(receiptText).toBeVisible();
     await copy.press("Enter");
     await expect(receiptFeedback).toHaveText("已复制小队验收摘要。");
-    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[
+    const copyHistory=[
       expected,expectedLedger,expectedReview,expectedResetReview,expected,expectedMixed,
-    ]);
+    ];
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),copyHistory);
+    await expect(ledgerStatus).toHaveValue("all");
+    await ledgerStatus.selectOption("review");
+    const filteredLedger=[ledgerHeader,...reviewRows].join("\n");
+    await expect(ledgerText).toHaveValue(filteredLedger);
+    await ledgerCopy.press("Enter");
+    await expect(ledgerFeedback).toHaveText("已复制验收条目元数据。");
+    assert.deepEqual(await page.evaluate(()=>window.teamReceiptCopies),[...copyHistory,filteredLedger]);
+    await locate.fill("unknown-kind");
+    await locate.press("Enter");
+    assert.equal(await ledgerText.evaluate(box=>box.value.slice(box.selectionStart,box.selectionEnd)),reviewRows[2]);
+    await expect(locateFeedback).toHaveText("已定位当前清单中的任务。");
+    await ledgerStatus.selectOption("blocked");
+    await expect(ledgerText).toHaveValue([ledgerHeader,...blockedRows].join("\n"));
+    await expect(ledgerFeedback).toHaveCount(0);
+    await expect(locateFeedback).toBeEmpty();
+    assert.equal(await ledgerText.evaluate(box=>box.selectionEnd-box.selectionStart),0);
+    await locate.press("Enter");
+    await expect(locateFeedback).toHaveText("此任务 ID 在当前状态筛选下不可见。");
+    await locate.fill("Unknown-kind");
+    await locate.press("Enter");
+    await expect(locateFeedback).toHaveText("当前验收条目清单中没有此任务 ID。");
+    await page.evaluate(()=>{window.holdTeamClipboard=true;delete window.releaseTeamClipboard;});
+    await ledgerCopy.press("Enter");
+    await expect.poll(()=>page.evaluate(()=>typeof window.releaseTeamClipboard)).toBe("function");
+    await ledgerStatus.selectOption("completed");
+    await expect(ledgerText).toHaveValue([ledgerHeader,...acceptedRows].join("\n"));
+    await page.evaluate(async ()=>{
+      window.releaseTeamClipboard(true);
+      window.holdTeamClipboard=false;
+      delete window.releaseTeamClipboard;
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    await expect(ledgerFeedback).toHaveCount(0);
+    assert.equal(await ledgerText.evaluate(box=>box.selectionEnd-box.selectionStart),0);
+    await ledgerStatus.selectOption("all");
+    await expect(ledgerText).toHaveValue(mixedLedger);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
   } finally {

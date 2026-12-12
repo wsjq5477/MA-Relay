@@ -201,7 +201,7 @@ type FileComparison = "unavailable" | {
   versionChange: { before: string; after: string } | null;
   changed: readonly { before: ArtifactOverview; after: ArtifactOverview }[];
 };
-type Comparison = "different-id" | { rawMatch: boolean | null; files: FileComparison } | null;
+type Comparison = "different-id" | { rawMatch: boolean | null; versionMatch: boolean; files: FileComparison } | null;
 
 function comparisonSummary(comparison: "different-id" | FileComparison, differencesOnly: boolean): string {
   if (comparison === "different-id") return "插件标识不同，无法比较文件内容。";
@@ -241,26 +241,34 @@ export default function AcpBundlePeek() {
 
     const rawMatch = first.fileDigest === null || second.fileDigest === null
       ? null : first.fileDigest === second.fileDigest;
+    const beforeVersion = first.overview.version, afterVersion = second.overview.version;
+    const versionMatch = beforeVersion === afterVersion;
     const before = first.digests, after = second.digests;
-    if (!before || !after) { setComparison({ rawMatch, files: "unavailable" }); return; }
+    if (!before || !after) { setComparison({ rawMatch, versionMatch, files: "unavailable" }); return; }
     const changed = first.overview.files.flatMap((file, index) =>
       before[index] === after[index] ? [] : [{ before: file, after: second.overview.files[index]! }],
     );
-    const beforeVersion = first.overview.version, afterVersion = second.overview.version;
-    const versionChange = beforeVersion === afterVersion ? null : { before: beforeVersion, after: afterVersion };
-    setComparison({ rawMatch, files: { versionChange, changed } });
+    const versionChange = versionMatch ? null : { before: beforeVersion, after: afterVersion };
+    setComparison({ rawMatch, versionMatch, files: { versionChange, changed } });
   }
 
   const comparison = typeof packageComparison === "object" ? packageComparison?.files ?? null : packageComparison;
 
   async function copyComparison(button: HTMLButtonElement) {
-    if (!comparison || comparison === "different-id" || copyStatus === "copying") return;
+    if (!packageComparison || packageComparison === "different-id" || copyStatus === "copying") return;
     const generation = ++copyGeneration.current;
-    const text = expectedFiles.map(name => {
-      if (comparison === "unavailable") return `${name} unknown`;
-      const differs = comparison.changed.some(({ before }) => before.name === name);
+    const { rawMatch, versionMatch, files } = packageComparison;
+    const fileStatuses = expectedFiles.map(name => {
+      if (files === "unavailable") return `${name} unknown`;
+      const differs = files.changed.some(({ before }) => before.name === name);
       return `${name} ${differs ? "differ" : "match"}`;
-    }).concat("仅比较已读取的文件内容，不验证来源或安装。").join("\n");
+    });
+    const text = [
+      `package-bytes ${rawMatch === null ? "unknown" : rawMatch ? "match" : "differ"}`,
+      `declared-version ${versionMatch ? "match" : "differ"}`,
+      ...fileStatuses,
+      "仅比较所选包的原始字节、声明版本和文件内容，不验证来源或安装。",
+    ].join("\n");
 
     setCopyStatus("copying");
     let result: "copied" | "failed";

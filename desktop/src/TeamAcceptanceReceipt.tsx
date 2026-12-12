@@ -109,26 +109,43 @@ function LedgerContents({ text }: { text: string }) {
   const [feedback, setFeedback] = useState("");
   const [taskId, setTaskId] = useState("");
   const [locationFeedback, setLocationFeedback] = useState("");
+  const [status, setStatus] = useState("all");
+  const visibleText = status === "all" ? text : text.split("\n")
+    .filter((row, index) => index === 0 || row.endsWith(`\t${status}`)).join("\n");
   return <>
     <p>清单只含任务 ID、记录类型和记录状态。可选中文本或复制到本机剪贴板。</p>
+    <label>记录状态 <select value={status} onChange={event => {
+      generation.current++;
+      setStatus(event.currentTarget.value);
+      setFeedback("");
+      setLocationFeedback("");
+    }}>
+      <option value="all">全部</option>
+      <option value="review">待验收</option>
+      <option value="blocked">受阻</option>
+      <option value="completed">已验收</option>
+    </select></label>
     <form autoComplete="off" onSubmit={event => {
       event.preventDefault();
       const box = field.current;
       if (!box) return;
       const valid = isLedgerTaskId(taskId);
-      const match = valid ? text.indexOf(`\n${taskId}\t`) : -1;
+      const rowPrefix = `\n${taskId}\t`;
+      const match = valid ? visibleText.indexOf(rowPrefix) : -1;
       if (match === -1) {
         box.setSelectionRange(0, 0);
-        setLocationFeedback(valid
-          ? "当前验收条目清单中没有此任务 ID。"
-          : "任务 ID 须为 1–128 个英文字母、数字、下划线或连字符。");
+        setLocationFeedback(!valid
+          ? "任务 ID 须为 1–128 个英文字母、数字、下划线或连字符。"
+          : text.includes(rowPrefix)
+            ? "此任务 ID 在当前状态筛选下不可见。"
+            : "当前验收条目清单中没有此任务 ID。");
         return;
       }
       const start = match + 1;
-      const end = text.indexOf("\n", start);
-      const row = text.slice(0, start).split("\n").length - 1;
+      const end = visibleText.indexOf("\n", start);
+      const row = visibleText.slice(0, start).split("\n").length - 1;
       box.focus();
-      box.setSelectionRange(start, end === -1 ? text.length : end);
+      box.setSelectionRange(start, end === -1 ? visibleText.length : end);
       box.scrollTop = row * Number.parseFloat(getComputedStyle(box).lineHeight);
       box.scrollLeft = 0;
       setLocationFeedback("已定位当前清单中的任务。");
@@ -144,7 +161,7 @@ function LedgerContents({ text }: { text: string }) {
       const trigger = event.currentTarget, ticket = ++generation.current;
       setFeedback("");
       let ok = true;
-      try { await navigator.clipboard.writeText(text); } catch { ok = false; }
+      try { await navigator.clipboard.writeText(visibleText); } catch { ok = false; }
       if (!trigger.isConnected || ticket !== generation.current) return;
       setFeedback(ok ? "已复制验收条目元数据。" : "剪贴板不可用，可从清单字段手动复制。");
       if (!ok && document.activeElement === trigger) {
@@ -152,7 +169,7 @@ function LedgerContents({ text }: { text: string }) {
         field.current?.select();
       }
     }}>复制条目元数据</button>
-    <textarea aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={text} style={{ whiteSpace: "pre", lineHeight: 1.5 }} />
+    <textarea key={status} aria-label="验收条目元数据文本" ref={field} readOnly rows={7} value={visibleText} style={{ whiteSpace: "pre", lineHeight: 1.5 }} />
     {feedback && <p role="status">{feedback}</p>}
   </>;
 }

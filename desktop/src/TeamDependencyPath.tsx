@@ -110,7 +110,6 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
 }) {
   const [open,setOpen]=useState(false);
   const result=useMemo(()=>open&&!stale?trace(root,items):null,[open,stale,root,items]);
-  const evidence = result?.rows ?? [];
   const firstUnresolved = result?.firstUnresolved;
   const sharedBlockers = result?.sharedBlockers ?? [];
   if (!Array.isArray(root.dependsOn) || !root.dependsOn.length || root.state==="completed") return null;
@@ -133,15 +132,39 @@ export default function TeamDependencyPath({ root, items, stale, onLocate }: {
         {firstUnresolved && <p><button type="button" className="text-btn"
           aria-label={`定位首个未验收前置任务：${firstUnresolved.title} · ${firstUnresolved.workItemId}`}
           onClick={onLocate.bind(null, firstUnresolved)}>定位首个未验收前置任务</button></p>}
-        {evidence.length ? <ul>{evidence.map((row,i)=><li key={JSON.stringify([row.kind,row.path,i])}>
-          {row.path.length>0&&<span>{row.path.join(" → ")} · </span>}<strong>{row.label}</strong>
-          {row.target && <button type="button" className="text-btn"
-            aria-label={`定位依赖任务：${row.target.title} · ${row.target.workItemId}`}
-            onClick={onLocate.bind(null, row.target)}>定位任务</button>}
-        </li>)}</ul> : result && <p>已记录的前置任务均已验收；当前任务的状态仍以原记录为准。</p>}
+        {result && <DependencyEvidenceRows key={root.workItemId} evidence={result.rows} onLocate={onLocate} />}
       </>}
     </section>
   </details>;
+}
+
+type EvidenceFilter = "all" | "unresolved" | "gaps";
+
+function DependencyEvidenceRows({ evidence, onLocate }: {
+  evidence: readonly Evidence[];
+  onLocate: (target: TeamWorkItem) => void;
+}) {
+  const [filter, setFilter] = useState<EvidenceFilter>("all");
+  if (!evidence.length) {
+    return <p>已记录的前置任务均已验收；当前任务的状态仍以原记录为准。</p>;
+  }
+  const visibleRows = filter === "all" ? evidence : evidence.filter(row =>
+    filter === "unresolved" ? row.kind === "leaf" : row.kind !== "leaf");
+  return <>
+    <label>筛选依赖证据
+      <select value={filter} onChange={event => setFilter(event.currentTarget.value as EvidenceFilter)}>
+        <option value="all">全部</option>
+        <option value="unresolved">未验收任务</option>
+        <option value="gaps">证据缺口</option>
+      </select>
+    </label>
+    {visibleRows.length ? <ul>{visibleRows.map((row,i)=><li key={JSON.stringify([row.kind,row.path,i])}>
+      {row.path.length>0&&<span>{row.path.join(" → ")} · </span>}<strong>{row.label}</strong>
+      {row.target && <button type="button" className="text-btn"
+        aria-label={`定位依赖任务：${row.target.title} · ${row.target.workItemId}`}
+        onClick={onLocate.bind(null, row.target)}>定位任务</button>}
+    </li>)}</ul> : <p role="status">没有符合筛选条件的依赖证据。</p>}
+  </>;
 }
 
 function downstreamImpact(root: TeamWorkItem, items: ReadonlyMap<string, TeamWorkItem[]>) {

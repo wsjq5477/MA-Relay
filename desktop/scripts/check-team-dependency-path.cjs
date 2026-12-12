@@ -5,7 +5,7 @@ async function checkTeamDependencyPath(browser,url){
  const member={agentId:"dependency-path-member",entryKey:"path-fixture",name:"模拟成员",kind:"mcp",role:"leader",purpose:"看依赖",inputs:"",outputs:"",limitations:"",revision:1,disabled:false};
  const run={runId:"dependency-path-run",teamId:"dependency-path-team",name:"依赖路径测试",goal:"核对",acceptance:"完成",charter:"",leaderId:member.agentId,memberIds:[member.agentId],state:"active",paused:false,revision:1};
  const item=(id,title,state,dependsOn=[])=>({workItemId:id,title,state,description:"合成",ownerId:member.agentId,kind:"delivery",dependsOn,revision:1,round:1,reports:[]});
- const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done","depth-1","secondary"]);
+ const root=item("root","交付目标","waiting",["prepare","absent","duplicate","cycle-a","done","depth-1","secondary",""]);
  const deepBranch=Array.from({length:11},(_,index)=>item(
   `depth-${index+1}`,`深层依赖 ${index+1}`,"waiting",index<10?[`depth-${index+2}`]:[],
  ));
@@ -51,8 +51,11 @@ async function checkTeamDependencyPath(browser,url){
   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
   await page.getByRole("combobox",{name:"当前工作",exact:true}).selectOption(run.runId);
   await page.getByRole("searchbox",{name:"搜索小队任务",exact:true}).fill("交付目标");
-  await page.getByLabel("任务：交付目标",{exact:true}).getByText("追踪未完成的依赖路径",{exact:true}).press("Enter");
+  const pathToggle=page.getByLabel("任务：交付目标",{exact:true}).getByText("追踪未完成的依赖路径",{exact:true});
+  await pathToggle.press("Enter");
   const view=page.getByRole("region",{name:"依赖路径",exact:true});
+  const filter=view.getByRole("combobox",{name:"筛选依赖证据",exact:true});
+  await expect(filter).toHaveValue("all");
   await page.getByText("当前工作依赖总览",{exact:true}).press("Enter");
   const overview=page.getByRole("region",{name:"共同阻塞任务",exact:true});
   await expect(overview).toContainText("覆盖不完整");
@@ -69,10 +72,26 @@ async function checkTeamDependencyPath(browser,url){
   await expect(duplicatePath.getByRole("button")).toHaveCount(0);
   await expect(view).toContainText("依赖循环");
   await expect(view).toContainText("已达到路径深度上限，此分支未核对。");
+  await expect(view).toContainText("依赖引用无效");
   await expect(view).not.toContainText(/must-not-be-visited|重复一|重复二/);
   const shared=view.getByRole("region",{name:"本地记录中的共同阻塞",exact:true});
   await expect(shared).toHaveCount(0);
   assert.ok(await view.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  const firstUnresolved=view.getByRole("button",{name:"定位首个未验收前置任务：准备阶段 · prepare",exact:true});
+  await filter.selectOption("unresolved");
+  await expect(view.getByRole("listitem")).toHaveCount(2);
+  await expect(preparePath).toBeVisible();
+  await expect(secondaryPath).toBeVisible();
+  await expect(view).not.toContainText(/依赖未找到|依赖记录重复|依赖循环|依赖引用无效|已达到路径深度上限/);
+  await expect(firstUnresolved).toBeVisible();
+  await filter.selectOption("gaps");
+  await expect(view.getByRole("listitem")).toHaveCount(5);
+  await expect(view.getByRole("button",{name:/定位依赖任务/})).toHaveCount(0);
+  await expect(firstUnresolved).toBeVisible();
+  await pathToggle.press("Enter");
+  await expect(filter).toHaveCount(0);
+  await pathToggle.press("Enter");
+  await expect(filter).toHaveValue("all");
   const locate=secondaryPath.getByRole("button",{name:"定位依赖任务：编译产物 · compile",exact:true});
   await expect(view.getByRole("button",{name:/定位依赖任务/})).toHaveCount(2);
   await locate.press("Enter");
@@ -114,6 +133,13 @@ async function checkTeamDependencyPath(browser,url){
   await expect(shared).not.toContainText("other-compile");
   const distinctPath=view.getByRole("listitem").filter({hasText:"独立准备 → 编译产物"});
   await expect(distinctPath.getByRole("button",{name:"定位依赖任务：编译产物 · other-compile",exact:true}).first()).toBeVisible();
+  await filter.selectOption("gaps");
+  await expect(view.getByRole("status")).toHaveText("没有符合筛选条件的依赖证据。");
+  await expect(view).not.toContainText("已记录的前置任务均已验收");
+  await expect(sharedRow).toHaveCount(1);
+  await expect(firstUnresolved).toBeVisible();
+  await expect(distinctPath).toHaveCount(0);
+  await filter.selectOption("all");
   const search=page.getByRole("searchbox",{name:"搜索小队任务",exact:true});
   await search.fill("compile");
   const compileCard=page.getByRole("article",{name:"任务：编译产物",exact:true});
@@ -155,9 +181,11 @@ async function checkTeamDependencyPath(browser,url){
   const sharedLocate=sharedRow.getByRole("button",{name:"定位共同阻塞任务：编译产物 · compile",exact:true});
   await sharedLocate.press("Enter");
   await expect(clear).toBeFocused();
+  await filter.selectOption("gaps");
   outage=true;
   await page.getByRole("button",{name:"刷新工作",exact:true}).press("Enter");
   await expect(view.getByRole("status")).toContainText("当前工作未重新核对");
+  await expect(filter).toHaveCount(0);
   await expect(shared).toHaveCount(0);
   await expect(view.getByRole("button")).toHaveCount(0);
   await expect(overview).toContainText("暂不显示依赖总览");
@@ -166,6 +194,14 @@ async function checkTeamDependencyPath(browser,url){
   await expect(impact.getByRole("status")).toContainText("暂不显示下游影响");
   await expect(impact.getByRole("button")).toHaveCount(0);
   await expect(impactRows).toHaveCount(0);
+  outage=false;
+  await search.fill("交付目标");
+  await refresh.evaluate(button=>button.click());
+  await expect(filter).toHaveValue("all");
+  impactOverride=base.map(row=>row===root?{...row,dependsOn:["done"]}:row);
+  await refresh.evaluate(button=>button.click());
+  await expect(view).toContainText("已记录的前置任务均已验收");
+  await expect(view.getByRole("status")).toHaveCount(0);
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

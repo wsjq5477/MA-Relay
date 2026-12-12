@@ -110,6 +110,16 @@ async function checkAcpBundlePeek(browser,url){
     assert.ok(await box.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
   }
   const clipboardWrites = () => page.evaluate(() => window.acpComparisonCopies);
+  const copiedSummaries = [];
+  const allFilesMatch = "adapter.cjs match\nlaunch.example.json match\nREADME.md match\nsmoke.cjs match";
+  const copyFooter = "仅比较所选包的原始字节、声明版本和文件内容，不验证来源或安装。";
+  async function expectCopy(expected, key = "Enter") {
+    assert.deepEqual(await clipboardWrites(), copiedSummaries);
+    await copy.press(key);
+    await expect(copied).toBeVisible();
+    copiedSummaries.push(expected);
+    assert.deepEqual(await clipboardWrites(), copiedSummaries);
+  }
   await page.evaluate(() => {
     window.acpComparisonCopies = [];
     Object.defineProperty(navigator, "clipboard", {
@@ -127,6 +137,7 @@ async function checkAcpBundlePeek(browser,url){
   await compare.press("Enter");
   await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
   await expectIdentity(rawDifferent, filesMatch);
+  await expectCopy(`package-bytes differ\ndeclared-version match\n${allFilesMatch}\n${copyFooter}`);
   await expect(fingerprint(box)).toHaveCount(0);
   await revealFingerprint(first).press("Enter");
   await expect(fingerprint(first)).toHaveValue(originalDigest);
@@ -163,20 +174,22 @@ async function checkAcpBundlePeek(browser,url){
     "smoke.cjs · 原包 13 字节 → 对比包 3 字节（缺少内容）",
   ]);
   await expect(box).not.toContainText(/other change|private note|private smoke|SECRET-|[a-z0-9]{64}/);
-  const mixed = "adapter.cjs match\nlaunch.example.json match\nREADME.md differ\nsmoke.cjs differ\n仅比较已读取的文件内容，不验证来源或安装。";
-  assert.deepEqual(await clipboardWrites(), []);
-  await copy.press("Space");
-  await expect(copied).toBeVisible();
-  assert.deepEqual(await clipboardWrites(), [mixed]);
+  await expectCopy([
+    "package-bytes differ", "declared-version match",
+    "adapter.cjs match", "launch.example.json match", "README.md differ", "smoke.cjs differ",
+    copyFooter,
+  ].join("\n"), "Space");
 
   await useSecond({...value,manifest:{...value.manifest,version:"1.2.4"}});
   await expect(difference).toHaveText("声明版本 1.2.3 → 1.2.4。");
   await expectIdentity(rawDifferent, "声明文件 SHA-256 一致，声明版本不同");
   await expect(copied).toHaveCount(0);
   await expect(changedFiles).toHaveCount(0);
+  await expectCopy(`package-bytes differ\ndeclared-version differ\n${allFilesMatch}\n${copyFooter}`);
   await useSecond(value);
   await expect(difference).toHaveText("所比较的声明版本和四个文件内容一致。");
   await expectIdentity(rawSame, filesMatch);
+  await expectCopy(`package-bytes match\ndeclared-version match\n${allFilesMatch}\n${copyFooter}`);
   await expect(changedFiles).toHaveCount(0);
   await expect(checklist).toHaveCount(0);
   await differencesOnly.press("Space");
@@ -297,26 +310,27 @@ async function checkAcpBundlePeek(browser,url){
   await useSecond(value);
   await expect(difference).toHaveText("声明版本相同。四个声明文件的内容一致。");
   await expectIdentity(rawUnknown, filesMatch);
+  await expectCopy(`package-bytes unknown\ndeclared-version match\n${allFilesMatch}\n${copyFooter}`);
   await page.evaluate(() => { delete crypto.subtle.digest; });
   await page.evaluate(()=>Object.defineProperty(crypto,"subtle",{configurable:true,value:undefined}));
-  await useSecond(value);
+  await useSecond(pendingVersion);
   await expect(difference).toContainText("当前环境无法计算内容摘要");
   await expectIdentity(rawUnknown, "声明文件 SHA-256 比较未知");
   await expect(second).toContainText("仅显示包内声明");
   await expect(revealFingerprint(second)).toHaveCount(0);
   await expect(fingerprint(second)).toHaveCount(0);
-  const unknown = "adapter.cjs unknown\nlaunch.example.json unknown\nREADME.md unknown\nsmoke.cjs unknown\n仅比较已读取的文件内容，不验证来源或安装。";
-  assert.deepEqual(await clipboardWrites(), [mixed]);
-  await copy.press("Enter");
-  await expect(copied).toBeVisible();
-  assert.deepEqual(await clipboardWrites(), [mixed, unknown]);
+  await expectCopy([
+    "package-bytes unknown", "declared-version differ",
+    "adapter.cjs unknown", "launch.example.json unknown", "README.md unknown", "smoke.cjs unknown",
+    copyFooter,
+  ].join("\n"));
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => { throw new Error("Clipboard unavailable"); };
   });
   await copy.press("Enter");
   await expect(box.getByText("无法写入剪贴板。", {exact:true})).toBeVisible();
   await expect(copied).toHaveCount(0);
-  assert.deepEqual(await clipboardWrites(), [mixed, unknown]);
+  assert.deepEqual(await clipboardWrites(), copiedSummaries);
   assert.ok(await box.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
  });
 }
