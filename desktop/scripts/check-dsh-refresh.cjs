@@ -595,6 +595,10 @@ async function checkDshRefresh(browser, previewOrigin) {
     await peerToggle.press("Enter");
     await expect(peerInput).toHaveValue("");
     await expect(adoptPeer).toBeDisabled();
+    await nextBasis.selectOption("readback");
+    await acpBasis.selectOption("installed");
+    const freshRecord = recordText([], [observed, "仅确认安装（读回能力未知）"]);
+    await expect(readbackRecord).toHaveValue(freshRecord);
     const staleResponse = page.waitForResponse(response => response.request() === staleRequest);
     releaseRefresh();
     await (await staleResponse).finished();
@@ -605,8 +609,10 @@ async function checkDshRefresh(browser, previewOrigin) {
     await expect(readinessStatus).toHaveText("有未提供项");
     await expect(peerPreview).toHaveCount(0);
     await expect(peerSource).toHaveCount(0);
+    await expect(nextBasis).toHaveValue("readback");
+    await expect(acpBasis).toHaveValue("installed");
+    await expect(readbackRecord).toHaveValue(freshRecord);
 
-    await nextBasis.selectOption("readback");
     await acpBasis.selectOption("readback");
     await expect(readinessStatus).toHaveText("有未提供项");
     await expect(exportJson).toHaveValue(envelope(Object.fromEntries(readbackFields.map(field => [field, "unsupplied"])), 1, "readback"));

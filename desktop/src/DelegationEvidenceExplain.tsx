@@ -31,7 +31,11 @@ export default function DelegationEvidenceExplain({ receipt, original, stale }: 
   }
   return <details className="delegation-evidence-explain">
     <summary>{stale ? "原执行读取状态" : "为什么找不到原执行"}</summary>
+    {!stale && receipt.state === "accepted" && (
+      <p>原委派回执显示已接收，仅凭回执无法确认执行结果。</p>
+    )}
     <p>{reason}</p>
+    {!stale && <p>只能核对当前快照中可见的记录，无法确认是否覆盖了所有来源。</p>}
     <p>{next}</p>
   </details>;
 }

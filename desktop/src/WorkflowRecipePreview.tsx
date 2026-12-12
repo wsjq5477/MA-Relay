@@ -490,6 +490,8 @@ function ScenarioSummary({ text }: { text: string }) {
 function ScenarioComparison({ before, after, open }: { before: Preview; after: Preview; open: boolean }) {
   const [alignment, setAlignment] = useState<Awaited<ReturnType<typeof alignWorkflowRecipeScenarioInputs>>>();
   const [selected, setSelected] = useState<Selection>({});
+  const [cleared, setCleared] = useState<Selection | null>(null);
+  const clearButton = useRef<HTMLButtonElement>(null);
   const [changesOnly, setChangesOnly] = useState(false);
   const [requirementsOnly, setRequirementsOnly] = useState(false);
   const [showDeltaText, setShowDeltaText] = useState(false);
@@ -599,6 +601,7 @@ function ScenarioComparison({ before, after, open }: { before: Preview; after: P
         <select value={selected[input.before] ?? ""} onChange={event => {
           const index = event.currentTarget.selectedIndex;
           const option = index > 0 && index <= input.count ? index : undefined;
+          setCleared(null);
           setSelected(current => ({ ...current, [input.before]: option }));
         }}>
           <option value="">{displayOption(undefined)}</option>
@@ -609,7 +612,16 @@ function ScenarioComparison({ before, after, open }: { before: Preview; after: P
         </select>
       </label>
     </div>)}
-    <button className="btn small" type="button" onClick={() => setSelected({})}>清空情景选择</button>
+    <button ref={clearButton} className="btn small" type="button" onClick={() => {
+      if (!Object.values(selected).some(option => option !== undefined)) return;
+      setCleared(selected);
+      setSelected({});
+    }}>清空情景选择</button>
+    {cleared && <button className="btn small" type="button" onClick={() => {
+      setSelected(cleared);
+      setCleared(null);
+      clearButton.current?.focus();
+    }}>撤销清空情景选择</button>}
     <label>
       <input type="checkbox" checked={changesOnly}
         onChange={event => setChangesOnly(event.currentTarget.checked)} />

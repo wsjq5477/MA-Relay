@@ -834,13 +834,18 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(copyScenario).toHaveCount(0);
   await expect(oldPicker).toHaveValue("1");
   await expect(newRehearsal.getByRole("combobox", { name: "输入 2", exact: true })).toHaveValue("");
-  await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
+  const clearScenario = scenario.getByRole("button", { name: "清空情景选择", exact: true });
+  const undoClear = scenario.getByRole("button", { name: "撤销清空情景选择", exact: true });
+  await expect(undoClear).toHaveCount(0);
+  await clearScenario.press("Space");
+  await expect(undoClear).toBeVisible();
   await expect(scenarioInput).toHaveValue("");
   await expect(changesOnly).toBeChecked();
   await expect(predictionCounts).toHaveText(countLine(0, 0, 4, 1));
   await changesOnly.press("Space");
   await expect(scenarioRows.nth(4)).toHaveText(modeRow("待定", "待定"));
   await scenarioInput.selectOption("1");
+  await expect(undoClear).toHaveCount(0);
 
   const reordered = JSON.parse(conditionRecipe({
     ...conditionStep, when: { ...conditionStep.when, equals: "beta" },
@@ -956,7 +961,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(copiedScenario).toHaveCount(0);
   await expect(scenarioCopyFailure).toHaveCount(0);
 
-  await scenario.getByRole("button", { name: "清空情景选择", exact: true }).press("Space");
+  await clearScenario.press("Space");
   const resetCounts = countLine(0, 0, 3, 2, 1);
   await expect(scenarioInput).toHaveValue("");
   await expect(scenarioDetail).toHaveValue("");
@@ -967,6 +972,24 @@ async function checkWorkflowRecipePreview(browser,url){
     "当前选择下没有可判定的预测变化。",
   ]));
   await expect(oldPicker).toHaveValue("1");
+  await expect(undoClear).toBeVisible();
+  // Clearing an already empty scenario must retain the previous selections.
+  await clearScenario.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(undoClear).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(clearScenario).toBeFocused();
+  await expect(undoClear).toHaveCount(0);
+  await expect(scenarioInput).toHaveValue("2");
+  await expect(scenarioDetail).toHaveValue("2");
+  await expect(changesOnly).toBeChecked();
+  await expect(scenarioRows).toHaveText(changedRows);
+  await expect(predictionCounts).toHaveText(secondCounts);
+  await expect(deltaText).toHaveValue(currentDelta);
+  await expect(oldPicker).toHaveValue("1");
+  await clearScenario.press("Space");
+  await expect(undoClear).toBeVisible();
+  await expect(predictionCounts).toHaveText(resetCounts);
   await expect(input).toHaveValue("");
   await expect(next).toHaveValue("");
   assert.deepEqual(await page.evaluate(() => window.workflowCompatibilityCopies), [comparedSummary]);
@@ -976,6 +999,7 @@ async function checkWorkflowRecipePreview(browser,url){
   await paste(JSON.stringify({ ...reordered, steps: reordered.steps.slice(0, -1) }), next);
   await expect(scenarioRows.nth(4)).toHaveText("第 5 步 · 移除位置 · 旧版 输入 1 的选项 1（待定） · 新版 无此位置");
   await expect(scenarioDetail).toHaveCount(0);
+  await expect(undoClear).toHaveCount(0);
   await expect(predictionCounts).toHaveText(countLine(0, 0, 4, 0, 0, 1));
   await expect(changesOnly).not.toBeChecked();
   await expect(deltaText).toHaveCount(0);
