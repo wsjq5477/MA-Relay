@@ -302,13 +302,19 @@ async function checkAuditComparison(browser, url) {
     await expect(choose(a.machineId,"another-task")).toBeVisible();
     await refreshWithOther(invalidOther,{...invalidOther,requestId:"collision-request"});
     await expect(choose(a.machineId,"another-task")).toHaveCount(0);
+    const conflict=coverage("A","已加载的多条记录指向同一任务，已暂停核对");
+    await expect(conflict).toBeVisible();
     await search.fill(first.requestId);
-    await expect(coverage("A")).toHaveCount(0);
+    await expect(conflict).toBeVisible();
+    await expect(coverage("A",filteredCoverage)).toHaveCount(0);
     await search.clear();
+    await expect(conflict).toBeVisible();
     await expect(held("A","暂无法核对")).toBeVisible();
     await expect(copy).toBeDisabled();
+    await expect(copy).toHaveAccessibleDescription("记录 A 存在重复匹配，无法唯一核对");
     await refreshWithOther(invalidOther);
     await expect(copy).toBeEnabled();
+    await expect(conflict).toHaveCount(0);
 
     await refreshWithOther({...invalidOther,requestId:"changed-request"});
     await expect(held("A","记录已变化")).toBeVisible();

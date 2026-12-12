@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { isTerminal, isVerificationTask, labels } from "./api";
 import { auditBookmarkFor, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
 import type { indexDelegationEvidence } from "./delegation-evidence";
@@ -108,6 +108,24 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
       (requestIdQuery === "" || run.task.requestId === requestIdQuery));
     return rows.length ? [{ route, lane, rows }] : [];
   });
+
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  function navigate(event: KeyboardEvent<HTMLButtonElement>) {
+    const { key, currentTarget } = event;
+    if (!current || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+    const enabled = visibleLanes.flatMap(({ rows }) => rows)
+      .map(run => buttons.current.get(JSON.stringify(run.key)))
+      .filter((button): button is HTMLButtonElement => !!button && !button.disabled);
+    const index = enabled.indexOf(currentTarget);
+    if (index < 0) return;
+    event.preventDefault();
+    const last = enabled.length - 1;
+    const next = key === "Home" ? 0 : key === "End" ? last
+      : key === "ArrowDown" ? Math.min(index + 1, last) : Math.max(index - 1, 0);
+    enabled[next]?.focus();
+  }
+
   return <details className="delegation-activity-board" onToggle={event=>setOpened(event.currentTarget.open)}>
     <summary>委派活动看板</summary>
     <section aria-label="委派活动看板">
@@ -193,9 +211,15 @@ export default function DelegationActivityBoard({ data, evidence, current, onOpe
               else if (active) stage = "实时执行";
               else if (!terminal && (status === "unknown" || !knownStatus || (!live && status === "running"))) stage = "终态未确认";
             }
-            return <li key={JSON.stringify(run.key)} data-observed-running={active?"true":undefined}>
+            const bookmark = JSON.stringify(run.key);
+            return <li key={bookmark} data-observed-running={active?"true":undefined}>
               <span>{run.task.taskId} · {stage}</span>
               <button type="button" className="btn small" aria-label={"打开委派原执行："+run.task.taskId} disabled={!current}
+                ref={button => {
+                  if (button) buttons.current.set(bookmark, button);
+                  else buttons.current.delete(bookmark);
+                }}
+                onKeyDown={navigate}
                 onClick={()=>{ if(current) onOpen(run.key); }}>打开原执行</button>
             </li>;
           })}</ul>

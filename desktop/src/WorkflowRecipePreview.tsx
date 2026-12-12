@@ -1,5 +1,5 @@
 import WorkflowDraftBuilder, { type DraftResult } from "./WorkflowDraftBuilder";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   previewWorkflowRecipe,
   alignWorkflowRecipeScenarioInputs,
@@ -372,9 +372,11 @@ function ReceiverRequirements({ side, preview, selected, evidence, focusInput }:
   evidence: ReturnType<typeof artifactEvidence>;
   focusInput: (input: number) => void;
 }) {
-  const positions = [...new Set(preview.dataflowEdges.map(({ to }) => to))];
-  const [position, setPosition] = useState(positions[0] ?? 0);
-  const conflicts = deriveReceiverConditionConflicts(preview, position);
+  const receivers = useMemo(() => sortedPositions(preview.dataflowEdges.map(({ to }) => to))
+    .map(step => ({ step, conflicts: deriveReceiverConditionConflicts(preview, step) })), [preview]);
+  const [position, setPosition] = useState(receivers[0]?.step ?? 0);
+  const conflicting = receivers.filter(receiver => receiver.conflicts.length > 0);
+  const conflicts = conflicting.find(receiver => receiver.step === position)?.conflicts ?? [];
   const { branch, trigger, review, references } = deriveReceiverRequirements(preview, position, selected, evidence);
 
   function conditionLine({ step, input, option, selected: current }: NonNullable<typeof trigger>, locate = true) {
@@ -388,11 +390,20 @@ function ReceiverRequirements({ side, preview, selected, evidence, focusInput }:
   }
 
   return <section aria-label={`${side}接收步骤要求`} style={{ overflowWrap: "anywhere" }}>
+    {conflicting.length > 0 && <>
+      <strong>条件冲突的接收步骤</strong>
+      <ul aria-label="条件冲突的接收步骤"
+        style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", padding: 0, listStyle: "none" }}>
+        {conflicting.map(({ step, conflicts }) => <li key={step}>
+          {`${displaySource(step)}（输入 ${conflicts.map(({ input }) => input).join("、")}）`}
+        </li>)}
+      </ul>
+    </>}
     <label>按接收步骤核对
       <select value={position} onChange={event => setPosition(Number(event.currentTarget.value))}
         style={{ maxInlineSize: "100%" }}>
-        {positions.map(step => <option key={step} value={step}>
-          {`${displaySource(step)} · 角色 ${preview.stepRoleOrdinals[step - 1]}`}
+        {receivers.map(({ step, conflicts }) => <option key={step} value={step}>
+          {`${displaySource(step)} · 角色 ${preview.stepRoleOrdinals[step - 1]}${conflicts.length ? " · 条件冲突" : ""}`}
         </option>)}
       </select>
     </label>

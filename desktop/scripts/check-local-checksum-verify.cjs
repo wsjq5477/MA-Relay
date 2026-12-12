@@ -180,6 +180,35 @@ async function checkLocalChecksumVerify(browser,url) {
   await expect(coverage).toContainText("未核对 1 / 1");
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+8);
 
+  const batch=region.getByRole("group",{name:"批量核对",exact:true});
+  const batchInput=batch.getByLabel("选择一批本机文件",{exact:true});
+  const checkBatch=batch.getByRole("button",{name:"核对所选文件",exact:true});
+  const conflict=batch.getByText("未核对：所选文件中有同名文件，仅凭文件名无法确定校验值对应哪个文件。请确认文件来源，每个文件名只选一个文件。",{exact:true});
+  await region.getByRole("checkbox",{name:"批量核对所选文件",exact:true}).check();
+  await manifestInput.fill(`${manifest}\n${createHash("sha256").update(bad).digest("hex")} *synthetic.bin`);
+  await batchInput.setInputFiles([f(truth),other("second.bin"),f(bad)]);
+  await expect(manifestInput).toHaveAccessibleDescription("未核对：清单包含重复的文件名。");
+  await expect(conflict).toBeVisible();
+  await expect(checkBatch).toBeDisabled();
+
+  await manifestInput.fill(`${manifest}\n${hash}  second.bin`);
+  await track.check();
+  await expect(conflict).toBeVisible();
+  await expect(checkBatch).toBeDisabled();
+  await checkBatch.evaluate(button=>button.form.requestSubmit());
+  await expect(batch.getByRole("listitem")).toHaveCount(0);
+  await expect(coverage).toContainText("未核对 2 / 2");
+  await expect(region.getByRole("status")).toBeEmpty();
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+8);
+
+  await batchInput.setInputFiles([f(truth),other("second.bin")]);
+  await expect(conflict).toHaveCount(0);
+  await expect(checkBatch).toBeEnabled();
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+8);
+  await checkBatch.press("Enter");
+  await expect(region.getByRole("status")).toHaveText("所选文件核对完成：一致 2 个，不一致 0 个。");
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+10);
+
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}

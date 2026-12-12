@@ -1696,15 +1696,69 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(conflictLine).toBeVisible();
   await expect(rows.last()).toHaveText(checkLine("待事前审查"));
 
+  const index = old.getByRole("list", { name: "条件冲突的接收步骤", exact: true });
+  const items = index.getByRole("listitem");
+  const picker = receiver("旧版");
+  const other = { input: "receiver-choice", equals: "private-c" };
+  await loadSteps([
+    producer,
+    { ...verify, when: other },
+    { ...consumer, output: "artifact", artifactSource: source.id },
+    { ...summary, id: "fixture-compatible", when: first },
+    { ...summary, id: "fixture-final", artifactSource: consumer.id,
+      when: { ...other, equals: "private-d" } },
+  ], "2");
+  const expectedIndex = ["第 3 步（输入 1）", "第 5 步（输入 1、2）"];
+  await expect(items).toHaveText(expectedIndex);
+  await expect(index.getByRole("button")).toHaveCount(0);
+  await expect(picker.getByRole("option")).toHaveText([
+    "第 2 步 · 角色 1", "第 3 步 · 角色 1 · 条件冲突",
+    "第 4 步 · 角色 1", "第 5 步 · 角色 1 · 条件冲突",
+  ]);
+  await expect(conflictTitle).toHaveCount(0);
+  await upstream.selectOption("1");
+  await gate.selectOption("1");
+  await picker.press("End");
+  await expect(picker).toBeFocused();
+  await expect(picker).toHaveValue("5");
+  await expect(old.locator("p > span")).toHaveText([
+    explanation,
+    "输入 2：第 2 步需要选项 1，第 5 步需要选项 2。",
+  ]);
+  await expect(items).toHaveText(expectedIndex);
+  await expect(old.getByRole("button")).toHaveText(["定位输入 1", "定位输入 2"]);
+  await page.keyboard.press("Tab");
+  await expect(button(old, "定位输入 1")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(upstream).toBeFocused();
+  await expect(upstream).toHaveValue("1");
+  await expect(gate).toHaveValue("1");
+  await expect(receiver("新版")).toHaveValue("4");
+  await expect(input("新版", 1)).toHaveValue("1");
+  assert.equal(page.viewportSize().width, 390);
+  assert.ok(await old.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  assert.doesNotMatch(await old.evaluate(element => element.outerHTML),
+    /PRIVATE-|private-[a-d]|producer-choice|receiver-choice|fixture-|collect|verify|summarize/);
+
+  await picker.press("ArrowUp");
+  await expect(picker).toHaveValue("4");
+  await expect(conflictTitle).toHaveCount(0);
+  await picker.press("ArrowUp");
+  await expect(picker).toHaveValue("3");
+  await expect(old.locator("p > span")).toHaveText([explanation]);
+
   await loadSteps([producer, verify, { ...consumer, when: first }]);
   await expect(conflictTitle).toHaveCount(0);
+  await expect(index).toHaveCount(0);
   await loadSteps([producer, verify, { ...consumer, when: { input: "receiver-choice", equals: "private-d" } }]);
   await expect(conflictTitle).toHaveCount(0);
+  await expect(index).toHaveCount(0);
   await loadSteps([
     { ...source, id: "fixture-unrelated", when: second },
     producer, verify, { ...consumer, when: first },
   ], "4");
   await expect(conflictTitle).toHaveCount(0);
+  await expect(index).toHaveCount(0);
 
   assert.deepEqual(await page.evaluate(() => window.receiverClipboardWrites), []);
  });

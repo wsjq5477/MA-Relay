@@ -49,14 +49,16 @@ function parseManifest(text: string): { entries?: Map<string, string>; error?: s
   return { entries };
 }
 
-function batchSelectionError(files: File[], entries: Map<string, string>) {
+function batchSelectionError(files: File[], entries?: Map<string, string>) {
   if (files.length < 2 || files.length > maxBatchFiles) return batchSelectionHint;
-  const names = new Set<string>();
+  if (new Set(files.map(file => file.name)).size !== files.length) {
+    return '未核对：所选文件中有同名文件，仅凭文件名无法确定校验值对应哪个文件。'
+      + '请确认文件来源，每个文件名只选一个文件。';
+  }
+  if (!entries) return batchSelectionHint;
   let total = 0;
   for (const selectedFile of files) {
-    if (names.has(selectedFile.name)) return '未核对：批量选择包含重复的文件名。';
     if (!entries.has(selectedFile.name)) return '未核对：批量选择包含清单中没有的文件名。';
-    names.add(selectedFile.name);
     total += selectedFile.size;
     if (total > maxBytes) return '未核对：所选文件总大小超过 128 MiB。';
   }
@@ -185,8 +187,7 @@ export default function LocalChecksumVerify() {
   const manifestHint = manifestError || (!batchMode && manifestEntries && file && !activeDigest
     ? '未核对：清单中没有与所选文件名完全一致的条目。' : '');
   const oversized = file !== null && file.size > maxBytes;
-  const batchError = batchMode && manifestEntries
-    ? batchSelectionError(batchFiles, manifestEntries) : batchSelectionHint;
+  const batchError = batchMode ? batchSelectionError(batchFiles, manifestEntries) : batchSelectionHint;
   const retryFiles = batchResults
     ? batchFiles.filter(selectedFile => batchResults.get(selectedFile) === 'unreadable') : [];
   function current(ticket: number) {

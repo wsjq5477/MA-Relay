@@ -45,11 +45,24 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await page.locator(".sidebar").getByRole("button",{name:"关系与授权",exact:true}).press("Enter");
   await page.getByText("委派活动看板",{exact:true}).press("Enter");
   const board=page.getByRole("region",{name:"委派活动看板",exact:true});
+  const lookup=board.getByRole("searchbox",{name:"原请求 ID",exact:true});
+  const drawer=page.getByRole("dialog",{name:"任务详情",exact:true});
+  const disabledButtons=board.getByRole("button",{name:/^打开委派原执行：/,disabled:true});
+  const navigate=async(first,...steps)=>{
+    const before=reads.length;
+    await lookup.focus();
+    for(const [key,task] of [["Tab",first],...steps]){
+      await page.keyboard.press(key);
+      await expect(board.getByRole("button",{name:"打开委派原执行："+task.taskId,exact:true})).toBeFocused();
+    }
+    await expect(drawer).toHaveCount(0);
+    assert.equal(reads.length,before);
+  };
+  const only=task=>navigate(task,["ArrowUp",task],["ArrowDown",task],["Home",task],["End",task]);
   if(routeFocus){
     const direction=board.getByRole("combobox",{name:"委派方向",exact:true});
     const stage=board.getByRole("combobox",{name:"执行阶段",exact:true});
     const boundary=board.getByRole("combobox",{name:"机器边界",exact:true});
-    const lookup=board.getByRole("searchbox",{name:"原请求 ID",exact:true});
     const rows=board.getByRole("listitem");
     const label="发送端 / 调用者 → 执行端 / 执行者";
     await expect(direction.getByRole("option")).toHaveText(["全部方向","1. 发送端 / 调用者 → 发送端 / 执行者","2. "+label,"3. "+label]);
@@ -72,6 +85,7 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     await expect(rows).toHaveCount(1);
     await lookup.fill(task3.requestId);
     await expect(rows).toHaveCount(0);
+    await expect(board.getByRole("button",{name:/^打开委派原执行：/})).toHaveCount(0);
     await lookup.fill(additional.requestId);
     await expect(rows).toHaveText([/board-task-15/]);
     await boundary.selectOption("same");
@@ -102,13 +116,20 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     mode="normal";await refresh();
     await expect(direction).toHaveValue("");
     await expect(rows).toHaveCount(5);
+    await navigate(task1,["ArrowDown",task2],["ArrowDown",task3],["ArrowDown",additional],["ArrowDown",sameMachine]);
+    await lookup.fill(additional.requestId);
+    await only(additional);
+    await lookup.fill("");
     await boundary.selectOption("distinct");
+    await navigate(task1,["End",additional]);
     await direction.selectOption("3");
+    await only(additional);
     mode="stale";await refresh();
     await expect(direction).toHaveCount(0);
     await expect(boundary).toHaveCount(0);
     await expect(board).not.toContainText("同一登记机器 ID 1 条");
     await expect(rows).toHaveCount(5);
+    await expect(disabledButtons).toHaveCount(5);
     mode="normal";await refresh();
     await expect(direction).toHaveValue("");
     await expect(boundary).toHaveValue("distinct");
@@ -119,7 +140,6 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
     const machineView=sidebar.getByRole("button",{name:"接入配置",exact:true});
     const graphView=sidebar.getByRole("button",{name:"关系与授权",exact:true});
     const summary=page.locator(".delegation-activity-board > summary:visible");
-    const drawer=page.getByRole("dialog",{name:"任务详情",exact:true});
     const activate=(control,input)=>
       input==="keyboard" ? control.press("Enter") : control.click();
     for(const [input,value,task,machineBoundary,routeRows] of [
@@ -176,18 +196,24 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await expect(coverage).toContainText("1 条记录未通过原执行核对");
   await expect(coverage).not.toContainText("board-task-14");
   const filter=board.getByRole("combobox",{name:"执行阶段"});
+  await navigate(task1,["ArrowDown",task2],["ArrowDown",task3],["ArrowUp",task2],
+    ["Shift+Tab",task1],["Tab",task2]);
   await filter.selectOption("terminal");
   await expect(board.getByRole("listitem")).toHaveCount(1);
   await expect(running).toHaveCount(0);
   await expect(board).toContainText("board-task-13");
   await expect(coverage).toContainText("已核对 1 个方向、3 条原执行");
+  await only(task3);
   await filter.selectOption("active");
   await expect(board.getByRole("listitem")).toHaveCount(2);
+  await navigate(task1,["ArrowUp",task1],["End",task2],["ArrowDown",task2],
+    ["Home",task1]);
   const refresh=()=>page.getByRole("button",{name:"刷新数据",exact:true}).press("Enter");
   mode="duplicate";await refresh();
   await expect(board.getByRole("listitem")).toHaveCount(1);
   await expect(board).not.toContainText("board-task-11");
   await expect(board).toContainText("同一登记机器 ID 0 条，不同登记机器 ID 2 条");
+  await only(task2);
   mode="normal";await refresh();await expect(board.getByRole("listitem")).toHaveCount(2);
   mode="waiting";await refresh();
   await expect(board).toContainText("board-task-11 · 原执行等待许可");
@@ -205,15 +231,23 @@ async function checkDelegationActivityBoard(browser,url,routeFocus=false){
   await expect(inconclusive).toHaveCount(0);
   await expect(running).toHaveCount(0);
   await expect(board.locator('[data-observed-running="true"]')).toHaveCount(0);
-  await expect(board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true})).toBeDisabled();
+  await expect(disabledButtons).toHaveCount(2);
+  await expect(drawer).toHaveCount(0);
   assert.deepEqual(reads,[]);
   mode="normal";await refresh();
   const openOriginal=board.getByRole("button",{name:"打开委派原执行：board-task-12",exact:true});
   await expect(openOriginal).toBeEnabled();
-  await openOriginal.press("Enter");
-  await expect(page.getByRole("dialog",{name:"任务详情"})).toContainText(task2.message);
-  await expect.poll(()=>reads.length).toBeGreaterThan(0);
-  assert.ok(reads.every(read=>read[0]===b.machineId&&read[1]===task2.taskId));
+  for(const [stage,task,key] of [["all",task3,"Enter"],["all",task3,"Space"],["active",task2,"Enter"]]){
+    await filter.selectOption(stage);
+    const beforeOpen=reads.length;
+    await navigate(task1,["End",task]);
+    await page.keyboard.press(key);
+    await expect(drawer).toContainText(task.message);
+    await expect.poll(()=>reads.length).toBeGreaterThan(beforeOpen);
+    for(const read of reads.slice(beforeOpen))assert.deepEqual(read,[b.machineId,task.taskId]);
+    await drawer.getByRole("button",{name:"关闭任务详情",exact:true}).press("Enter");
+    await expect(drawer).toHaveCount(0);
+  }
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await page.unrouteAll({behavior:"wait"});await page.close();}
 }

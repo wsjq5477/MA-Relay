@@ -200,7 +200,7 @@ async function checkFileDigestHandoff(browser,url) {
   await coverage.getByRole("checkbox",{name:"记录各文件名的核对结果",exact:true}).check();
   const otherFile={...f(otherBytes),name:otherName};
   for (const [files,hint] of [
-   [[f(truth),f(otherBytes)],"未核对：批量选择包含重复的文件名。"],
+   [[f(truth),f(otherBytes)],"未核对：所选文件中有同名文件，仅凭文件名无法确定校验值对应哪个文件。请确认文件来源，每个文件名只选一个文件。"],
    [[otherFile,{...f(truth),name:"Synthetic.bin"}],"未核对：批量选择包含清单中没有的文件名。"],
   ]) {
    await batchFile.setInputFiles(files);

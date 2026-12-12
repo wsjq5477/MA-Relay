@@ -203,10 +203,13 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
 
     const verification = verify(item, source, visible);
     let coverage: string | undefined;
-    if (open && current && !item.historical && verification === "unverified" && !visible.has(item.key)) {
-      if (source.get(item.key)) {
+    if (open && current && !item.historical && verification === "unverified") {
+      const hidden = !visible.has(item.key);
+      if (source.get(item.key) === null) {
+        coverage = "已加载的多条记录指向同一任务，已暂停核对";
+      } else if (hidden && source.has(item.key)) {
         coverage = "已加载，当前筛选未显示";
-      } else if (!source.has(item.key)) {
+      } else if (hidden) {
         coverage = tasks.some(task => task.machineId === item.machineId)
           ? "该机器已有任务，已加载记录中未见此项"
           : "已加载记录未覆盖该机器";
