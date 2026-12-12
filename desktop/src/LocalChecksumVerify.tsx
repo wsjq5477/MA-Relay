@@ -16,7 +16,7 @@ const manifestFormatHint = '未核对：请使用 SHA256SUMS 格式，文件名�
 const messages = {
   idle: '', checking: '正在本机读取和计算，请稍候。',
   failed: '未算出校验值，请重新选择文件。',
-  unavailable: '当前环境不支持本机 SHA-256 计算。',
+  unavailable: '当前环境不支持本机 SHA-256 计算。恢复支持后，请点击原按钮重试，无需重选文件。',
   match: '校验值一致：所选文件和你输入的 SHA-256 匹配。',
   mismatch: '校验值不一致：请核对文件版本以及校验值来源。',
 };
@@ -221,7 +221,14 @@ export default function LocalChecksumVerify() {
   async function readDigest(selectedFile: File, ticket: number, subtle: SubtleCrypto) {
     const bytes = await selectedFile.arrayBuffer();
     if (!current(ticket)) return;
-    const digest = await subtle.digest('SHA-256', bytes);
+    let digest: ArrayBuffer;
+    try {
+      digest = await subtle.digest('SHA-256', bytes);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
+      if (current(ticket)) setMessage(messages.unavailable);
+      return;
+    }
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   }
   async function operation(kind: 'compute' | 'verify' | 'batch' | 'retry') {

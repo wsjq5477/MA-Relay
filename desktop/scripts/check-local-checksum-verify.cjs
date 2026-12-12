@@ -41,11 +41,13 @@ async function checkLocalChecksumVerify(browser,url) {
    const digest=crypto.subtle.digest.bind(crypto.subtle);
    window.testDigestHold=false;
    window.testDigestCalls=0;
-   Object.defineProperty(crypto.subtle,"digest",{configurable:true,value:async (...args)=>{
+   const testDigest=async (...args)=>{
     window.testDigestCalls++;
+    if(window.testDigestMode==="unsupported")throw new DOMException("fixture private detail","NotSupportedError");
     if(window.testDigestHold){await new Promise(resolve=>{window.releaseTestDigest=resolve;});}
     return digest(...args);
-   }});
+   };
+   Object.defineProperty(crypto.subtle,"digest",{configurable:true,get:()=>window.testDigestMode==="missing"?undefined:testDigest});
   });
   await page.goto(url);
   await page.locator(".sidebar").getByRole("button",{name:"小队设置",exact:true}).press("Enter");
@@ -55,11 +57,32 @@ async function checkLocalChecksumVerify(browser,url) {
   const digest=region.getByRole("textbox",{name:"预期 SHA-256",exact:true});
   const file=region.getByLabel("选择本机文件",{exact:true});
   const verify=region.getByRole("button",{name:"核对文件",exact:true});
+  const status=region.getByRole("status");
+  const counts=()=>page.evaluate(()=>[window.testFileReads,window.testDigestCalls]);
+  async function expectUnavailable(button,mode){
+   const [before,digests]=await counts(),attempts=mode==="missing"?0:1;
+   await page.evaluate(mode=>{window.testDigestMode=mode;},mode);
+   try{
+    await button.press("Enter");
+    await expect(status).toHaveText("当前环境不支持本机 SHA-256 计算。恢复支持后，请点击原按钮重试，无需重选文件。");
+    await expect(button).toBeEnabled();
+   }finally{await page.evaluate(()=>{delete window.testDigestMode;});}
+   assert.deepEqual(await counts(),[before+attempts,digests+attempts]);
+  }
   await expect(verify).toBeDisabled();
   await file.setInputFiles(f(truth));
   await digest.fill("   ");
   await expect(digest).not.toHaveAttribute("aria-invalid","true");
-  await expect(region.getByRole("button",{name:"计算 SHA-256",exact:true})).toBeEnabled();
+  const compute=region.getByRole("button",{name:"计算 SHA-256",exact:true});
+  const computed=region.getByRole("textbox",{name:"计算得到的 SHA-256",exact:true});
+  await expect(compute).toBeEnabled();
+  await compute.press("Enter");
+  await expect(computed).toHaveValue(hash);
+  await expectUnavailable(compute,"missing");
+  await expect(computed).toHaveCount(0);
+  await expect(region.getByRole("button",{name:"复制 SHA-256",exact:true})).toHaveCount(0);
+  await compute.press("Enter");
+  await expect(computed).toHaveValue(hash);
   await digest.fill("a".repeat(63));
   await expect(digest).toHaveAttribute("aria-invalid","true");
   await expect(digest).toHaveAccessibleDescription("预期 SHA-256 需要 64 位，当前为 63 位。");
@@ -70,6 +93,8 @@ async function checkLocalChecksumVerify(browser,url) {
   await digest.fill(` ${hash.toUpperCase()} `);
   await expect(digest).not.toHaveAttribute("aria-invalid","true");
   await expect(digest).toHaveAccessibleDescription("");
+  await expectUnavailable(verify,"unsupported");
+  await expect(digest).toHaveValue(` ${hash.toUpperCase()} `);
   await verify.press("Enter");
   await expect(region.getByRole("status")).toContainText("校验值一致");
   await file.setInputFiles(f(Buffer.from([0,255,34,3,28])));
@@ -242,6 +267,8 @@ async function checkLocalChecksumVerify(browser,url) {
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+13);
   await page.evaluate(()=>{delete window.testUnreadableName;});
   const retryBatch=batch.getByRole("button",{name:"重试未能读取或计算的文件",exact:true});
+  await expectUnavailable(retryBatch,"missing");
+  await expect(items).toHaveText([mismatched,unreadable]);
   await retryBatch.press("Enter");
   await expect(items).toHaveText([mismatched]);
   await expect(region.getByRole("status")).toHaveText("所选文件核对完成：一致 2 个，不一致 1 个。");
@@ -250,8 +277,6 @@ async function checkLocalChecksumVerify(browser,url) {
   await expect(items).toHaveText([matched,mismatched,"第 4 行 · retry.bin · 一致"]);
   assert.equal(await page.evaluate(()=>window.testFileReads),reads+14);
 
-  const status=region.getByRole("status");
-  const counts=()=>page.evaluate(()=>[window.testFileReads,window.testDigestCalls]);
   async function replaceDuringRead(button,replace,fail){
    const [before,digests]=await counts();
    await page.evaluate(()=>{window.testHoldNextRead=true;delete window.finishTestRead;});
@@ -287,11 +312,14 @@ async function checkLocalChecksumVerify(browser,url) {
    await track.check();
   },true);
 
+  await expectUnavailable(checkBatch,"unsupported");
+  await expect(items).toHaveCount(0);
+  await expect(coverage).toContainText("未核对 2 / 2");
   await checkBatch.press("Enter");
   await expect(items).toHaveText(["第 1 行 · second.bin · 不一致","第 2 行 · synthetic.bin · 一致"]);
   await expect(hideMatches).not.toBeChecked();
   await expect(status).toHaveText("所选文件核对完成：一致 1 个，不一致 1 个。");
-  assert.equal(await page.evaluate(()=>window.testFileReads),reads+20);
+  assert.equal(await page.evaluate(()=>window.testFileReads),reads+21);
 
   assert.ok(await region.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);

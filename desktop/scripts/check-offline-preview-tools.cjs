@@ -790,6 +790,42 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(difference).toHaveText("所比较的步骤结构一致。");
   await expect(changedSteps).toHaveCount(0);
 
+  const refStatus = box.getByRole("status", { name: "产物交接比较", exact: true });
+  const refChanges = box.getByRole("list", { name: "产物交接差异", exact: true });
+  const refRows = refChanges.getByRole("listitem");
+  const [producerA, producerB, checkA, checkB, reportStep] = draft.steps;
+  await paste(JSON.stringify({ ...draft, steps: [
+    { ...producerA, name: "PRIVATE-RENAME" }, producerB, checkA, checkB, reportStep,
+  ] }), next);
+  await expect(refStatus).toHaveText("产物交接的步骤标识和位置一致。");
+  await expect(refChanges).toHaveCount(0);
+
+  await paste(JSON.stringify({ ...draft, steps: [
+    { ...producerA, id: "fixture-replacement" }, producerB,
+    { ...checkA, artifactSource: "fixture-replacement" }, checkB, reportStep,
+  ] }), next);
+  await expect(difference).toHaveText("所比较的步骤结构一致。");
+  await expect(refRows).toHaveText([
+    "产物引用 · 来源步骤标识不同 · 旧版第 1 步 → 第 3 步 · 新版第 1 步 → 第 3 步",
+  ]);
+  assert.doesNotMatch(await box.evaluate(element => element.outerHTML), /fixture-replacement|fictional-artifact-draft/);
+
+  // Swap both pairs while preserving every positional edge.
+  await paste(JSON.stringify({ ...draft, steps: [
+    producerB, producerA, checkB, checkA, { ...reportStep, checkedArtifact: checkB.id },
+  ] }), next);
+  await expect(difference).toHaveText("所比较的步骤结构一致。");
+  await expect(changedSteps).toHaveCount(0);
+  await expect(refRows).toHaveText([
+    "产物引用 · 两端步骤标识未变，位置有变 · 旧版第 1 步 → 第 3 步 · 新版第 2 步 → 第 4 步",
+    "产物引用 · 两端步骤标识未变，位置有变 · 旧版第 2 步 → 第 4 步 · 新版第 1 步 → 第 3 步",
+    "核对结果引用 · 来源步骤标识不同 · 旧版第 3 步 → 第 5 步 · 新版第 3 步 → 第 5 步",
+  ]);
+  assert.doesNotMatch(await refChanges.evaluate(element => element.outerHTML), /first|second|summary|author|虚构/);
+  await paste(JSON.stringify({ ...draft, id: "fixture-unrelated" }), next);
+  await expect(refStatus).toHaveText("工作流定义标识不同，无法比较产物交接。");
+  await expect(refChanges).toHaveCount(0);
+
   const rewired = draft.steps.map((step, index) => {
     if (index === 2) return { ...step, artifactSource: "second" };
     if (index === 4) return { ...step, checkedArtifact: "second-check" };

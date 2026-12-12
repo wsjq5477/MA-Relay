@@ -246,7 +246,7 @@ async function checkFileDigestHandoff(browser,url) {
 
   await page.evaluate(()=>{window.testCryptoUnavailable=true;});
   await batchVerify.press("Enter");
-  await expect(result).toHaveText("当前环境不支持本机 SHA-256 计算。");
+  await expect(result).toHaveText("当前环境不支持本机 SHA-256 计算。恢复支持后，请点击原按钮重试，无需重选文件。");
   await expect(batchRows).toHaveCount(0);
   assert.deepEqual(await recentReads(),[]);
   await page.evaluate(name=>{

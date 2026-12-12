@@ -5,6 +5,7 @@ import {
   alignWorkflowRecipeScenarioInputs,
   compareWorkflowRecipeChoices,
   compareWorkflowRecipeDataflow,
+  compareWorkflowRecipeReferences,
   compareWorkflowRecipeRoles,
   compareWorkflowRecipeScenarioRequirements,
   deriveRehearsalEvidence,
@@ -97,6 +98,30 @@ const edgeNames = {
   artifactSource: "产物引用",
   checkedArtifact: "核对结果引用",
 } satisfies Record<Preview["dataflowEdges"][number]["role"], string>;
+
+function ReferenceComparison({ before, after }: { before: Preview; after: Preview }) {
+  if (!before.dataflowEdges.length && !after.dataflowEdges.length) return null;
+  const comparison = compareWorkflowRecipeReferences(before, after);
+  const changes = comparison.kind === "compared" ? comparison.changes : [];
+  const kinds = {
+    added: "新增引用", removed: "移除引用",
+    changed: "来源步骤标识不同", moved: "两端步骤标识未变，位置有变",
+  };
+  const route = (side: Side, edge: Preview["dataflowEdges"][number] | undefined) =>
+    edge && `${side}第 ${edge.from} 步 → 第 ${edge.to} 步`;
+  return <>
+    <p role="status" aria-label="产物交接比较">{comparison.kind === "different-definition"
+      ? "工作流定义标识不同，无法比较产物交接。"
+      : comparison.kind === "unavailable" ? "无法比较产物交接。"
+      : changes.length ? `按接收步骤标识和引用类型匹配，${changes.length} 处产物交接的标识或位置有差异。`
+      : "产物交接的步骤标识和位置一致。"}</p>
+    {changes.length > 0 && <ul aria-label="产物交接差异" style={{ overflowWrap: "anywhere" }}>
+      {changes.map(({ kind, role, before, after }) => <li key={`${role}-${before?.to}-${after?.to}`}>
+        {[edgeNames[role], kinds[kind], route("旧版", before), route("新版", after)].filter(Boolean).join(" · ")}
+      </li>)}
+    </ul>}
+  </>;
+}
 
 function display(value: Step[keyof Step]) {
   if (typeof value === "boolean") return value ? "有" : "无";
@@ -989,6 +1014,7 @@ export default function WorkflowRecipePreview() {
       {!!diff?.length && <ul aria-label="步骤位置差异">
         {diff.map(change => <li key={change}>{change}</li>)}
       </ul>}
+      {old && next && <ReferenceComparison before={old} after={next} />}
       {old && next && <RoleComparison before={old} after={next} />}
       {old && next && <ChoiceComparison
         key={`${panes.旧版.revision}:${panes.新版.revision}`} before={old} after={next}

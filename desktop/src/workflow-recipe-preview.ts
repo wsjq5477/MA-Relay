@@ -586,6 +586,38 @@ export function compareWorkflowRecipeScenarioRequirements(
   return { kind: "compared", rows } as const;
 }
 
+export function compareWorkflowRecipeReferences(before: Preview, after: Preview) {
+  const old = stepRoleProjections.get(before);
+  const next = stepRoleProjections.get(after);
+  if (!old || !next) return { kind: "unavailable" } as const;
+  if (old.recipeId !== next.recipeId) return { kind: "different-definition" } as const;
+
+  function references(preview: Preview, steps: ReadonlyMap<string, StepRole>) {
+    const ids = [...steps.keys()]; // Recorded in declaration order.
+    const refs = new Map<string, { source: string; edge: Preview["dataflowEdges"][number] }>();
+    for (const { from, to, role } of preview.dataflowEdges) {
+      const source = ids[from - 1];
+      const receiver = ids[to - 1];
+      if (!source || !receiver) return undefined;
+      refs.set(`${receiver}:${role}`, { source, edge: { from, to, role } });
+    }
+    return refs;
+  }
+
+  const left = references(before, old.steps);
+  const right = references(after, next.steps);
+  if (!left || !right) return { kind: "unavailable" } as const;
+  const changes = [...new Set([...left.keys(), ...right.keys()])].flatMap(key => {
+    const a = left.get(key);
+    const b = right.get(key);
+    const role = a?.edge.role ?? b?.edge.role;
+    const kind = !a ? "added" : !b ? "removed" : a.source !== b.source ? "changed"
+      : a.edge.from !== b.edge.from || a.edge.to !== b.edge.to ? "moved" : undefined;
+    return role && kind ? [{ kind, role, before: a?.edge, after: b?.edge } as const] : [];
+  });
+  return { kind: "compared", changes } as const;
+}
+
 export function compareWorkflowRecipeDataflow(before: Preview, after: Preview) {
   const sourcePositions = ({ dataflowEdges }: Preview) => new Map<string, number>(
     dataflowEdges.map(({ from, to, role }) => [`${to}:${role}`, from] as const),

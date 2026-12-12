@@ -13,7 +13,8 @@ const nodeIdentity = {
 const alternateIdentity = {
   ...nodeIdentity,
   nodeId: "synthetic-dsh-refresh-alternate",
-  name: "Synthetic DSH Web Alternate",
+  name: "Synthetic DSH Desktop",
+  adapter: "dsh-desktop",
   executable: `${serviceOrigin}/alternate`,
 };
 
@@ -145,7 +146,7 @@ async function checkDshRefresh(browser, previewOrigin) {
     const configure = page.locator(".inventory-configure");
     await expect(configure).toHaveCount(2);
 
-    const dialog = page.getByRole("dialog", { name: /^Synthetic DSH Web(?: Alternate)? 配置$/ });
+    const dialog = page.getByRole("dialog", { name: /^Synthetic DSH (?:Web|Desktop) 配置$/ });
     const section = dialog.locator(".settings-dsh");
 
     async function openSettings(button) {
@@ -621,7 +622,8 @@ async function checkDshRefresh(browser, previewOrigin) {
 
     await acpBasis.selectOption("readback");
     await expect(readinessStatus).toHaveText("有未提供项");
-    await expect(exportJson).toHaveValue(envelope(Object.fromEntries(readbackFields.map(field => [field, "unsupplied"])), 1, "readback"));
+    const emptyReadbackJson = envelope(Object.fromEntries(readbackFields.map(field => [field, "unsupplied"])), 1, "readback");
+    await expect(exportJson).toHaveValue(emptyReadbackJson);
     await selectReconnect(fullReconnect, fullLabels, recordText([], [observed, observed]));
     await pinBaseline.click();
     await pastePeer(shortJson);
@@ -647,8 +649,21 @@ async function checkDshRefresh(browser, previewOrigin) {
     await pastePeer(shortJson);
     await adoptPeer.press("Enter");
     await pastePeer(shortJson);
+    await nextBasis.selectOption("readback-disconnected");
+    await expect(nextBasis).toHaveValue("readback-disconnected");
+    await expect(acpBasis).toHaveValue("");
+    await expect(readbackRecord).toHaveValue(recordText([], [disconnected]));
+    await acpBasis.selectOption("readback");
+    await expect(readbackRecord).toHaveValue(recordText([], [disconnected, observed]));
+    await acpBasis.selectOption("readback-disconnected");
+    await expect(readbackRecord).toHaveValue(recordText([], [disconnected, disconnected]));
+    await expect(readinessStatus).toHaveText("有未提供项");
+    await expect(exportJson).toHaveValue(emptyReadbackJson);
     await nextBasis.selectOption("installed");
+    await expect(acpBasis).toHaveValue("readback-disconnected");
+    await expect(readbackRecord).toHaveValue(recordText([], ["仅确认安装（读回能力未知）", disconnected]));
     await acpBasis.selectOption("unknown");
+    await expect(readbackRecord).toHaveValue(recordText([], ["仅确认安装（读回能力未知）", "能力待核实"]));
     armedConfigure = true;
     await disable.click();
     await expectConfirmed(disabledRow, enable);
