@@ -1144,6 +1144,12 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(receipt).toHaveCount(0);
   await expectContinuity("来源待定", "来源待定");
   await expect(blockedSteps).toHaveText(pending);
+  const mixedReceiver = newer.getByRole("region", { name: "新版接收步骤要求", exact: true });
+  await mixedReceiver.getByRole("combobox", { name: "按接收步骤核对", exact: true }).selectOption("6");
+  const mergedReference = mixedReceiver.getByRole("listitem").first();
+  await expect(mergedReference).toContainText("产物引用 · 第 4 步 · 前序交接受阻");
+  await expect(mergedReference).toContainText("第 2 步 · 待事前审查");
+  await expect(mergedReference).toContainText("第 1 步需要输入 1 选择选项 1，当前未选择");
   await decisionsOnly.press("Space");
   await expect(branchSteps).toHaveText(["第 1 步 · 待定", "第 7 步 · 待定"]);
   await expect(blockedSteps).toHaveText(pending);
@@ -1462,6 +1468,129 @@ async function checkWorkflowRecipePreview(browser,url){
   await expect(input).toHaveValue("");
   await expect(next).toHaveValue("");
   assert.doesNotMatch(await box.evaluate(element => element.outerHTML), /SECRET-|role-diff-|fixture-mode|\balpha\b|\bbeta\b/);
+ });
+ await settingsFixture(browser, url, async page => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText("预览工作流定义", { exact: true }).press("Enter");
+  const box = page.getByRole("region", { name: "工作流离线预览", exact: true });
+  const pane = side => box.getByRole("group", { name: side, exact: true });
+  const requirements = side => pane(side).getByRole("region", { name: `${side}接收步骤要求`, exact: true });
+  const receiver = side => requirements(side).getByRole("combobox", { name: "按接收步骤核对", exact: true });
+  const branch = side => pane(side).getByRole("region", { name: `${side}条件预演`, exact: true });
+  const input = (side, number) => branch(side).getByRole("combobox", { name: `输入 ${number}`, exact: true });
+  const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+  const openBranch = side => pane(side).getByText("预演条件分支", { exact: true }).press("Enter");
+
+  const step = (id, role, output) => ({ id, role, output, name: "PRIVATE-STEP", prompt: "PRIVATE-PROMPT" });
+  const recipe = {
+    schemaVersion: 1, id: "receiver-fixture", version: "1", name: "PRIVATE-WORKFLOW",
+    inputs: [
+      { id: "producer-choice", name: "PRIVATE-INPUT", choices: ["private-a", "private-b"] },
+      { id: "receiver-choice", name: "PRIVATE-INPUT", choices: ["private-c", "private-d"] },
+    ],
+    roles: [
+      { id: "producer-role", name: "PRIVATE-ROLE", binding: "invoker" },
+      { id: "receiver-role", name: "PRIVATE-ROLE", binding: "team" },
+    ],
+    steps: [
+      { ...step("fixture-source", "producer-role", "artifact"), artifactRoot: "E:/PRIVATE-PATH",
+        when: { input: "producer-choice", equals: "private-b" } },
+      { ...step("fixture-check", "receiver-role", "artifact-check"), artifactSource: "fixture-source" },
+      { ...step("fixture-review", "producer-role", "artifact"), reviewBefore: true },
+      { ...step("fixture-receive", "receiver-role", "text"), artifactSource: "fixture-review",
+        checkedArtifact: "fixture-check", when: { input: "receiver-choice", equals: "private-c" } },
+    ],
+  };
+  async function paste(side, value) {
+    await pane(side).getByRole("textbox", { name: `${side} JSON`, exact: true }).fill(JSON.stringify(value));
+    await button(pane(side), `预览${side} JSON`).press("Enter");
+    await openBranch(side);
+  }
+  await page.evaluate(() => {
+    window.receiverClipboardWrites = [];
+    const record = async () => { window.receiverClipboardWrites.push(true); };
+    Object.defineProperty(navigator, "clipboard", { value: { write: record, writeText: record } });
+  });
+  await paste("旧版", recipe);
+  await paste("新版", recipe);
+  const old = requirements("旧版");
+  const rows = old.getByRole("list", { name: "接收引用", exact: true }).getByRole("listitem");
+  const upstream = input("旧版", 1);
+  const gate = input("旧版", 2);
+  const check = rows.first();
+  const artifact = rows.last();
+  const review = "产物引用 · 第 3 步 · 待事前审查";
+  const checkLine = status => `核对结果引用 · 第 2 步 · ${status}`;
+  await receiver("新版").selectOption("4");
+  await input("新版", 1).selectOption("1");
+  await expect(receiver("旧版").getByRole("option")).toHaveText(["第 2 步 · 角色 2", "第 4 步 · 角色 2"]);
+  await receiver("旧版").selectOption("4");
+  await expect(old).toContainText("第 4 步需要输入 2 选择选项 1，当前未选择");
+  await expect(rows).toHaveCount(0);
+  await expect(old.getByRole("button")).toHaveText(["定位输入 2"]);
+  await button(old, "定位输入 2").press("Enter");
+  await expect(gate).toBeFocused();
+  await expect(gate).toHaveValue("");
+  await upstream.selectOption("1");
+  await gate.selectOption("2");
+  await expect(old).toContainText("第 4 步 · 条件未满足，跳过");
+  await expect(rows).toHaveCount(0);
+  await expect(old.getByRole("button")).toHaveCount(0);
+
+  await upstream.selectOption("");
+  await gate.selectOption("1");
+  await branch("旧版").getByRole("checkbox", { name: "仅显示分支决策", exact: true }).press("Space");
+  await expect(rows).toHaveCount(2);
+  await expect(check).toContainText(checkLine("待定"));
+  await expect(check).toContainText("第 1 步需要输入 1 选择选项 2，当前未选择");
+  await expect(artifact).toHaveText(review);
+  await button(old, "定位输入 1").press("Space");
+  await expect(upstream).toBeFocused();
+  await expect(upstream).toHaveValue("");
+  await expect(gate).toHaveValue("1");
+  await expect(input("新版", 1)).toHaveValue("1");
+  await upstream.selectOption("1");
+  await expect(check).toContainText(checkLine("前序交接受阻"));
+  await expect(check).toContainText("第 1 步需要输入 1 选择选项 2，当前为选项 1");
+  await expect(artifact).toHaveText(review);
+  await button(old, "定位输入 1").press("Enter");
+  await expect(upstream).toBeFocused();
+  await expect(upstream).toHaveValue("1");
+  assert.doesNotMatch(await old.evaluate(element => element.outerHTML),
+    /PRIVATE-|private-[a-d]|fixture-|receiver-fixture|(?:producer|receiver)-(?:choice|role)/);
+  assert.ok(await old.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  await upstream.selectOption("2");
+  await expect(rows).toHaveText([checkLine("符合预演条件"), review]);
+  await expect(old.getByRole("button")).toHaveCount(0);
+  await expect(receiver("旧版")).toHaveValue("4");
+
+  await paste("旧版", { ...recipe, steps: [...recipe.steps.slice(0, 3), { ...recipe.steps[3], reviewBefore: true }] });
+  await expect(receiver("旧版")).toHaveValue("2");
+  await receiver("旧版").selectOption("4");
+  await upstream.selectOption("2");
+  await gate.selectOption("1");
+  await expect(old).toContainText("第 4 步 · 待事前审查");
+  await expect(rows).toHaveText([checkLine("符合预演条件"), review]);
+  await paste("旧版", { ...recipe, steps: recipe.steps.map((step, index) =>
+    index === 2 ? { ...step, reviewBefore: undefined } : step) });
+  await receiver("旧版").selectOption("4");
+  await upstream.selectOption("2");
+  await gate.selectOption("1");
+  await expect(rows).toHaveText([checkLine("符合预演条件"), "产物引用 · 第 3 步 · 符合预演条件"]);
+  await expect(old.getByRole("button")).toHaveCount(0);
+  await button(pane("旧版"), "清空旧版").press("Enter");
+  await expect(old).toHaveCount(0);
+  await expect(receiver("新版")).toHaveValue("4");
+  await expect(input("新版", 1)).toHaveValue("1");
+  const starters = pane("旧版").getByText("旧版离线入门示例", { exact: true });
+  await starters.press("Enter");
+  await button(pane("旧版"), "预览 文本 示例").press("Enter");
+  await openBranch("旧版");
+  await expect(old).toHaveCount(0);
+  await button(pane("旧版"), "用 核对前序产物 示例替换旧版预览").press("Enter");
+  await pane("旧版").getByText("预演产物交接", { exact: true }).press("Enter");
+  await expect(receiver("旧版").getByRole("option")).toHaveText(["第 2 步 · 角色 1", "第 3 步 · 角色 1"]);
+  assert.deepEqual(await page.evaluate(() => window.receiverClipboardWrites), []);
  });
 }
 async function checkWorkflowFilePreview(browser,url) {

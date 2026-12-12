@@ -6,6 +6,7 @@ import {
   compareWorkflowRecipeChoices,
   compareWorkflowRecipeDataflow,
   compareWorkflowRecipeRoles,
+  deriveReceiverRequirements,
   workflowRecipeStarterJson,
   WorkflowRecipeValidationError,
   type WorkflowRecipeInvalidReason,
@@ -326,8 +327,10 @@ function artifactEvidence(preview: Preview, branches: ReturnType<typeof rehearsa
   }
 
   return {
+    branches,
     statuses,
     pendingByStep,
+    traces,
     blockers: [...traces].map(([position, { sources, origins, pending }]) => {
       const reason = [
         `直接受阻来源 ${sources.map(displaySource).join("、")}`,
@@ -405,6 +408,56 @@ function RoleHandoffChecklist({ side, preview, evidence, selectionRevision }: {
 
 function displayOption(option: number | undefined) {
   return option === undefined ? "未选择" : `选项 ${option}`;
+}
+
+function ReceiverRequirements({ side, preview, selected, evidence, focusInput }: {
+  side: Side;
+  preview: Preview;
+  selected: Selection;
+  evidence: ReturnType<typeof artifactEvidence>;
+  focusInput: (input: number) => void;
+}) {
+  const positions = [...new Set(preview.dataflowEdges.map(({ to }) => to))];
+  const [position, setPosition] = useState(positions[0] ?? 0);
+  const { branch, trigger, review, references } = deriveReceiverRequirements(preview, position, selected, evidence);
+
+  function conditionLine({ step, input, option, selected: current }: NonNullable<typeof trigger>, locate = true) {
+    return <div key={step}>
+      {`${displaySource(step)}需要输入 ${input} 选择选项 ${option}，当前${
+        current === undefined ? "未选择" : `为${displayOption(current)}`
+      }`}
+      {locate && <button className="btn small" type="button"
+        onClick={() => focusInput(input)}>{`定位输入 ${input}`}</button>}
+    </div>;
+  }
+
+  return <section aria-label={`${side}接收步骤要求`} style={{ overflowWrap: "anywhere" }}>
+    <label>按接收步骤核对
+      <select value={position} onChange={event => setPosition(Number(event.currentTarget.value))}
+        style={{ maxInlineSize: "100%" }}>
+        {positions.map(step => <option key={step} value={step}>
+          {`${displaySource(step)} · 角色 ${preview.stepRoleOrdinals[step - 1]}`}
+        </option>)}
+      </select>
+    </label>
+    <div aria-live="polite">
+      {branch !== "matches" && <p>{`${displaySource(position)} · ${rehearsalStepLabels[branch]}`}</p>}
+      {trigger && conditionLine(trigger, branch === "unknown")}
+      {review && <p>{`${displaySource(position)} · 待事前审查`}</p>}
+      {references.length > 0 && <ul aria-label="接收引用">
+        {references.map(({ from, role, status, origins }) => <li key={`${from}-${role}`}>
+          <div>{`${edgeNames[role]} · ${displaySource(from)} · ${
+            status === "matches" ? "符合预演条件" : rehearsalStepLabels[status]
+          }`}</div>
+          {origins.map(origin => {
+            if (origin.kind === "condition") return conditionLine(origin);
+            return origin.step === from ? null :
+              <div key={origin.step}>{`${displaySource(origin.step)} · 待事前审查`}</div>;
+          })}
+        </li>)}
+      </ul>}
+    </div>
+  </section>;
 }
 
 const scenarioChangeLabels = {
@@ -572,6 +625,7 @@ function Rehearsal({ side, preview, inspectionOpen }: { side: Side; preview: Pre
   const [open, setOpen] = useState(false);
   const [decisionsOnly, setDecisionsOnly] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
+  const inputSelectors = useRef<Record<number, HTMLSelectElement | null>>({});
   const hasConditions = preview.stepConditions.some(Boolean);
   const choiceInputs = hasConditions ? preview.inputChoiceCounts.flatMap((count, index) =>
     count ? [{ input: index + 1, count }] : [],
@@ -611,7 +665,7 @@ function Rehearsal({ side, preview, inspectionOpen }: { side: Side; preview: Pre
               selected: { ...current.selected, [input]: option },
               selectionRevision: current.selectionRevision + 1,
             }));
-          }}>
+          }} ref={element => { inputSelectors.current[input] = element; }}>
             <option value="">{displayOption(undefined)}</option>
             {Array.from({ length: count }, (_, index) => {
               const option = index + 1;
@@ -650,6 +704,9 @@ function Rehearsal({ side, preview, inspectionOpen }: { side: Side; preview: Pre
       <ul aria-label={`${side}产物交接预演`} aria-live="polite">
         {handoffs.map(({ key, text }) => <li key={key}>{text}</li>)}
       </ul>
+      <ReceiverRequirements
+        side={side} preview={preview} selected={selected} evidence={evidence}
+        focusInput={input => inputSelectors.current[input]?.focus()} />
     </>}
     {inspectionOpen && open && <RoleHandoffChecklist
       side={side} preview={preview} evidence={evidence} selectionRevision={selectionRevision}

@@ -274,6 +274,49 @@ export function previewWorkflowRecipe(paste: string) {
 
 type Preview = ReturnType<typeof previewWorkflowRecipe>;
 
+type RehearsalBranch = "matches" | "skipped" | "unknown";
+type RehearsalEvidence = {
+  branches: readonly RehearsalBranch[];
+  statuses: readonly (RehearsalBranch | "review" | "blocked")[];
+  traces: ReadonlyMap<number, { origins: readonly number[] }>;
+  pendingByStep: ReadonlyMap<number, readonly number[]>;
+};
+type ReceiverCondition = StepCondition & { step: number; selected: number | undefined };
+type RequirementOrigin = { kind: "review"; step: number } | (ReceiverCondition & { kind: "condition" });
+
+export function deriveReceiverRequirements(
+  preview: Preview,
+  position: number,
+  selected: Readonly<Partial<Record<number, number>>>,
+  { branches, statuses, traces, pendingByStep }: RehearsalEvidence,
+) {
+  const branch = branches[position - 1] ?? "unknown";
+  function conditionAt(step: number): ReceiverCondition | null {
+    const condition = preview.stepConditions[step - 1];
+    return condition ? { ...condition, step, selected: selected[condition.input] } : null;
+  }
+
+  const references = branch === "matches" ? preview.dataflowEdges.filter(({ to }) => to === position)
+    .map(({ from, role }) => {
+      const status = statuses[from - 1] ?? "unknown";
+      const blockers = traces.get(from)?.origins ?? (status === "skipped" || status === "review" ? [from] : []);
+      const positions = new Set([...blockers, ...(pendingByStep.get(from) ?? [])]);
+      const origins = [...positions].flatMap((step): RequirementOrigin[] => {
+        if (statuses[step - 1] === "review") return [{ kind: "review", step }];
+        const condition = conditionAt(step);
+        return condition ? [{ kind: "condition", ...condition }] : [];
+      });
+      return { from, role, status, origins };
+    }) : [];
+
+  return {
+    branch,
+    trigger: branch === "matches" ? null : conditionAt(position),
+    review: branch === "matches" && preview.stepShapes[position - 1]?.review === true,
+    references,
+  };
+}
+
 export function compareWorkflowRecipeRoles(before: Preview, after: Preview) {
   const old = stepRoleProjections.get(before);
   const next = stepRoleProjections.get(after);

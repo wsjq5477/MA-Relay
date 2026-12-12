@@ -70,6 +70,23 @@ async function checkTeamContextCoverage(browser,url) {
   const mark=article=>article.getByRole("checkbox",{name:"本次已复核",exact:true});
   const progress=(reviewed,loaded,incomplete=true)=>panel.getByText(
    `本次已复核 ${reviewed} / ${loaded} 条已核对记录。${incomplete?"后续页尚未核对，复核范围不完整。":""}`,{exact:true});
+  const blockerQueue=panel.getByRole("region",{name:"验收阻碍清单",exact:true});
+  const priority=article=>article.getByRole("combobox",{name:"复核分类",exact:true});
+  const x1=articles.and(filtered.getByRole("article",{name:"传递 x1",exact:true}));
+  const x2=articles.and(filtered.getByRole("article",{name:"传递 x2",exact:true}));
+  await priority(x1).selectOption("blocked");
+  await priority(x2).selectOption("informational");
+  await expect(blockerQueue.getByRole("listitem")).toHaveCount(1);
+  await expect(blockerQueue).toContainText("尚未核对全部传递");
+  await reference.fill("x2");
+  await expect(x1).toHaveCount(0);
+  await blockerQueue.getByRole("button",{name:"定位原记录 x1",exact:true}).press("Enter");
+  await expect(x1).toBeFocused();
+  await expect(reference).toHaveValue("");
+  await expect(priority(x1)).toHaveValue("blocked");
+  await expect(priority(x2)).toHaveValue("informational");
+  await expect(mark(x1)).not.toBeChecked();
+  assert.deepEqual(receiptReads,[[run.runId,undefined]]);
   await expect(progress(0,2)).toBeVisible();
   await unreviewed.press("Space");
   await mark(articles.first()).press("Space");
@@ -100,6 +117,7 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(grouped.getByText("已核对至列表末页。",{exact:true})).toBeVisible();
   await expect(articles).toHaveCount(1);
   await expect(mark(articles.first())).not.toBeChecked();
+  await expect(blockerQueue.getByRole("listitem")).toHaveCount(1);
   await expect(progress(1,3,false)).toBeVisible();
   await pending.press("Space");
   await expect(grouped.getByRole("listitem")).toHaveText(["同名成员（同名项 1）：2 / 2","同名成员（同名项 2）：0 / 1"]);
@@ -378,6 +396,7 @@ async function checkTeamContextCoverage(browser,url) {
   await expect(trace.getByText("x3",{exact:true})).toHaveCount(0);
   await trace.getByRole("button",{name:"返回传递明细",exact:true}).press("Enter");
   await expect(filtered).toContainText("显示 2 / 2 条已核对记录");
+  await expect(blockerQueue.getByRole("listitem")).toHaveCount(0);
   await expect(progress(0,2)).toBeVisible();
   await expect(mark(articles.first())).not.toBeChecked();
   await expect(retry).toHaveCount(0);

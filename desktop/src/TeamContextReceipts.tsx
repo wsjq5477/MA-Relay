@@ -3,6 +3,8 @@ import { call, time } from './api';
 import { verifyContextReceipts } from './team-context-receipts';
 import type { ContextReceipt } from './team-context-receipts';
 
+type ReviewClassification = { receipt: ContextReceipt; priority: 'blocked' | 'informational' };
+
 const exactLookupMiss = {
   more: '当前已核对的页中没有符合筛选条件的传递。还有后续记录可读取。',
   complete: '已核对至列表末页，没有符合筛选条件的传递。',
@@ -23,6 +25,8 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const [accessRemovedOnly, setAccessRemovedOnly] = useState(false);
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const [reviewed, setReviewed] = useState<ReadonlySet<string>>(() => new Set());
+  const [priorities, setPriorities] = useState<ReadonlyMap<string, ReviewClassification>>(() => new Map());
+  const [focusReceipt, setFocusReceipt] = useState<ContextReceipt | null>(null);
   const [referenceType, setReferenceType] = useState<'transferId' | 'packetId'>('transferId');
   const [reference, setReference] = useState('');
   const [traceTransferId, setTraceTransferId] = useState<string | null>(null);
@@ -31,6 +35,7 @@ function RunContextReceipts({ runId }: { runId: string }) {
   const traceOpener = useRef<HTMLButtonElement | null>(null);
   const reviewFilter = useRef<HTMLInputElement>(null);
   const reviewControls = useRef(new Map<string, HTMLInputElement>());
+  const receiptArticles = useRef(new Map<string, HTMLElement>());
   const canAppend = !!next && (coverage === 'more' || coverage === 'appendFailed');
   useEffect(() => {
     mounted.current = true; generation.current++; lock.current = false;
@@ -48,6 +53,14 @@ function RunContextReceipts({ runId }: { runId: string }) {
       traceOpener.current = null;
     }
   }, [traceTransferId]);
+  useLayoutEffect(() => {
+    if (!focusReceipt) return;
+    const matches = items?.filter(receipt => receipt.transferId === focusReceipt.transferId);
+    if (traceTransferId === null && matches?.length === 1 && matches[0] === focusReceipt) {
+      receiptArticles.current.get(focusReceipt.transferId)?.focus();
+    }
+    setFocusReceipt(null);
+  }, [focusReceipt, items, traceTransferId]);
   async function read(append = false) {
     if (!mounted.current || lock.current || (append && !canAppend)) return;
     lock.current = true; const original = ++generation.current, after = append ? next || undefined : undefined;
@@ -56,6 +69,8 @@ function RunContextReceipts({ runId }: { runId: string }) {
       traceOpener.current = null;
       setTraceTransferId(null);
       setReviewed(new Set());
+      setPriorities(new Map());
+      setFocusReceipt(null);
       setItems(null); setCoverage(null); setNext(null);
     }
     let failure = '';
@@ -66,7 +81,17 @@ function RunContextReceipts({ runId }: { runId: string }) {
       if (append && !result.hasMore && document.activeElement === appendButton.current) {
         coverageHeading.current?.focus();
       }
-      setItems(append ? [...(items || []), ...result.items] : result.items); setNext(result.next); setCoverage(result.hasMore ? 'more' : 'complete');
+      const updatedItems = append ? [...(items || []), ...result.items] : result.items;
+      setPriorities(previous => {
+        if (!previous.size) return previous;
+        const retained = new Map<string, ReviewClassification>();
+        for (const receipt of updatedItems) {
+          const entry = previous.get(receipt.transferId);
+          if (entry?.receipt === receipt) retained.set(receipt.transferId, entry);
+        }
+        return retained;
+      });
+      setItems(updatedItems); setNext(result.next); setCoverage(result.hasMore ? 'more' : 'complete');
     } catch (e) {
       if (!mounted.current || generation.current !== original) return;
       failure = (e as Error).message;
@@ -97,11 +122,39 @@ function RunContextReceipts({ runId }: { runId: string }) {
     (!unreviewedOnly || !reviewed.has(receipt.transferId)) &&
     (!reference || receipt[referenceType] === reference),
   );
+  function priorityFor(receipt: ContextReceipt) {
+    const entry = priorities.get(receipt.transferId);
+    return entry?.receipt === receipt ? entry.priority : '';
+  }
+  const blockers = loaded.filter(receipt => priorityFor(receipt) === 'blocked');
+  function locateReceipt(receipt: ContextReceipt) {
+    const matches = loaded.filter(item => item.transferId === receipt.transferId);
+    if (matches.length !== 1 || matches[0] !== receipt) return;
+    if (stage !== 'all' && stage !== receipt.stage) setStage('all');
+    if (accessRemovedOnly && receipt.recipientAuthorized) setAccessRemovedOnly(false);
+    if (unreviewedOnly && reviewed.has(receipt.transferId)) setUnreviewedOnly(false);
+    if (reference && receipt[referenceType] !== reference) setReference('');
+    traceOpener.current = null;
+    setTraceTransferId(null);
+    setFocusReceipt(receipt);
+  }
   return <details className="team-card team-context-receipts"><summary>选材传递与接收审计</summary>
     <p className="team-meta">查看成员通过工作 MCP 保存的原包及接收收据。待确认仅表示尚无接收收据；接收确认不代表业务验收、模型理解或产物可达，也不会启动执行。</p>
     <button className="btn small" disabled={busy} onClick={() => void read()}>{items === null ? '读取传递审计' : '刷新传递审计'}</button>
     {busy && <p role="status">正在读取传递记录…</p>}{notice && <p role="status">{notice}</p>}
     {items?.length === 0 && <p>当前工作没有已保存的选材传递记录。</p>}
+    {items !== null && <section aria-label="验收阻碍清单">
+      <h3>验收阻碍清单（{blockers.length}）</h3>
+      <p className="team-meta">分类仅记录对已核对传递的本次复核判断。独立验证和业务验收须另有证据。{coverage !== 'complete' && ' 尚未核对全部传递。'}</p>
+      {!!blockers.length && <ul>{blockers.map(receipt => <li key={receipt.transferId}>
+        <strong>{receipt.targetName || '未命名接收方'}</strong>
+        {' · '}<code style={{ overflowWrap: 'anywhere' }}>{receipt.transferId}</code>
+        {' · '}{receipt.stage === 'acknowledged' ? '已接收确认' : '待接收确认'}
+        {!receipt.recipientAuthorized && ' · 授权已移除'}
+        {' '}<button className="btn small" aria-label={`定位原记录 ${receipt.transferId}`}
+          onClick={() => locateReceipt(receipt)}>定位原记录</button>
+      </li>)}</ul>}
+    </section>}
     {!!items?.length && <section aria-label={trace ? '原包接收方追踪' : '接收方确认覆盖'}>
       <h3 ref={coverageHeading} tabIndex={-1}>{trace ? '原包接收方追踪' : '接收方确认覆盖'}</h3>
       {trace ? <>
@@ -172,11 +225,33 @@ function RunContextReceipts({ runId }: { runId: string }) {
       <p role="status">显示 {visible.length} / {items.length} 条已核对记录。</p>
       {!visible.length && <p>{reference && loaded.some(receipt => receipt[referenceType] === reference) ? '已核对的记录中有此引用，但当前筛选未显示。' : reference && coverage ? exactLookupMiss[coverage] :
         '已核对的记录中没有符合筛选条件的传递。'}</p>}
-      {visible.map((x, index) => <article className="team-document" key={x.transferId}><h3>{x.senderName} → {x.targetName}</h3>
+      {visible.map((x, index) => <article className="team-document" key={x.transferId} tabIndex={-1}
+        aria-label={`传递 ${x.transferId}`} ref={element => {
+          if (element) receiptArticles.current.set(x.transferId, element);
+          else receiptArticles.current.delete(x.transferId);
+        }}><h3>{x.senderName} → {x.targetName}</h3>
         <p>{x.stage === 'acknowledged' ? '目标接入已确认原包' : '已保存原包，待接收确认'} · {time(x.createdAt)}</p>
         {x.acknowledgedAt && <p>接收确认：{time(x.acknowledgedAt)}</p>}
         {!x.recipientAuthorized && <p>记录显示目标成员已无这项工作的访问权。历史记录保留。</p>}
         <p className="team-meta">文档 {x.materials.documents} · 任务 {x.materials.tasks} · 消息 {x.materials.messages} · 产物引用 {x.materials.artifacts}</p>
+        <label>复核分类
+          <select value={priorityFor(x)} onChange={event => {
+            const priority = event.currentTarget.value;
+            setPriorities(previous => {
+              const updated = new Map(previous);
+              if (priority === 'blocked' || priority === 'informational') {
+                updated.set(x.transferId, { receipt: x, priority });
+              } else {
+                updated.delete(x.transferId);
+              }
+              return updated;
+            });
+          }}>
+            <option value="">未分类</option>
+            <option value="blocked">阻碍验收</option>
+            <option value="informational">仅供参考</option>
+          </select>
+        </label>
         <label>
           <input type="checkbox" checked={reviewed.has(x.transferId)} ref={element => {
             if (element) reviewControls.current.set(x.transferId, element);
