@@ -1619,6 +1619,60 @@ async function checkWorkflowRecipePreview(browser,url){
   await button(pane("旧版"), "用 核对前序产物 示例替换旧版预览").press("Enter");
   await pane("旧版").getByText("预演产物交接", { exact: true }).press("Enter");
   await expect(receiver("旧版").getByRole("option")).toHaveText(["第 2 步 · 角色 1", "第 3 步 · 角色 1"]);
+
+  const conflictTitle = old.getByText("此交接的条件无法同时满足", { exact: true });
+  await expect(conflictTitle).toHaveCount(0);
+  await pane("旧版").getByText("查看示例 JSON", { exact: true }).press("Enter");
+  const starter = JSON.parse(await pane("旧版").locator("pre").innerText());
+  const [source, verify, summary] = starter.steps;
+  const first = { input: "producer-choice", equals: "private-a" };
+  const second = { ...first, equals: "private-b" };
+  const producer = { ...source, when: first };
+  const consumer = { ...summary, when: second };
+  async function loadSteps(steps, position = "3") {
+    await paste("旧版", { ...starter, inputs: recipe.inputs, steps });
+    await receiver("旧版").selectOption(position);
+  }
+
+  const explanation = "输入 1：第 1 步需要选项 1，第 3 步需要选项 2。";
+  const conflictLine = old.getByText(explanation, { exact: true });
+  await loadSteps([producer, verify, consumer]);
+  for (const [selection, state] of [
+    ["", "第 3 步 · 待定"],
+    ["1", "第 3 步 · 条件未满足，跳过"],
+    ["2", checkLine("前序交接受阻")],
+  ]) {
+    await upstream.selectOption(selection);
+    await expect(old).toContainText(state);
+    await expect(conflictTitle).toBeVisible();
+    await expect(conflictLine).toBeVisible();
+  }
+  await expect(old.getByText("更改预演选择无法解决，请核对工作流定义。", { exact: true })).toBeVisible();
+  await button(old.locator("p").filter({ hasText: explanation }), "定位输入 1").press("Space");
+  await expect(upstream).toBeFocused();
+  await expect(upstream).toHaveValue("2");
+  await expect(gate).toHaveValue("");
+  await expect(receiver("旧版")).toHaveValue("3");
+  await expect(input("新版", 1)).toHaveValue("1");
+  assert.doesNotMatch(await old.evaluate(element => element.outerHTML),
+    /PRIVATE-|private-[a-d]|producer-choice|receiver-choice|collect|verify|summarize/);
+  assert.ok(await old.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+
+  await loadSteps([producer, { ...verify, reviewBefore: true }, { ...consumer, artifactSource: source.id }]);
+  await upstream.selectOption("2");
+  await expect(conflictLine).toBeVisible();
+  await expect(rows.last()).toHaveText(checkLine("待事前审查"));
+
+  await loadSteps([producer, verify, { ...consumer, when: first }]);
+  await expect(conflictTitle).toHaveCount(0);
+  await loadSteps([producer, verify, { ...consumer, when: { input: "receiver-choice", equals: "private-d" } }]);
+  await expect(conflictTitle).toHaveCount(0);
+  await loadSteps([
+    { ...source, id: "fixture-unrelated", when: second },
+    producer, verify, { ...consumer, when: first },
+  ], "4");
+  await expect(conflictTitle).toHaveCount(0);
+
   assert.deepEqual(await page.evaluate(() => window.receiverClipboardWrites), []);
  });
 }

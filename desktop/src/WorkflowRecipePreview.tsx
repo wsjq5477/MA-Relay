@@ -8,6 +8,7 @@ import {
   compareWorkflowRecipeRoles,
   compareWorkflowRecipeScenarioRequirements,
   deriveRehearsalEvidence,
+  deriveReceiverConditionConflicts,
   deriveReceiverRequirements,
   rehearsalStatus,
   sortedPositions,
@@ -373,6 +374,7 @@ function ReceiverRequirements({ side, preview, selected, evidence, focusInput }:
 }) {
   const positions = [...new Set(preview.dataflowEdges.map(({ to }) => to))];
   const [position, setPosition] = useState(positions[0] ?? 0);
+  const conflicts = deriveReceiverConditionConflicts(preview, position);
   const { branch, trigger, review, references } = deriveReceiverRequirements(preview, position, selected, evidence);
 
   function conditionLine({ step, input, option, selected: current }: NonNullable<typeof trigger>, locate = true) {
@@ -395,6 +397,18 @@ function ReceiverRequirements({ side, preview, selected, evidence, focusInput }:
       </select>
     </label>
     <div aria-live="polite">
+      {conflicts.length > 0 && <>
+        <p><strong>此交接的条件无法同时满足</strong></p>
+        {conflicts.map(({ input, requirements }) => <p key={input}>
+          <span>{`输入 ${input}：${requirements.map(({ step, option }) =>
+            `${displaySource(step)}需要${displayOption(option)}`,
+          ).join("，")}。`}</span>{" "}
+          <button className="btn small" type="button" onClick={() => focusInput(input)}>
+            {`定位输入 ${input}`}
+          </button>
+        </p>)}
+        <p>更改预演选择无法解决，请核对工作流定义。</p>
+      </>}
       {branch !== "matches" && <p>{`${displaySource(position)} · ${rehearsalStepLabels[branch]}`}</p>}
       {trigger && conditionLine(trigger, branch === "unknown")}
       {review && <p>{`${displaySource(position)} · 待事前审查`}</p>}

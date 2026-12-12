@@ -297,6 +297,30 @@ export function sortedPositions(positions: number[]) {
   return [...new Set(positions)].sort((left, right) => left - right);
 }
 
+export function deriveReceiverConditionConflicts(preview: Preview, position: number) {
+  const required = new Set([position]);
+  // These v1 references are mandatory and sorted by receiver. Each source precedes its receiver.
+  for (const { from, to, role } of [...preview.dataflowEdges].reverse()) {
+    if (required.has(to) && (role === "artifactSource" || role === "checkedArtifact")) {
+      required.add(from);
+    }
+  }
+
+  const byInput = new Map<number, { step: number; option: number }[]>();
+  for (const [index, condition] of preview.stepConditions.entries()) {
+    if (!condition || !required.has(index + 1)) continue;
+    const requirements = byInput.get(condition.input) ?? [];
+    requirements.push({ step: index + 1, option: condition.option });
+    byInput.set(condition.input, requirements);
+  }
+
+  return [...byInput]
+    .sort(([left], [right]) => left - right)
+    .flatMap(([input, requirements]) =>
+      new Set(requirements.map(({ option }) => option)).size > 1 ? [{ input, requirements }] : [],
+    );
+}
+
 export function deriveRehearsalEvidence(preview: Preview, selected: ScenarioSelection) {
   const branches = preview.stepConditions.map(condition => rehearsalStatus(condition, selected));
   const statuses: RehearsalStatus[] = [];

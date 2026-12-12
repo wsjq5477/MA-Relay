@@ -251,6 +251,36 @@ test('DSH never settles from old turns, another request, or a completed receipt'
   assert.equal(outcome([{seq:1,type:'user/message',data:{source:{rpcId:'original'}}}], 'original',0).reason,undefined);
 });
 
+test('DSH preserves output-limit results across a later successful turn', () => {
+  for (const reason of ['max-tokens', 'unknown']) {
+    for (const answer of ['', 'partial']) {
+      const rows = [
+        {seq: 4, type: 'turn/start', data: {turn: 2}},
+        {seq: 5, type: 'user/message', data: {source: {kind: 'user', rpcId: 'limited'}}},
+      ];
+      if (answer) {
+        rows.push({seq: 6, type: 'assistant/message', data: {turn: 2, message: {content: [{type: 'text', text: answer}]}}});
+      }
+      assert.deepEqual(outcome(rows, 'limited', 3), {matched: true, answer, reason: undefined});
+
+      rows.push({seq: 7, type: 'turn/end', data: {turn: 2, reason: {kind: reason}}});
+      const original = {matched: true, answer, reason};
+      assert.deepEqual(outcome(rows, 'limited', 3), original);
+
+      rows.push(
+        {seq: 8, type: 'turn/start', data: {turn: 3}},
+        {seq: 9, type: 'user/message', data: {source: {kind: 'user', rpcId: 'later'}}},
+        {seq: 10, type: 'assistant/message', data: {turn: 3, message: {content: [{type: 'text', text: 'complete reply'}]}}},
+        {seq: 11, type: 'turn/end', data: {turn: 3, reason: {kind: 'completed'}}},
+      );
+      assert.deepEqual(outcome(rows, 'limited', 3), original);
+      assert.deepEqual(outcome(rows, 'later', 7), {matched: true, answer: 'complete reply', reason: 'completed'});
+      assert.deepEqual(outcome(rows, 'limited', 3), original);
+      assert.deepEqual(outcome(rows, 'limit', 3), {matched: false, answer: '', reason: undefined});
+    }
+  }
+});
+
 test('installed Windows Desktop is discoverable without CLI or token, with configuration guidance', async t => {
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'ab-desktop-install-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const local=path.join(home,'Local'),app=path.join(local,'Programs/DSH Desktop');
