@@ -8,10 +8,12 @@ type Fact = {
   key: string;
   machineId: string;
   taskId: string;
+  requestId: string | null | undefined;
+  executionId: string | null | undefined;
   updatedAt: string | null;
   sourceUpdatedAt: Task["updatedAt"];
   status: Task["status"];
-  historical: boolean;
+  historical: Task["historical"];
 };
 
 function identity(task: Task) {
@@ -19,24 +21,62 @@ function identity(task: Task) {
 }
 
 function facts(task: Task, key: string): Fact {
+  const { requestId, executionId } = task as Task & {
+    requestId?: string | null;
+    executionId?: string | null;
+  };
   return {
     key,
     machineId: task.machineId!,
     taskId: task.taskId,
+    requestId,
+    executionId,
     updatedAt: formatUtcTimestamp(task.updatedAt),
     sourceUpdatedAt: task.updatedAt,
     status: task.status,
-    historical: !!task.historical,
+    historical: task.historical,
   };
 }
 
 function same(a: Fact, b: Fact) {
-  return a.status === b.status && a.updatedAt === b.updatedAt && a.historical === b.historical;
+  return a.key === b.key
+    && a.requestId === b.requestId
+    && a.executionId === b.executionId
+    && a.sourceUpdatedAt === b.sourceUpdatedAt
+    && a.updatedAt === b.updatedAt
+    && a.status === b.status
+    && a.historical === b.historical;
 }
 
-type Choice = { scope: string; open: boolean; selected: Fact[] };
-const emptySelection: Fact[] = [];
+const slots = [0, 1] as const;
+type Slot = (typeof slots)[number];
+type SlotFact = Fact & { changed?: true };
+type Selection = readonly [SlotFact | null, SlotFact | null];
+type Choice = { scope: string; open: boolean; selected: Selection };
+const emptySelection: Selection = [null, null];
 const idle = (scope: string): Choice => ({ scope, open: false, selected: emptySelection });
+
+type Observations = Map<string, Fact | null>;
+type Verification = "verified" | "unverified" | "changed";
+type SelectedSlot = { slot: Slot; item: SlotFact; verification: Verification };
+
+function observe(observations: Observations, task: Task) {
+  const key = identity(task);
+  if (key) observations.set(key, observations.has(key) ? null : facts(task, key));
+}
+
+function verify(item: SlotFact, source: Observations, visible: Observations): Verification {
+  if (item.changed) return "changed";
+  const latest = source.get(item.key);
+  if (!latest) return "unverified";
+  if (!same(latest, item)) return "changed";
+  const shown = visible.get(item.key);
+  return shown && same(shown, item) ? "verified" : "unverified";
+}
+
+function withSlot(selection: Selection, slot: Slot, item: SlotFact | null): Selection {
+  return slot === 0 ? [item, selection[1]] : [selection[0], item];
+}
 
 type ComparisonReceipt = { key: string; text: string; updateDeltaMs: number | null };
 
@@ -67,14 +107,14 @@ export function buildAuditComparisonReceipt(
   if (!a || !b || a.key === b.key) return null;
 
   for (const item of [a, b]) {
-    if (item.historical) return null;
+    if (item.historical || item.changed) return null;
 
     const source = tasks.filter(task => identity(task) === item.key);
     const visible = filtered.filter(({ task }) => identity(task) === item.key);
     if (source.length !== 1 || visible.length !== 1) return null;
 
     for (const task of [source[0]!, visible[0]!.task]) {
-      if (task.updatedAt !== item.sourceUpdatedAt || !same(facts(task, item.key), item)) {
+      if (!same(facts(task, item.key), item)) {
         return null;
       }
     }
@@ -103,62 +143,73 @@ export function useAuditComparison(scope: string, tasks: Task[], filtered: reado
   const [state, setState] = useState<Choice>(() => idle(scope));
   const view = state.scope === scope ? state : idle(scope);
   const { open } = view;
-  const eligible = useMemo(() => {
-    const result = new Map<string, Fact>();
-    if (!open) return result;
-    const count = new Map<string, number>();
-    for (const task of tasks) {
-      const key = identity(task);
-      if (key) count.set(key, (count.get(key) ?? 0) + 1);
+  const { source, visible } = useMemo(() => {
+    const source: Observations = new Map();
+    const visible: Observations = new Map();
+    if (open && current) {
+      for (const task of tasks) observe(source, task);
+      for (const { task } of filtered) observe(visible, task);
     }
-    for (const { task } of filtered) {
-      const key = identity(task);
-      if (key && count.get(key) === 1) result.set(key, facts(task,key));
-    }
-    return result;
-  }, [open, tasks, filtered]);
+    return { source, visible };
+  }, [open, current, tasks, filtered]);
 
-  const stillEligible = (item: Fact) => {
-    const latest = eligible.get(item.key);
-    return !!latest && same(latest,item);
-  };
-  const selected = view.selected.filter(stillEligible);
+  const selected: SelectedSlot[] = [];
+  for (const slot of slots) {
+    const item = view.selected[slot];
+    if (item) selected.push({ slot, item, verification: verify(item, source, visible) });
+  }
+
   useEffect(() => {
     setState(previous => {
       if (previous.scope !== scope) return idle(scope);
-      const remaining = previous.selected.filter(item => {
-        const latest = eligible.get(item.key);
-        return !!latest && same(latest,item);
-      });
-      return remaining.length === previous.selected.length ? previous : { ...previous, selected: remaining };
+      const markChanged = (item: SlotFact | null): SlotFact | null =>
+        item && !item.changed && verify(item, source, visible) === "changed" ? { ...item, changed: true } : item;
+      const [a, b] = previous.selected;
+      const nextA = markChanged(a);
+      const nextB = markChanged(b);
+      return nextA === a && nextB === b ? previous : { ...previous, selected: [nextA, nextB] };
     });
-  }, [scope, eligible]);
+  }, [scope, source, visible]);
 
   function toggle() {
     setState(previous => previous.scope === scope && previous.open ? idle(scope) : { ...idle(scope), open: true });
   }
 
-  function clear() {
-    setState(previous => previous.scope === scope ? { ...previous, selected: emptySelection } : previous);
+  function clear(slot?: Slot) {
+    setState(previous => previous.scope === scope
+      ? { ...previous, selected: slot === undefined ? emptySelection : withSlot(previous.selected, slot, null) }
+      : previous);
+  }
+
+  function eligible(task: Task) {
+    const key = identity(task);
+    const item = key ? visible.get(key) : null;
+    return item && same(facts(task, item.key), item) && verify(item, source, visible) === "verified" ? item : null;
   }
 
   function select(task: Task) {
-    const key = identity(task), next = key ? eligible.get(key) : undefined;
+    const next = eligible(task);
     if (!next) return;
     setState(previous => {
       if (previous.scope !== scope || !previous.open) return previous;
-      const active = previous.selected.filter(stillEligible);
-      if (active.some(item => item.key === next.key)) return { ...previous, selected: active.filter(item => item.key !== next.key) };
-      if (active.length === 2) return previous;
-      return { ...previous, selected: [...active,next] };
+      const slot = slots.find(slot => previous.selected[slot]?.key === next.key);
+      if (slot !== undefined) {
+        const item = previous.selected[slot]!;
+        return !item.changed && same(item, next)
+          ? { ...previous, selected: withSlot(previous.selected, slot, null) }
+          : previous;
+      }
+      const free = slots.find(slot => previous.selected[slot] === null);
+      return free === undefined ? previous : { ...previous, selected: withSlot(previous.selected, free, next) };
     });
   }
 
   function row(task: Task) {
-    const key = identity(task), item = key ? eligible.get(key) : undefined;
+    const item = eligible(task);
     if (!item) return null;
-    const pressed = selected.some(choice => choice.key === item.key);
-    return { pressed, disabled: selected.length >= 2 && !pressed };
+    const reserved = selected.find(choice => choice.item.key === item.key);
+    const pressed = reserved?.verification === "verified";
+    return { pressed, disabled: !pressed && (!!reserved || selected.length === 2) };
   }
 
   return {
@@ -301,19 +352,28 @@ function observedUpdateDelta(deltaMs: number | null) {
 }
 
 export function AuditComparisonPanel({ selected, clear, receipt }: {
-  selected: Fact[];
-  clear: () => void;
+  selected: SelectedSlot[];
+  clear: (slot?: Slot) => void;
   receipt: ComparisonReceipt | null;
 }) {
-  const [a, b] = selected;
+  const a = selected.find(item => item.slot === 0 && item.verification === "verified")?.item;
+  const b = selected.find(item => item.slot === 1 && item.verification === "verified")?.item;
   const updateDeltaMs = receipt?.updateDeltaMs ?? null;
   return (
     <section className="audit-comparison" aria-label="执行记录对比">
       <div className="audit-comparison-title">
-        <p role="status">已选 {selected.length}/2。{selected.length < 2 ? "选两条原任务后查看对比。" : "只显示任务的记录信息。"}</p>
-        {selected.length > 0 && <button type="button" className="text-btn" onClick={clear}>清空对比</button>}
+        <p role="status">已选 {selected.length}/2。{selected.length < 2 ? "选两条原任务后查看对比。" : null}</p>
+        {selected.length > 0 && <button type="button" className="text-btn" onClick={() => clear()}>清空对比</button>}
       </div>
-      {selected.length === 2 && a && b && (
+      {selected.map(({ slot, verification }) => (
+        <div key={slot}>
+          {verification !== "verified" && (
+            <p role="status">记录 {slot === 0 ? "A" : "B"}：{verification === "changed" ? "记录已变化" : "暂无法核对"}</p>
+          )}
+          <button type="button" className="text-btn" onClick={() => clear(slot)}>移除记录 {slot === 0 ? "A" : "B"}</button>
+        </div>
+      ))}
+      {a && b && (
         <>
           <AuditComparisonFields key={JSON.stringify([a.key, b.key])} a={a} b={b} />
           <p style={{ overflowWrap: "anywhere" }}>

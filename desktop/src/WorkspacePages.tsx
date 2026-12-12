@@ -343,8 +343,8 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
         {auditControls?.presets}
         <button type="button" className="text-btn audit-comparison-toggle" ref={compareToggle}
           aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
-        {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} clear={() => {
-          comparison.clear();
+        {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} clear={slot => {
+          comparison.clear(slot);
           compareToggle.current?.focus();
         }} />}
         <label className="audit-time-range">时间范围 <select ref={timeSelect} aria-label="时间范围" value={range}

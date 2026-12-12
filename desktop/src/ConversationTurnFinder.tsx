@@ -202,7 +202,26 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     }
     const index = loaded.ordinals.indexOf(turn);
     if (index < 0) {
-      return { status: loaded.unknown
+      const ids = records.map(turnRecordId);
+      const idCounts = new Map<string, number>();
+      const ordinalCounts = new Map<number, number>();
+      for (const id of ids) if (id) idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+      for (const ordinal of loaded.ordinals) {
+        if (ordinal !== null) ordinalCounts.set(ordinal, (ordinalCounts.get(ordinal) ?? 0) + 1);
+      }
+      type NumberedRecord = { id: string; turn: number };
+      let lower: NumberedRecord | undefined;
+      let higher: NumberedRecord | undefined;
+      for (const [position, ordinal] of loaded.ordinals.entries()) {
+        const id = ids[position];
+        if (ordinal === null || ordinalCounts.get(ordinal) !== 1 || !id || idCounts.get(id) !== 1) continue;
+        if (ordinal < turn && (!lower || ordinal > lower.turn)) lower = { id, turn: ordinal };
+        if (ordinal > turn && (!higher || ordinal < higher.turn)) higher = { id, turn: ordinal };
+      }
+      const neighbors = [];
+      if (lower) neighbors.push({ ...lower, label: "较低编号" });
+      if (higher) neighbors.push({ ...higher, label: "较高编号" });
+      return { neighbors, status: loaded.unknown
         ? `无法确认第 ${turn} 轮是否已加载，部分已加载记录的轮次编号未知。`
         : `第 ${turn} 轮未加载。` };
     }
@@ -217,6 +236,7 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
     return { target: { id, turn } };
   }, [records, loaded, byTurn, turnInput]);
   const directTarget = directMatch?.target;
+  const neighbors = directMatch?.neighbors ?? [];
 
   const needle = byTurn ? "" : input.trim().toLocaleLowerCase();
   const results = useMemo(() => {
@@ -383,6 +403,13 @@ export default function ConversationTurnFinder({ records, adapter, locate }: {
       onClick={event => locateResult(directTarget.id, event.currentTarget)}>
       定位第 {directTarget.turn} 轮
     </button>}
+    {neighbors.length > 0 && <div role="group" aria-label="邻近的已加载轮次">
+      <p>定位后按 Esc 返回。</p>
+      {neighbors.map(({ id, turn, label }) => <button key={JSON.stringify([id, turn])} type="button" className="text-btn"
+        onClick={event => locateResult(id, event.currentTarget)}>
+        定位第 {turn} 轮（{label}）
+      </button>)}
+    </div>}
     {lastPage > 0 && <div role="group" aria-label="匹配轮次分页">
       <button type="button" className="text-btn" aria-disabled={currentPage === 0}
         onClick={() => changePage(currentPage - 1)}>

@@ -90,6 +90,16 @@ function SshConnectionDetailsModal({ recorded, stale, onClose }: {
   const evidence = !display ? "无可显示的记录" : !recorded ? "连接身份无法确认；阶段来自保留记录"
     : stale ? "上次保留的记录" : "最新读取的记录";
   const stage = display?.stage && knownStages.has(display.stage) ? display.stage : "unknown";
+  const observation = !retained
+    && stage !== "disconnected" && stage !== "disconnected_manual"
+    && stage !== "removed" && stage !== "reconnecting" ? recorded : null;
+  const canObserve = observation !== null;
+  const [baseline, setBaseline] = useState<Pick<Projection, "stage" | "version"> | null>(null);
+  useLayoutEffect(() => {
+    if (!canObserve) setBaseline(null);
+  }, [canObserve]);
+  const stageChanged = baseline?.stage !== observation?.stage;
+  const versionChanged = baseline?.version !== observation?.version;
   const handoffFocus = stage === "unknown" ? undefined : stageHandoffFocus[stage];
   const localSetting = !retained && stage !== "unknown" ? localSettingToReview[stage] : undefined;
   const nextEvidence = retained
@@ -134,6 +144,25 @@ function SshConnectionDetailsModal({ recorded, stale, onClose }: {
             <dt>机器上次同步（UTC）</dt><dd>{display.synced ?? "未记录"}</dd>
           </dl>
         ) : <p>没有可显示的原连接详情。</p>}
+        {observation && (baseline || observation.stage || observation.version) && (
+          <section aria-label="本地观察">
+            <button type="button" className="btn small" onClick={() => setBaseline(baseline ? null : {
+              stage: observation.stage, version: observation.version,
+            })}>{baseline ? "清除观察基准" : "固定观察基准"}</button>
+            {baseline && (stageChanged || versionChanged ? (
+              <dl aria-label="与观察基准的变化">
+                {stageChanged && <>
+                  <dt>阶段变化</dt>
+                  <dd>{baseline.stage ? sshStageLabel(baseline.stage) : "未记录"} → {observation.stage ? sshStageLabel(observation.stage) : "未记录"}</dd>
+                </>}
+                {versionChanged && <>
+                  <dt>版本变化</dt>
+                  <dd>{baseline.version ?? "未记录"} → {observation.version ?? "未记录"}</dd>
+                </>}
+              </dl>
+            ) : <p>与观察基准一致。</p>)}
+          </section>
+        )}
         <details className="ssh-diagnostics">
           <summary>支持诊断摘要</summary>
           <p>只包含连接阶段和记录来源，不包含地址、凭据或本机路径。</p>
