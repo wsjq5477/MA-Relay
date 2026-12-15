@@ -1764,6 +1764,23 @@ async function checkContrast(theme, audit = false, targetPage = page) {
     ["设置", "14-settings-compact"],
   ]) {
     await navigate(label);
+    if (label === "执行审计" && !captureOnly) {
+      const audit = page.locator(".execution-audit");
+      await expect(audit.locator(".audit-export > summary")).toBeVisible();
+      await expect(audit.getByRole("combobox", { name: "CSV 内容" })).toBeHidden();
+      const layout = await audit.evaluate((root) => {
+        const full = (root, view) => [...root.querySelectorAll(".audit-record")].filter((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.top >= view.top && rect.bottom <= Math.min(view.bottom, innerHeight);
+        }).length;
+        const view = root.closest(".content").getBoundingClientRect();
+        const status = root.querySelector(".audit-filters").getBoundingClientRect();
+        const time = root.querySelector(".audit-time-range").getBoundingClientRect();
+        return { visibleRows: full(root, view), filtersShareRow: time.top < status.bottom && time.bottom > status.top };
+      });
+      assert.ok(layout.visibleRows >= 2, JSON.stringify(layout));
+      assert.ok(layout.filtersShareRow, JSON.stringify(layout));
+    }
     await capture(file);
   }
   report.checks.push(

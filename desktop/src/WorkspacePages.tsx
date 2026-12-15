@@ -341,25 +341,22 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
       <div className="workspace-audit-controls">
         {scope != null && <div className="workspace-scope" ref={scopeControl} tabIndex={-1} role="group" aria-label="机器范围">{scope}</div>}
         {auditControls?.presets}
-        <button type="button" className="text-btn audit-comparison-toggle" ref={compareToggle}
-          aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
-        {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} unavailable={comparison.unavailable} clear={slot => {
-          comparison.clear(slot);
-          compareToggle.current?.focus();
-        }} />}
-        <label className="audit-time-range">时间范围 <select ref={timeSelect} aria-label="时间范围" value={range}
-          onChange={event => changeTimeRange(event.currentTarget.value)}>
-          <option value="all">不限时间</option><option value="24h">过去 24 小时</option><option value="7d">过去 7 天</option>
-        </select></label>
-        {range !== "all" && <p className="workspace-meta">按任务最近更新时间筛选，缺失或无效时间不计入。</p>}
-        <div className="audit-filters" role="group" aria-label="按任务状态筛选">
-          {auditFilters.map(({ id, label }) => (
-            <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}
-              aria-pressed={filter === id} onClick={() => changeFilter(id)}>
-              {label}<span>{id === "all" ? matching.length : matches.counts[id]}</span>
-            </button>
-          ))}
+        <div className="audit-filter-row">
+          <div className="audit-filters" role="group" aria-label="按任务状态筛选">
+            {auditFilters.map(({ id, label }) => (
+              <button type="button" key={id} ref={id === "all" ? allStatuses : undefined}
+                aria-pressed={filter === id} onClick={() => changeFilter(id)}>
+                {label}<span>{id === "all" ? matching.length : matches.counts[id]}</span>
+              </button>
+            ))}
+          </div>
+          <label className="audit-time-range">时间范围 <select ref={timeSelect} aria-label="时间范围"
+            aria-describedby={range !== "all" ? listId + "-time-hint" : undefined} value={range}
+            onChange={event => changeTimeRange(event.currentTarget.value)}>
+            <option value="all">不限时间</option><option value="24h">过去 24 小时</option><option value="7d">过去 7 天</option>
+          </select></label>
         </div>
+        {range !== "all" && <p className="workspace-meta audit-time-hint" id={listId + "-time-hint"}>按任务最近更新时间筛选，缺失或无效时间不计入。</p>}
         <div className="workspace-audit-summary">
           <p role="status">
             当前机器范围内显示 {shown.length} 个任务，{remaining > 0 && `符合筛选 ${filtered.length} 个，`}共 {tasks.length} 个。
@@ -390,33 +387,46 @@ function ExecutionAudit({ tasks, scope, machineName, nodeFor, onOpen, auditContr
             </button>
           )}
         </div>
-        {auditControls?.exportCurrent !== undefined && <div className="audit-metadata-download">
-          <label>CSV 内容 <select ref={exportFormat} defaultValue="full" onChange={() => setDownloadScope("")}>
-            <option value="full">完整元数据（含任务／请求／执行／会话 ID）</option>
-            <option value="status-only">分享版（仅状态和更新时间）</option>
-          </select></label>
-          <button className="btn small" type="button" disabled={!auditControls.exportCurrent || filtered.length === 0}
-            onClick={() => {
-              const format = exportFormat.current?.value;
-              if (!auditControls.exportCurrent || !filtered.length || (format !== "full" && format !== "status-only")) return;
-              setDownloadScope(exportScope);
-              const saved = downloadExecutionAuditCsv(filtered.map(row => row.task), format);
-              setDownloadNotice(saved ? `已生成 ${filtered.length} 条任务的 CSV。` : "未生成 CSV，请缩小筛选范围后重试。");
-            }}>导出任务元数据 CSV</button>
-          <span className="workspace-meta">{!auditControls.exportCurrent ? "当前快照未验证，恢复连接后才能导出。" : "本机下载当前筛选结果，时间为 UTC。"}</span>
-          {auditControls.exportCurrent && downloadScope === exportScope && <span className="workspace-meta" role="status">{downloadNotice}</span>}
-        </div>}
       </div>
-      {canUseBookmarks && <div className="audit-bookmark-control">
-        <button type="button" className="btn small" aria-expanded={bookmarks.open} onClick={bookmarks.toggle}>本机收藏</button>
-        <button type="button" className="btn small" aria-expanded={locatorOn} onClick={() => setLocator({ directory, open: !locatorOn, selected: null })}>任务定位码</button>
+      <div className="audit-tools" role="group" aria-label="审计工具">
+        <button type="button" className="btn small" ref={compareToggle}
+          aria-pressed={comparison.open} onClick={() => comparison.toggle()}>对比审计记录</button>
+        {canUseBookmarks && <>
+          <button type="button" className="btn small" aria-expanded={bookmarks.open} onClick={bookmarks.toggle}>本机收藏</button>
+          <button type="button" className="btn small" aria-expanded={locatorOn} onClick={() => setLocator({ directory, open: !locatorOn, selected: null })}>任务定位码</button>
+        </>}
+        {auditControls?.exportCurrent !== undefined && <details className="audit-export">
+          <summary>导出 CSV</summary>
+          <div className="audit-metadata-download">
+            <label>CSV 内容 <select ref={exportFormat} defaultValue="full" onChange={() => setDownloadScope("")}>
+              <option value="full">完整元数据（含任务／请求／执行／会话 ID）</option>
+              <option value="status-only">分享版（仅状态和更新时间）</option>
+            </select></label>
+            <button className="btn small" type="button" disabled={!auditControls.exportCurrent || filtered.length === 0}
+              onClick={() => {
+                const format = exportFormat.current?.value;
+                if (!auditControls.exportCurrent || !filtered.length || (format !== "full" && format !== "status-only")) return;
+                setDownloadScope(exportScope);
+                const saved = downloadExecutionAuditCsv(filtered.map(row => row.task), format);
+                setDownloadNotice(saved ? `已生成 ${filtered.length} 条任务的 CSV。` : "未生成 CSV，请缩小筛选范围后重试。");
+              }}>导出任务元数据 CSV</button>
+            <span className="workspace-meta">{!auditControls.exportCurrent ? "当前快照未验证，恢复连接后才能导出。" : "本机下载当前筛选结果，时间为 UTC。"}</span>
+            {auditControls.exportCurrent && downloadScope === exportScope && <span className="workspace-meta" role="status">{downloadNotice}</span>}
+          </div>
+        </details>}
+      </div>
+      {comparison.open && <AuditComparisonPanel selected={comparison.selected} receipt={comparison.receipt} unavailable={comparison.unavailable} clear={slot => {
+        comparison.clear(slot);
+        compareToggle.current?.focus();
+      }} />}
+      {canUseBookmarks && <>
         {locatorOn && <TaskLocatorPanel key={directory} directory={directory} current={currentBookmarks} tasks={tasks}
           selected={locator.selected} machineName={machineName} onOpen={value => auditControls?.onOpenBookmark?.(value)}
           onReviewScope={scope != null ? () => scopeControl.current?.focus() : undefined} />}
         {bookmarks.open && <AuditBookmarksPanel directory={directory} tasks={tasks} items={bookmarks.items}
           current={currentBookmarks} onOpen={value => auditControls?.onOpenBookmark?.(value)}
           onRemove={value => bookmarks.save(value, false)} />}
-      </div>}
+      </>}
       {shown.length ? (
         <div className="audit-records">
           <div className="audit-record-head" aria-hidden="true">

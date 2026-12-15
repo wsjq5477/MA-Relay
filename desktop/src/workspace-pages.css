@@ -1507,7 +1507,7 @@
 .workbench .audit-comparison-values dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 4px 8px; margin: 5px 0 0; font-size: 13px; }
 .workbench .audit-comparison-values dt { color: var(--secondary); }
 .workbench .audit-comparison-values dd { margin: 0; min-width: 0; }
-.workbench .audit-comparison-toggle, .workbench .audit-comparison-row { justify-self: start; align-self: start; text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
+.workbench .audit-comparison-row { justify-self: start; align-self: start; text-decoration: underline; text-underline-offset: 2px; min-height: 24px; }
 .workbench .audit-comparison-row { margin: 2px 0 5px 12px; }
 
 .workbench .conversation-locator { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
@@ -1518,6 +1518,59 @@
 .workbench .conversation-locator-controls input { min-width: 0; width: 100%; }
 .workbench .conversation-locator-controls button { justify-self: start; min-height: 24px; }
 .workbench .conversation-locator-controls span { font-size: 13px; color: var(--secondary); }
+
+.workbench .execution-audit .workspace-audit-controls {
+  margin-bottom: 8px;
+}
+.workbench .audit-filter-row,
+.workbench .audit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+.workbench .audit-filter-row {
+  justify-content: space-between;
+  margin-block: 4px 6px;
+}
+.workbench .audit-filter-row .audit-filters {
+  margin: 0;
+}
+.workbench .audit-time-range,
+.workbench .audit-metadata-download label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--secondary);
+}
+.workbench .audit-time-range select,
+.workbench .audit-metadata-download select {
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+.workbench .audit-time-hint { margin: 0 0 6px; }
+.workbench .audit-tools { gap: 6px; margin-block: 0 12px; }
+.workbench .audit-export { min-width: 0; }
+.workbench .audit-export[open] { flex: 1 0 100%; }
+.workbench .audit-export > summary {
+  width: fit-content;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.workbench .audit-tools > .btn[aria-pressed="true"],
+.workbench .audit-tools > .btn[aria-expanded="true"],
+.workbench .audit-export[open] > summary,
+.workbench .audit-export > summary:hover { background: var(--selected); }
+.workbench .execution-audit > .audit-comparison { margin-bottom: 12px; }
 
 .audit-metadata-download {
   display: flex;

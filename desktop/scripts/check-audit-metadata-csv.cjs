@@ -38,6 +38,11 @@ async function checkAuditMetadataCsv(browser,url){
   await audit.getByRole("searchbox",{name:"搜索任务"}).fill("发布批次");
   await audit.getByRole("button",{name:/^已完成/}).click();
   await expect(audit.getByRole("list",{name:"原任务列表"}).getByRole("button")).toHaveCount(50);
+  const disclosure=audit.locator(".audit-export > summary");
+  await expect(exportFormat).toBeHidden();
+  await expect(disclosure).toBeVisible();
+  await disclosure.press("Enter");
+  await expect(exportFormat).toBeVisible();
   await expect(exportFormat).toHaveValue("full");
   assert.deepEqual(downloads,[]);
   if(process.env.AGENTBRIDGE_AUDIT_CSV_PROOF){ for(const width of [390,1024]){await page.setViewportSize({width,height:850});await page.screenshot({path:process.env.AGENTBRIDGE_AUDIT_CSV_PROOF+"-"+width+".png"});}await page.setViewportSize({width:390,height:850}); }
