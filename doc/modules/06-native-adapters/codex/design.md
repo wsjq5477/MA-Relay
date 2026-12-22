@@ -167,3 +167,15 @@ stateDiagram-v2
 Codex CLI 协议升级时须保存实际版本、新会话 thread、resume thread、完成项、取消后的原生退出和 MCP 限制证据。需要 token delta、原生许可或表单时，应单独设计它们的协议与收据，不能凭当前静态 capability 或夹具成功推断真实支持。同步[测试报告](test-report.md)、总能力表与对应迭代。
 
 终态成功必须同时满足退出码0、收到turn.completed且没有明确原生错误；错误优先于完成标记，取消仍等所属进程退出后确认。该规则适用于新会话与续聊，不据失败自动重发请求。当前源码修复与受控证据见[I07C终态专项](../../../iterations/I07/codex-terminal.md)。
+
+
+## 2026-12-22 Native metadata 候选
+内部只读路由及显式 owner CLI；保留旧 exec/resume 路径。[具体设计](../../../iterations/I08/codex-native-session-supervisor-20261222.md)
+
+
+Manager MCP 只读候选按原 taskId 绑定、原 caller context 和 endpoint 当前权限。写入仅隔离 test harness。
+
+
+Owner 显式认领控制候选默认关闭；仅允许同 native home/账户/session/provider/cwd 和已加载 thread，expectedTurnId；未对 Manager 授权写。
+
+第四阶段：原 owner interrupt 回执携带 expectedTurnId，reconcile 只读原生同一 turn 的终态，不归因取消效果；无法确认保留冻结。Manager 候选先过滤权限再分页。详见 I08 原生会话管理候选。

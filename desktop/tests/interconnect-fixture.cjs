@@ -21,9 +21,17 @@ async function fixture(t) {
     if (p.op === 'request' || p.op === 'task') {
       const task = state.tasks.find(task => p.op === 'request' ? task.requestId === p.requestId : task.taskId === p.taskId);
       if (!task) throw fail('NOT_FOUND');
+      if(state.dshIntegration&&p.op==='task'&&task.status==='running'&&!task.message.includes('HOLD_FIXTURE')){task.status='succeeded';task.result={message:'SYNTHETIC_CODEX_FIXTURE_COMPLETE'};}
       if(p.op==='task'&&state.onTaskRead){const callback=state.onTaskRead;state.onTaskRead=null;await callback();}
       if(p.op==='request'&&state.onRequestRead){const callback=state.onRequestRead;state.onRequestRead=null;await callback();}
       return structuredClone(task);
+    }
+    if (['nativeSession.read','nativeSession.goal'].includes(p.op)){
+      if(!state.nativeMetadata)throw fail('METHOD');
+      const native=state.tasks.find(task=>task.targetAgent===p.agentId&&task.native?.sessionId===p.threadId);
+      if(!native)throw fail('NOT_FOUND');
+      if(p.op==='nativeSession.goal')return {goal:{threadId:p.threadId,objective:'Fixture goal',status:'paused'}};
+      return {threadId:p.threadId,cwd:'/controlled/work',name:'Fixture native thread',status:{type:'idle'}};
     }
     if (p.op === 'conversation') {
       const c = state.conversations.find(c => c.conversationId === p.conversationId); if (!c) throw fail('NOT_FOUND');
@@ -35,6 +43,13 @@ async function fixture(t) {
       state.operations.set(receipt.operationId,receipt);
       if (state.loseNextReplyResponse) { state.loseNextReplyResponse=false; throw fail('DESKTOP_TRANSPORT'); }
       return structuredClone(receipt);
+    }
+    if(state.dshIntegration&&p.op==='cancel'){
+      const task=state.tasks.find(task=>task.taskId===p.taskId);
+      if(!task)throw fail('NOT_FOUND');
+      const old=state.operations.get(p.operationId);
+      if(old){if(old.taskId!==p.taskId||old.kind!=='cancel')throw fail('OPERATION_CONFLICT');return structuredClone(old);}
+      task.status='cancelled';const receipt={operationId:p.operationId,taskId:p.taskId,kind:'cancel',state:'confirmed'};state.operations.set(p.operationId,receipt);return structuredClone(receipt);
     }
     if (p.op === 'operation') {
       const receipt = state.operations.get(p.operationId);
@@ -48,6 +63,7 @@ async function fixture(t) {
       let c = state.conversations.find(c => c.conversationId === p.conversationId);
       if (!c) { c = {conversationId: 'conversation-' + state.executions, targetAgent: p.agentId, createdAt: stamp, updatedAt: stamp, turns: 0}; state.conversations.push(c); }
       const task = {taskId: 'task-' + state.executions++, requestId: p.requestId, targetAgent: c.targetAgent, conversationId: c.conversationId, status: 'running', message: p.message, createdAt: stamp, updatedAt: stamp};
+      if(state.dshIntegration){c.syntheticNativeId??=require('node:crypto').randomUUID();task.native={sessionId:c.syntheticNativeId};}
       state.tasks.push(task); c.lastTaskId = task.taskId; c.turns++;
       if(state.loseNextSubmitResponse){state.loseNextSubmitResponse=false;throw fail('DESKTOP_TRANSPORT');}
       return structuredClone(task);

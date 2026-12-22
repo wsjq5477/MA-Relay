@@ -460,3 +460,13 @@ Coordinator 负责原台账对账与准入，AgentNetwork 按持久请求/实例
 正常连接与维护预览分开：未登记版本不能直接进入业务连接，但维护可只读核对原归属并提供replace提案。只有用户明确确认后才暂存当前可信控制器；控制器验证目标文件、原身份/进程及空闲条件，再切换current。失败不执行未登记源代码回滚；原ID恢复只完成已校验配套目标，旧目录与状态保留。[状态机与限制](iterations/I08/issue29-explicit-daemon-replacement.md)。
 
 SSH维护入口只负责进入只读查看；原执行/节点管理unknown不会被解释为维护已发送。弹窗写操作依赖独立阻塞原因和原维护pending，远端控制器门禁保持。[状态与交付](iterations/I08/issue29-maintenance-entry.md)。
+
+
+## Codex App Server 候选
+复用原 agentId 工作区，以 stdio proxy 到本机 daemon；原 exec-resume 不变。[候选设计](iterations/I08/codex-native-session-supervisor-20261222.md)
+
+
+独立 CallerService 复用原用户授权和 delegation ledger，AgentNetwork 查原任务 native.sessionId，通过已有 MachineRouter 到 CodexHost 的限定 metadata 接口，无新增 daemon 或任务执行层。
+
+
+Owner CLI 使用专用 AgentBridge profile 的私有目录及持久原子台账，原 native home/account/thread 绑定、profile 级独占控制锁，不启动新 daemon，不修改原配置。

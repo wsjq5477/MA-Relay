@@ -30,7 +30,7 @@ function write(file, data, { heartbeat = false, platform = process.platform, ren
   }
 }
 class CodexHost{
-  constructor(options){this.directory=options.directory;this.executable=options.executable;this.file=path.join(this.directory,'codex-state.json');this.state=read(this.file,{revision:1,agents:[],tasks:[],conversations:[],requests:[],operations:[]});this.chain=Promise.resolve();this.timer=setInterval(()=>{this.chain=this.chain.then(()=>this.sync()).catch(()=>{});},250);this.timer.unref();}
+  constructor(options){this.directory=options.directory;this.executable=options.executable;this.appServerRpcFactory=options.appServerRpcFactory||require("./codex-app-server-host.cjs").openExistingDaemon;this.file=path.join(this.directory,'codex-state.json');this.state=read(this.file,{revision:1,agents:[],tasks:[],conversations:[],requests:[],operations:[]});this.chain=Promise.resolve();this.timer=setInterval(()=>{this.chain=this.chain.then(()=>this.sync()).catch(()=>{});},250);this.timer.unref();}
   save(){write(this.file,this.state);}
   event(task,kind,data={}){task.updatedAt=now();task.lastSeq++;task.events.push({seq:task.lastSeq,timestamp:task.updatedAt,event:{kind,...data}});}
   existingOperation(task,operationId,kind){
@@ -87,6 +87,19 @@ class CodexHost{
     }
     if(method!=='ipc')throw fail('DESKTOP_METHOD','不支持这个 Codex 操作。');
     const task=this.state.tasks.find(t=>t.taskId===params.taskId);
+    // Internal owner-selected context only. No caller MCP tool advertises these.
+    if(['nativeSession.list','nativeSession.read','nativeSession.goal'].includes(params.op)){
+      const agent=this.state.agents.find(a=>a.agentId===params.agentId&&a.enabled);
+      if(!agent)throw fail('NOT_FOUND','Existing enabled Codex agent required');
+      const rpc=this.appServerRpcFactory(agent.executable);
+      try{
+        const native=new(require('./codex-app-server-host.cjs').CodexAppServerHost)({rpc,workspace:agent.workspace});
+        await rpc.initialize();
+        if(params.op==='nativeSession.list')return await native.list({limit:params.limit,cursor:params.cursor});
+        if(params.op==='nativeSession.read')return await native.read(params.threadId);
+        return await native.getGoal(params.threadId);
+      }finally{rpc.close();}
+    }
     if(params.op==='request'){const r=this.state.requests.find(r=>r.requestId===params.requestId);if(!r)throw fail('NOT_FOUND','原请求不存在。');return this.publicTask(this.state.tasks.find(t=>t.taskId===r.taskId));}
     if(params.op==='task'){if(!task)throw fail('TASK_NOT_FOUND','任务不存在。');return this.publicTask(task);}
     if(params.op==='conversation'){const c=this.state.conversations.find(c=>c.conversationId===params.conversationId);if(!c)throw fail('NOT_FOUND','会话不存在。');const r=clone(c);delete r.sessionId;return {...r,kind:'task',canContinue:!!c.sessionId,items:this.state.tasks.filter(t=>t.conversationId===c.conversationId).map(t=>this.publicTask(t))};}

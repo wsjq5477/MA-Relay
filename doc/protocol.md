@@ -502,3 +502,15 @@ alpha.70中央hello新增 relation-recovery-observations-v2、ssh-current-observ
 machine.daemonPreview对未登记但归属可证明的版本返回replacementRequired:true、源/目标版本和previewId。machine.maintainDaemon沿用原operationId/expectedRevision/CAS，config.action新增replace并必须confirmReplacement===true，不允许allowUnresolved===true；目标只能是本客户端配套版本。新中央能力ssh-daemon-replacement-v1只约束该预览及replace，不要求旧daemon声明能力。正常probe及compatibleDaemons精确规则不变；协议2帧和任务/权限语义不变。未知维护只通过原ID查询，控制器死亡后的同意图恢复不得执行未校验旧版本。[完整流程](iterations/I08/issue29-explicit-daemon-replacement.md)。
 
 维护入口可打开不代表可执行写入；machine.daemonPreview、blockers和原operation查询与replace确认保持分离。本次入口收尾无新增RPC、协议号或取消/任务语义。[验证](iterations/I08/issue29-maintenance-entry.md)。
+
+
+## Codex 原生会话只读候选
+内部 CodexHost IPC：nativeSession.list（agentId、可选 limit/cursor）、nativeSession.read/goal（agentId、threadId）。原节点固定工作区，无对外 MCP 能力。[候选协议](iterations/I08/codex-native-session-supervisor-20261222.md)
+
+
+独立 caller mode 新增 native_session_list（limit/after）、native_session_read（taskId）、native_session_goal_get（taskId）；native.session-read-v1 协议能力；要求原 caller result+delegate、固定 endpoint、原委派任务绑定，不接受 native UUID 覆写。
+
+
+Owner 本机命令 claim/revoke/receipt/goal/steer/interrupt 需要明确 native UUID 与操作白名单，写前持久化 operationId；unknown/attempted 冻结。不是 Manager MCP 写接口。
+
+native_session_list 的 limit/after 分页作用于当前获准候选，total 仅为候选数，非实时原生会话数；授权变化导致原游标失效时从首页读取。reconcile 是本机 owner CLI 命令，未注册 MCP 写工具。

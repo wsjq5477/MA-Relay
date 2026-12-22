@@ -1,0 +1,22 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {NativeTestControls}=require('./codex-native-test-controls-fixture.cjs');
+const threadId='00000000-0000-4000-8000-000000000001',expectedTurnId='00000000-0000-4000-8000-000000000002',other='00000000-0000-4000-8000-000000000003';
+function fixture(){const receipts=[],calls=[],persist=[];let lose=false;const host={async read(id){return {threadId:id}},async setPausedGoal(id,obj){calls.push(['goal',id,obj]);},rpc:{async request(m,p){calls.push([m,p]);if(m==='thread/turns/list')return {data:[{id:expectedTurnId,status:'inProgress'}]};if(lose)throw Object.assign(Error('transport lost'),{code:'NATIVE_UNKNOWN'});if(m==='turn/steer')return {turnId:p.expectedTurnId};return {};}}};const opt={host,owner:'isolated-owner',authorize:p=>p.owner==='isolated-owner'&&p.threadId===threadId,receipts,save:r=>persist.push(structuredClone(r))};return {calls,receipts,persist,opt,h:new NativeTestControls(opt),lose:()=>lose=true};}
+test('explicit owner opt-in and active expectedTurnId, duplicate steer not sent',async()=>{const f=fixture(),p={operationId:'steer1',kind:'steer',threadId,expectedTurnId,message:'fixture'};
+ await assert.rejects(f.h.call({...p,threadId:other}),{code:'THREAD_NOT_AUTHORIZED'});
+ await assert.rejects(f.h.call({...p,expectedTurnId:other}),{code:'TURN_PRECONDITION'});
+ assert.equal((await f.h.call(p)).state,'confirmed');assert.equal((await f.h.call(p)).state,'confirmed');
+ assert.equal(f.calls.filter(c=>c[0]==='turn/steer').length,1);
+ await assert.rejects(f.h.call({...p,message:'changed'}),{code:'OPERATION_CONFLICT'});
+ assert.equal(f.persist[0][0].state,'unknown');
+});
+test('lost receipt remains unknown across reconstruction and blocks new operation IDs',async()=>{const f=fixture();f.lose();const p={operationId:'lost',kind:'steer',threadId,expectedTurnId,message:'fixture'};
+ assert.equal((await f.h.call(p)).state,'unknown');
+ const restarted=new NativeTestControls(f.opt);
+ assert.equal((await restarted.call(p)).state,'unknown');
+ await assert.rejects(restarted.call({...p,operationId:'retry-with-new-id'}),{code:'REQUEST_CLAIMED'});
+ assert.equal(f.calls.filter(c=>c[0]==='turn/steer').length,1);
+});
+test('interrupt acknowledgement is attempted, never proof of terminal exit',async()=>{const f=fixture();const p={operationId:'interrupt',kind:'interrupt',threadId,expectedTurnId};assert.equal((await f.h.call(p)).state,'attempted');assert.equal((await f.h.call(p)).state,'attempted');assert.equal(f.calls.filter(c=>c[0]==='turn/interrupt').length,1);});
+test('goal in test-only opt-in receives first-write receipt and deduplicates',async()=>{const f=fixture(),p={operationId:'goal',kind:'goal',threadId,objective:'fixture only'};assert.equal((await f.h.call(p)).state,'confirmed');assert.equal((await f.h.call(p)).state,'confirmed');assert.equal(f.calls.filter(c=>c[0]==='goal').length,1);});

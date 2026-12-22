@@ -566,3 +566,42 @@ test('a mismatched original native receipt cannot attach a different request to 
   assert.equal(f.network.network.delegations[0].taskId,undefined);assert.equal(f.state.executions,1);
   }
 });
+
+test('independent Manager MCP reads only native bindings claimed by its original task ledger',async t=>{
+ const f=await setup(t);f.state.nativeMetadata=true;
+ const other=await f.admin('openContext',{principalId:f.caller.principalId});
+ const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'native-test',message:'Fixture only'});
+ const raw=f.state.tasks.find(x=>x.taskId===task.taskId.split('::').at(-1));
+ raw.native={sessionId:'00000000-0000-4000-8000-000000000013'};
+ f.finish(task);
+ // Interleaved stale or unauthorized candidates must not consume page slots
+ // or reveal their delegation IDs as next cursors.
+ const good=f.network.network.delegations[0];
+ f.network.network.delegations.unshift({...good,delegationId:'hidden',registeredAgentId:'not-granted'});
+ const filtered=await f.tool('native_session_list',{limit:1});
+ assert.deepEqual(filtered.items.map(row=>row.taskId),[task.taskId]);
+ assert.equal(filtered.total,1);assert.equal(filtered.next,null);assert.equal(filtered.hasMore,false);
+ await assert.rejects(f.tool('native_session_list',{after:'hidden'}),{code:'INVALID_INPUT'});
+ f.network.network.delegations.shift();
+ const list=await f.http(f.descriptor(f.opened),'native_session_list',{});
+ assert.deepEqual(list.result.items.map(row=>row.taskId),[task.taskId]);
+ const read=await f.http(f.descriptor(f.opened),'native_session_read',{taskId:task.taskId});
+ assert.equal(read.result.threadId,raw.native.sessionId);assert.equal(read.result.cwd,undefined);
+ const config=f.opened.configuration;
+ const child=spawn(config.command,config.args,{windowsHide:true,env:{...process.env,...config.env},stdio:['pipe','pipe','pipe']});
+ const lines=createInterface({input:child.stdout}),pending=new Map();let nextId=0;
+ child.stderr.resume();const ended=new Promise(resolve=>child.once('close',resolve));
+ f.keep({async close(){child.kill();lines.close();await ended;}});
+ lines.on('line',line=>{const m=JSON.parse(line);pending.get(m.id)?.(m);pending.delete(m.id);});
+ const mcp=(method,params)=>new Promise((resolve,reject)=>{const mid=++nextId,timer=setTimeout(()=>reject(Error('MCP timeout')),10000);pending.set(mid,m=>{clearTimeout(timer);if(m.error)reject(Error(m.error.message));else resolve(m.result)});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:mid,method,params})+'\n');});
+ const tools=await mcp('tools/list',{});assert.ok(tools.tools.some(t=>t.name==='native_session_read'));
+ const stdio=await mcp('tools/call',{name:'native_session_read',arguments:{taskId:task.taskId}});assert.equal(JSON.parse(stdio.content[0].text).threadId,raw.native.sessionId);
+ const goal=await f.tool('native_session_goal_get',{taskId:task.taskId});
+ assert.equal(goal.goal.objective,'Fixture goal');
+ await assert.rejects(f.tool('native_session_read',{taskId:task.taskId},other),{code:'COLLABORATION_FORBIDDEN'});
+ await assert.rejects(f.tool('native_session_read',{taskId:task.taskId,threadId:raw.native.sessionId}),{code:'INVALID_INPUT'});
+ const prior=f.state.executions;await f.tool('native_session_read',{taskId:task.taskId});assert.equal(f.state.executions,prior);
+ await f.admin('configure',{principalId:f.caller.principalId,expectedRevision:f.caller.revision,allowedAgentIds:[],operations:['delegate','result']});
+ await assert.rejects(f.tool('native_session_read',{taskId:task.taskId}),{code:'COLLABORATION_FORBIDDEN'});
+ assert.deepEqual((await f.tool('native_session_list')).items,[]);
+});

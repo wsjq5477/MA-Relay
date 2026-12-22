@@ -208,3 +208,10 @@ MIT License。Bridge 不直接推理、不保存模型 Key；真实执行使用�
 ## 网页文档入口
 
 在仓库根运行 `npm run docs:dev`，打开 `http://localhost:4188`。支持分组目录、全文搜索、章节导航、深浅主题与图表；只发布 `doc/user/` 的当前功能、系统设计与使用说明；原生Agent目录含DSH三入口，首页提供六方式总结，内部报告与过程材料不公开。构建静态站点用 `npm run docs:build`。使用与构建见 [网页说明](doc/web-reading.md)。
+
+
+## Codex native session management candidate
+未发布。已授权独立 MCP Caller 可读取原委派 task 的 native metadata/goal；不支持任意已有桌面会话认领或生产控制。[候选与验收](doc/iterations/I08/codex-native-session-supervisor-20261222.md)
+
+
+Owner 本机显式认领/控制候选（默认关闭）：使用专用 private profile、原生 home/account/thread 绑定与 operationId 回执；尚未授权到远程 Manager，真实桌面未验收。命令见上方候选文档。

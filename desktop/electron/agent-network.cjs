@@ -356,8 +356,40 @@ class AgentNetwork extends MachineRouter {
       const snapshot=node.nodeId===activeRelation(this.network,node,owner).leaderId?await this.snapshot():null;
       const view=listAgentConnections(this.network,node,owner,snapshot),directory=this.options.agentDirectory?.();
       if(directory){const agents=directory.authorized(view.items.map(item=>item.nodeId));view.items=view.items.map(item=>({...item,agents:agents.filter(agent=>agent.endpoint?.nodeId===item.nodeId||directory.record(agent.agentId).nodeId===item.nodeId)}));view.supportedOperations.push('delegate.agent-id-v1');}
-      if(owner.authority)view.supportedOperations.push('task.client-request-v1');
+      if(owner.authority)view.supportedOperations.push('task.client-request-v1','native.session-read-v1');
       return view;
+    }
+    if(['native_session_list','native_session_read','native_session_goal_get'].includes(name)){
+      if(!owner.authority||!owner.authority.canDelegate())throw fail('COLLABORATION_FORBIDDEN','Native metadata requires independent caller with user target delegation grant');
+      const identity=owner.authority.view();
+      const allowed=d=>{
+        if(!d||!delegationOwned(d,node,owner)||d.callerPrincipalId!==identity.principalId||d.callerContextId!==identity.contextId||!d.registeredAgentId||!d.taskId)return false;
+        if(!activeRelation(this.network,node,owner).memberIds.includes(d.memberId))return false;
+        const member=this.network.nodes.find(n=>n.nodeId===d.memberId);
+        if(!member||member.adapter!=='codex'||member.removed||!member.connected)return false;
+        try{owner.authority.checkTarget(d.registeredAgentId);const endpoint=this.options.agentDirectory?.().resolve(d.registeredAgentId);return endpoint?.endpointId===d.endpointId&&endpoint.nodeId===d.memberId&&endpoint.machineId===member.machineId;}catch{return false;}
+      };
+      if(name==='native_session_list'){
+        const result=require('./delegation-list.cjs').delegationList(this.network,node,owner,args,allowed);
+        return {...result,source:'owned-delegation-claims',items:result.items.map(item=>({taskId:item.taskId,delegationId:item.delegationId,conversationId:item.conversationId,ledgerState:item.ledgerState,nativeBinding:'check-with-read'}))};
+      }
+      if(!args||Object.keys(args).some(k=>k!=='taskId')||typeof args.taskId!=='string'||!args.taskId||args.taskId.length>4096)throw fail('INVALID_INPUT','Native metadata accepts original taskId only');
+      const d=this.network.delegations.find(row=>row.taskId===args.taskId&&delegationOwned(row,node,owner));
+      if(!allowed(d))throw fail('COLLABORATION_FORBIDDEN','Native task is not currently authorized');
+      const member=this.node(d.memberId),task=await super.call('ipc',{op:'task',machineId:member.machineId,taskId:d.taskId});
+      owner.authority.assert();
+      const instance=this.catalog.instances.find(i=>i.instanceId===task.targetAgent&&i.machineId===member.machineId&&i.nodeId===d.memberId);
+      if(!allowed(d)||!instance||task.taskId!==d.taskId||task.requestId!==d.requestId||task.conversationId!==d.conversationId)throw fail('RECEIPT_MISMATCH','Original native task binding changed');
+      const threadId=task.native?.sessionId;
+      if(typeof threadId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(threadId))throw fail('NATIVE_BINDING_UNCONFIRMED','Original native thread binding unavailable');
+      const result=await super.call('ipc',{op:name==='native_session_read'?'nativeSession.read':'nativeSession.goal',machineId:member.machineId,agentId:task.targetAgent,threadId});
+      owner.authority.assert();if(!allowed(d))throw fail('COLLABORATION_FORBIDDEN','Native grant revoked during read');
+      if(name==='native_session_read'){
+        if(result?.threadId!==threadId)throw fail('RECEIPT_MISMATCH','Native thread changed');
+        const {cwd,...metadata}=result;return {taskId:d.taskId,...metadata};
+      }
+      if(!result||!Object.hasOwn(result,'goal')||result.goal&&result.goal.threadId!==threadId)throw fail('RECEIPT_MISMATCH','Native goal thread changed');
+      return {taskId:d.taskId,threadId,goal:result?.goal??null};
     }
     if(name==='delegate'){
       owner.authority?.checkTarget(args.agentId);

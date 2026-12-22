@@ -591,3 +591,16 @@ AB-F02/F12/F13/F16：alpha.68支持关系冲突只读检查、唯一原收据提
 ## 当前源码：关系恢复与 SSH 当前观察
 
 AB-F02/F12/F13/F16：关系恢复区分已核对的原关系变更和节点观察，丢回应只查询准确原持久收据，不改写 unknown。SSH 失败清除旧 probe，阶段与错误按当前中央投影显示；未登记版本稳定拒绝并停止自动重试，公共兼容范围不变。已随alpha.70发布，验证与剩余项见[本轮记录](iterations/I08/issues27-28-current-state.md)。
+
+
+## 2026-12-22 Codex 原生会话管理候选
+内部只读路由，隔离测试通过；桌面 daemon、MCP、EXE 未验收。[候选及验收](iterations/I08/codex-native-session-supervisor-20261222.md)
+
+
+独立 MCP caller 的只读 native session 候选已由扩展测试验证；仅有原委派任务授权，不提供跨 owner 认领、现有任意桌面会话接管或生产写入。
+
+
+第三阶段新增 owner-only 本机显式认领和最小控制候选，默认关闭、没有外部 MCP 写权限、未验收真实桌面。
+
+### 原生 Codex 会话管理（候选）
+独立 Manager MCP 已授权候选分页修正；本机 owner 原 interrupt 回执可进行只读终态核对，未确认继续冻结。真实共享 daemon 与运行中 turn 尚未实测，不作为已发布能力。

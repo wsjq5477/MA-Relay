@@ -9,11 +9,11 @@ function owned(d,node,owner){
   if(id(owner.externalConnectionId))return owner.taskId===null&&d.parentTaskId===null&&d.externalConnectionId===owner.externalConnectionId;
   return !owner.externalConnectionId&&!d.externalConnectionId&&id(owner.taskId)&&d.parentTaskId===owner.taskId;
 }
-function delegationList(network,node,owner,args={}){
+function delegationList(network,node,owner,args={},include=()=>true){
   if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['limit','after'].includes(k)))throw fail('INVALID_INPUT','委派列表只接受limit和原分页游标，身份来自原接入。');
   const limit=args.limit===undefined?20:args.limit;
   if(!Number.isSafeInteger(limit)||limit<1||limit>50||args.after!==undefined&&(!id(args.after)||args.after.length>128))throw fail('INVALID_INPUT','分页数量须为1至50，游标须为原列表中的非空委派ID。');
-  const rows=network.delegations.filter(d=>owned(d,node,owner)&&id(d.delegationId)&&id(d.requestId));
+  const rows=network.delegations.filter(d=>owned(d,node,owner)&&id(d.delegationId)&&id(d.requestId)&&include(d));
   let offset=0;
   if(args.after!==undefined){const i=rows.findIndex(d=>d.delegationId===args.after);if(i<0)throw fail('INVALID_INPUT','原列表中不存在该游标，请从首页重新读取。');offset=i+1;}
   const items=rows.slice(offset,offset+limit).map(d=>{

@@ -17,6 +17,13 @@ const tools=[
   {name:'reply_task',description:'Reply to a pending request of your own delegated task. Never invent human approval or missing input. Use reject to deny permission, once only if the user authorized it. After an uncertain response, send only taskId, the original operationId and queryOnly=true. Missing receipts do not authorize another reply. Read task_result separately for actual task status.',inputSchema:{...object({taskId:str,operationId:str,queryOnly:{type:'boolean'},requestId:str,action:{type:'string',enum:['permission','form']},decision:{type:'string',enum:['reject','once']},answer:{type:'object'}},['taskId','operationId']),anyOf:[{required:['queryOnly'],properties:{queryOnly:{enum:[true]}}},{required:['requestId','action']}]}},
 ];
 for(const tool of tools)tool.annotations={readOnlyHint:['list_delegations','list_agents','list_connectable','task_result','task_pending'].includes(tool.name),destructiveHint:['reply_task','disconnect_agent'].includes(tool.name),idempotentHint:true,openWorldHint:false};
+const nativeTools=[
+  {name:'native_session_list',description:'List candidate Codex native bindings from your own currently authorized original delegation ledger; not global desktop discovery. Empty candidates do not prove no native sessions. Use the original taskId to query a candidate.',inputSchema:object({limit:{type:'integer',minimum:1,maximum:50},after:str})},
+  {name:'native_session_read',description:'Read metadata only for the exact native Codex thread bound to your own original taskId, under current endpoint grant. No arbitrary native ID, workspace override, or thread history.',inputSchema:object({taskId:str},['taskId'])},
+  {name:'native_session_goal_get',description:'Read goal of the exact native Codex thread bound to your own authorized original taskId.',inputSchema:object({taskId:str},['taskId'])}
+];
+for(const t of nativeTools)t.annotations={readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false};
+const availableTools=d=>d.mode==='team'?teamTools:d.mode==='caller'?[...tools,...nativeTools]:tools;
 if(require.main===module){
   const lines=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
   lines.on('line',line=>{void(async()=>{
@@ -29,10 +36,10 @@ if(require.main===module){
       // connection as broken; this server still speaks the legacy revisions.
       else if(input.method==='server/discover')result={supportedVersions:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'],capabilities:{tools:{}}};
       else if(input.method==='ping')result={};
-      else if(input.method==='tools/list'){const descriptor=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));result={tools:descriptor.mode==='team'?teamTools:tools};}
+      else if(input.method==='tools/list'){const descriptor=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));result={tools:availableTools(descriptor)};}
       else if(input.method==='tools/call'){
         const descriptor=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
-        if(!(descriptor.mode==='team'?teamTools:tools).some(t=>t.name===input.params?.name))throw new Error('不支持的协作操作');
+        if(!(availableTools(descriptor)).some(t=>t.name===input.params?.name))throw new Error('不支持的协作操作');
         // The client script can be newer than an already-running broker or
         // coordinator. Prove live backend support before sending a continuation
         // or read-only cancellation field an older handler could ignore.
@@ -45,11 +52,13 @@ if(require.main===module){
         const clientRequestQuery=descriptor.mode!=='team'&&input.params.name==='task_result'&&input.params.arguments?.clientRequestId!==undefined;
         if(descriptor.mode!=='team'&&['cancel_task','reply_task'].includes(input.params.name)&&input.params.arguments?.queryOnly!==undefined&&typeof input.params.arguments.queryOnly!=='boolean')result={content:[{type:'text',text:JSON.stringify({error:{code:'INVALID_INPUT',message:'queryOnly 必须是布尔值；未发送控制操作。'}})}],isError:true};
         if(replyQuery&&Object.keys(input.params.arguments).some(key=>!['taskId','operationId','queryOnly'].includes(key)))result={content:[{type:'text',text:JSON.stringify({error:{code:'INVALID_INPUT',message:'只读答复查询只接受原 taskId 和 operationId。'}})}],isError:true};
-        if(!result&&(continuation||cancelQuery||replyQuery||namedAgent||eventQuery||originalQuery||clientRequestQuery)){
+        const nativeRead=descriptor.mode==='caller'&&nativeTools.some(t=>t.name===input.params.name);
+        if(!result&&(continuation||cancelQuery||replyQuery||namedAgent||eventQuery||originalQuery||clientRequestQuery||nativeRead)){
           const check=await fetch(descriptor.url,{method:'POST',headers:{authorization:'Bearer '+descriptor.token,'content-type':'application/json'},body:JSON.stringify({name:'list_agents',args:{},callId:randomUUID()}),signal:AbortSignal.timeout(60000)});
           if(!check.ok)throw new Error('协作通道不可用，请保留原请求 ID。');
           const view=await check.json();
           if(view.error){result={content:[{type:'text',text:JSON.stringify({error:view.error})}],isError:true};}
+          else if(nativeRead&&!view.result?.supportedOperations?.includes('native.session-read-v1'))result={content:[{type:'text',text:JSON.stringify({error:{code:'MCP_NATIVE_SESSION_BACKEND_UPGRADE_REQUIRED',message:'Backend has not advertised native session reads'}})}],isError:true};
           else if(clientRequestQuery&&!view.result?.supportedOperations?.includes('task.client-request-v1'))result={content:[{type:'text',text:JSON.stringify({error:{code:'MCP_CLIENT_REQUEST_BACKEND_UPGRADE_REQUIRED',message:'原后台未证明支持按客户端请求 ID 查询；仍须保留原提交意图。'}})}],isError:true};
           else if(originalQuery&&!view.result?.supportedOperations?.includes('task.original-request-v1'))result={content:[{type:'text',text:JSON.stringify({error:{code:'MCP_ORIGINAL_REQUEST_BACKEND_UPGRADE_REQUIRED',message:'原后台未证明支持只读原委派查询；未发送需求或任务查询。'}})}],isError:true};
           else if(eventQuery&&!view.result?.supportedOperations?.includes('task.events-v1'))result={content:[{type:'text',text:JSON.stringify({error:{code:'MCP_TASK_EVENTS_BACKEND_UPGRADE_REQUIRED',message:'原后台未证明支持任务事件游标；未读取或推进游标。'}})}],isError:true};

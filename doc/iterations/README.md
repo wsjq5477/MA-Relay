@@ -461,3 +461,7 @@
 - [I08 #27关系观察恢复与#28 SSH当前状态修复](I08/issues27-28-current-state.md)
 
 - [I08 alpha.70 #27/#28候选交付](I08/alpha70-release.md)
+
+
+## 2026-12-22：Codex 原生会话管理候选
+[设计与测试证据](I08/codex-native-session-supervisor-20261222.md)

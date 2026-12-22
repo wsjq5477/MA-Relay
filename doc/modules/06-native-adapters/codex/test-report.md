@@ -116,3 +116,17 @@ I05 总报告保持 partial，两项原生失败没有被重写为通过。没�
 ## Codex明确错误终态
 
 T-M06-CX-08 / M06-CX-F01：alpha.22源码工作区，WSL Linux / Node22.23.1，受控CLI/worker及磁盘、模型0。错误前后混合完成事件且退出0均保持failed；重开原请求仍失败，同ID不重复调用。修复前失败证据、修复后Codex/小队专项23/23（工程共享总数）和未测边界见[专项](../../../iterations/I07/codex-terminal.md)。未重建EXE、未验证真实原生续接或I07C激活。
+
+
+## 2026-12-22 Native metadata 候选证据
+隔离测试 4/4、旧 adapter 6/6、真实隔离 App Server 双线程验证、0 tokens；桌面 10013、CLI 未确认、EXE/MCP 未验收。[记录](../../../iterations/I08/codex-native-session-supervisor-20261222.md)
+
+
+第二阶段实测 Manager stdio/broker fixture 及四项控制协议 fixture；真实隔离 App Server 双线程 paused goal、原回执、空闲 turn 前置拒绝、0 tokens。现有真实桌面及 active turn 控制尚未验收。
+
+
+第三阶段 Windows owner store/ACL fixture 3/3、native control fixture 4/4；真实隔离双线程 0 token、无账户 owner claim 拒绝。真实活动桌面及 active turn 尚未验收。
+
+第四阶段增加精确 owner interrupt 终态回执和授权过滤分页回归。以隔离 fixture 实测为证，真实共享 daemon/真实 active turn、EXE 发布未验收。
+
+97-PC 2026-12-22 隔离回归：caller-service + owner + control 共34/34；末次 reconcile 分页最小元数据修改后 owner/control 8/8；原安装0.172.0 schema核对 completed/interrupted/failed/inProgress。文档检查执行但历史归档证据缺失3038项（此轮未新增本地链接）。未启动真实 daemon/模型；无发布。

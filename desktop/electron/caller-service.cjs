@@ -3,7 +3,7 @@ const {randomUUID} = require('node:crypto');
 const {CollaborationBroker} = require('./collaboration-broker.cjs');
 const methods = new Set(['callers.list', 'callers.create', 'callers.configure', 'callers.openContext', 'callers.closeContext', 'callers.rotateCredential', 'callers.revoke', 'callers.operation']);
 const operations = ['delegate', 'result', 'pending', 'reply', 'cancel'];
-const toolOperation = {delegate:'delegate',task_result:'result',list_delegations:'result',task_pending:'pending',reply_task:'reply',cancel_task:'cancel'};
+const toolOperation = {delegate:'delegate',task_result:'result',list_delegations:'result',native_session_list:'result',native_session_read:'result',native_session_goal_get:'result',task_pending:'pending',reply_task:'reply',cancel_task:'cancel'};
 const fail = (code, message) => Object.assign(new Error(message), {code});
 const id = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 150;
 const copy = value => structuredClone(value);
