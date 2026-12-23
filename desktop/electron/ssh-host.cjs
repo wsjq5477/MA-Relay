@@ -29,12 +29,17 @@ function daemonAvailable(result, action) {
 // Only compare versions in the shipped family, never treat an unknown tag
 // or a newer remote version as consent to downgrade.
 function olderDaemon(from,to) {
+  // Only published/recognized suffix families are accepted; unknown forks are
+  // still never automatically replaced. A different alpha base is decisive.
   function parts(value) {
-    const m=typeof value==='string'&&/^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-alpha\.(\d{1,6})(?:\.workbench\.(\d{8})(?:\.(\d{1,6}))?)?)?$/.exec(value);
-    return m?[+m[1],+m[2],+m[3],m[4]===undefined?Infinity:+m[4],+(m[5]||0),+(m[6]||0)]:null;
+    const m=typeof value==='string'&&/^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-alpha\.(\d{1,6})(?:(?:\.(workbench|native)\.(\d{8})(?:\.(\d{1,6}))?)|(?:[-.](codeagent|recovery)\.(\d{1,6})))?)?$/.exec(value);
+    return m?{base:[+m[1],+m[2],+m[3],m[4]===undefined?Infinity:+m[4]],family:m[5]||m[8]||'',suffix:[+(m[6]||m[9]||0),+(m[7]||0)]}:null;
   }
   const a=parts(from),b=parts(to);if(!a||!b)return false;
-  const i=a.findIndex((n,j)=>n!==b[j]);return i!==-1&&a[i]<b[i];
+  const i=a.base.findIndex((n,j)=>n!==b.base[j]);if(i!==-1)return a.base[i]<b.base[i];
+  // Do not guess which customization of the same base is newer.
+  if(a.family!==b.family)return a.family===''&&b.family==='workbench';
+  const j=a.suffix.findIndex((n,k)=>n!==b.suffix[k]);return j!==-1&&a.suffix[j]<b.suffix[j];
 }
 function safeFailure(error) {
   if (error?.code && typeof error.message === 'string' && (error.code.startsWith('SSH_') || error.code.startsWith('DAEMON_') || error.code.startsWith('DESKTOP_') || error.code.startsWith('CREDENTIAL_') || ['INVALID_INPUT', 'MACHINE_IDENTITY_CHANGED', 'PROTOCOL_MISMATCH', 'REMOTE_DIRECTORY_UNSAFE', 'INSTALL_PREVIEW_CHANGED', 'REQUEST_CONFLICT'].includes(error.code))) return error;
@@ -259,7 +264,7 @@ class SshManager {
     for(const connection of this.connections.filter(row=>row.machineId&&!row.removed)){
       const row=this.lifecycleOperations.find(r=>r.operationId===connection.maintenance?.operationId);
       if(row?.automatic&&row.state==='unknown')this.watchAutomaticMaintenance(connection,row);
-      else if(connection.autoReconnect!==false&&connection.maintenance?.state!=='unknown')this.scheduleReconnect(connection,true);
+      else if(connection.autoReconnect!==false&&connection.maintenance?.state!=='unknown')this.scheduleReconnect(connection,true,'startup');
     }
   }
   async call(method, params = {}) {
@@ -515,7 +520,8 @@ class SshManager {
     const connection=this.find({connectionId});if(connection.revision!==expectedRevision||connection.removed||connection.stage==='online'||this.jobs.has(connectionId)||connection.maintenance?.state==='unknown')return;
     const approved=this.lifecycleOperations.some(row=>row.operationId===reconnectOperationId&&row.state==='confirmed'&&row.data?.action==='reconnect'&&row.data.connectionId===connectionId&&row.data.revision===expectedRevision);
     connection.autoReconnect=true;delete connection.error;this.save();
-    // Only an approved original reconnect opens this one upgrade opportunity.
+    // An approved original reconnect opens a fresh upgrade opportunity.
+    // The separately persisted startup policy only restores autoReconnect machines.
     this.scheduleReconnect(connection,true,approved?reconnectOperationId:undefined);
   }
   async automaticUpgrade(c,requestId) {
@@ -524,9 +530,9 @@ class SshManager {
     const probe=await this.maintenanceEntry(c);
     if(!olderDaemon(probe.daemonVersion,probe.targetVersion))return false;
     if(saved.uid!==probe.uid||saved.profileId!==probe.profileId||saved.installDirectory!==probe.installPath||saved.stateDirectory!==probe.stateDirectory)throw problem('DAEMON_IDENTITY_CHANGED','远端后台归属或路径已变化，未启动自动升级。');
-    const id='auto-upgrade-'+digest({connectionId:c.connectionId,requestId}).slice(0,48);
+    const id='auto-upgrade-'+digest({connectionId:c.connectionId,requestId,...(requestId==='startup'?{sourceVersion:probe.daemonVersion,targetVersion:probe.targetVersion}:{})}).slice(0,48);
     const prior=this.lifecycleOperations.find(row=>row.operationId===id);
-    if(prior){if(prior.state==='unknown')this.watchAutomaticMaintenance(c,prior);return true;}
+    if(prior){if(prior.state==='unknown'){this.watchAutomaticMaintenance(c,prior);return true;}return false;}
     if(this.lifecycleOperations.length>=4096)throw problem('DAEMON_MAINTENANCE','维护收据已达上限，未启动自动升级。');
     const config={action:probe.replacementRequired?'replace':'upgrade',previewId:probe.previewId,expectedVersion:probe.daemonVersion,targetVersion:probe.targetVersion,...(probe.replacementRequired?{confirmReplacement:true}:{})};
     const params={operationId:id,connectionId:c.connectionId,expectedRevision:c.revision,config};
@@ -648,16 +654,17 @@ class SshManager {
     if (prior && prior.connectionId !== connection.connectionId) throw problem('REQUEST_CONFLICT', '此操作 ID 已用于另一条机器连接。');
     try {
       if(connection.maintenance?.state==='unknown')return this.publicState(connection);
+      const upgradeRequestId=typeof allowAutomaticUpgrade==='string'?allowAutomaticUpgrade:input.operationId;
       const tryUpgrade=allowAutomaticUpgrade&&this.options.reserveAutomaticUpgrade&&connection.identity&&connection.daemonId&&connection.trustedFingerprint&&typeof this.installer.maintenancePreview==='function';
       if (reconnect || !this.clients.get(connection.connectionId)?.ready || !connection.probe) {
         try{
           const tested=await this.test(connection);if(tested.status!=='ready')return tested;
         }catch(error){
-          if(tryUpgrade&&versionRefusal(error.code)&&await this.automaticUpgrade(connection,input.operationId))return this.publicState(connection);
+          if(tryUpgrade&&versionRefusal(error.code)&&await this.automaticUpgrade(connection,upgradeRequestId))return this.publicState(connection);
           throw error;
         }
       }
-      if(tryUpgrade&&connection.probe.reuseCompatible&&olderDaemon(connection.probe.daemonVersion,connection.probe.clientDaemonVersion)&&await this.automaticUpgrade(connection,input.operationId))return this.publicState(connection);
+      if(tryUpgrade&&connection.probe.reuseCompatible&&olderDaemon(connection.probe.daemonVersion,connection.probe.clientDaemonVersion)&&await this.automaticUpgrade(connection,upgradeRequestId))return this.publicState(connection);
       const client = this.clients.get(connection.connectionId).client, probe = connection.probe;
       if (prior?.previewId && prior.previewId !== probe.previewId && prior.status !== 'confirmed') throw problem('INSTALL_PREVIEW_CHANGED', '原安装摘要已变化，请重新检测后确认。');
       if (probe.installNeeded && (!input.installIfNeeded || reconnect)) throw problem('SSH_INSTALL_CONFIRMATION_REQUIRED', '远端需要安装后台，请先查看安装摘要并点击“安装并连接”。');
@@ -742,14 +749,14 @@ class SshManager {
   }
   scheduleReconnect(connection, immediately = false, upgradeRequestId) {
     if (this.closed || connection.removed || connection.autoReconnect === false || connection.maintenance?.state==='unknown' || this.reconnectTimers.has(connection.connectionId)) return;
-    if(versionRefusal(connection.error?.code))return;
+    if(versionRefusal(connection.error?.code)&&!upgradeRequestId)return;
     if (connection.authKind === 'password' && !connection.credentialRef&&!this.clients.get(connection.connectionId)?.ready) { this.state(connection, 'needs_credentials', problem('SSH_AUTH_REQUIRED', '请输入 SSH 密码以恢复原机器连接。')); return; }
     connection.reconnectCount = immediately ? 0 : (connection.reconnectCount || 0) + 1;
     const delay = immediately ? 0 : Math.min(8000, 1000 * 2 ** (connection.reconnectCount - 1)) * (0.8 + Math.random() * 0.2);
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(connection.connectionId); if (this.closed || connection.removed || connection.autoReconnect === false) return;
       this.state(connection, 'reconnecting');
-      void this.serial(connection, 'connect', () => this.connect(connection, { operationId: 'reconnect-' + (upgradeRequestId?digest(upgradeRequestId).slice(0,48):randomUUID()), installIfNeeded: false }, true, !!upgradeRequestId)).then(result => { if (result.status === 'online') connection.reconnectCount = 0; }).catch(error => { if (!fatal.has(error.code) && !versionRefusal(error.code) && !['SSH_AUTH_REQUIRED', 'SSH_AUTH_FAILED'].includes(error.code)) this.scheduleReconnect(connection); });
+      void this.serial(connection, 'connect', () => this.connect(connection, { operationId: 'reconnect-' + (upgradeRequestId&&upgradeRequestId!=='startup'?digest({connectionId:connection.connectionId,upgradeRequestId}).slice(0,48):randomUUID()), installIfNeeded: false }, true, upgradeRequestId||false)).then(result => { if (result.status === 'online') connection.reconnectCount = 0; }).catch(error => { if (!fatal.has(error.code) && !versionRefusal(error.code) && !['SSH_AUTH_REQUIRED', 'SSH_AUTH_FAILED'].includes(error.code)) this.scheduleReconnect(connection,false,upgradeRequestId); });
     }, delay); timer.unref?.(); this.reconnectTimers.set(connection.connectionId, timer);
   }
   manualDisconnect(connection) {
@@ -757,4 +764,4 @@ class SshManager {
   }
   close() { this.closed = true; for (const timer of this.reconnectTimers.values()) clearTimeout(timer); this.reconnectTimers.clear(); for (const connection of this.connections) this.dropTransport(connection); this.credentials.close(); }
 }
-module.exports = { SshManager, SshHost, SSH_METHODS, validateDraft, safeFailure };
+module.exports = { SshManager, SshHost, SSH_METHODS, validateDraft, safeFailure, olderDaemon };

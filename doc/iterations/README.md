@@ -1,5 +1,7 @@
 # 迭代资料目录
 
+- 2026-12-23: [SSH automatic upgrade from legacy CodeAgent backend](I08/ssh-auto-upgrade-20261223.md).
+
 ## 2026-12-15：执行审计首屏优化
 
 [设计与验收](I08/execution-audit-compact-20261215.md)

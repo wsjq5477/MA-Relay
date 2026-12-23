@@ -1,5 +1,7 @@
 # AgentBridge 整体功能设计
 
+The alpha.77 candidate repairs previously owned Linux CodeAgent SSH reconnect/automatic upgrade while preserving manual disconnect and live-work protections. [Implementation and evidence](iterations/I08/ssh-auto-upgrade-20261223.md).
+
 执行审计优先展示原任务列表：时间与状态筛选同组，记录对比、收藏、定位码和 CSV 导出归入同一工具栏，导出选项默认收起。
 
 本机校验区分算法不受支持并保留用户选择。

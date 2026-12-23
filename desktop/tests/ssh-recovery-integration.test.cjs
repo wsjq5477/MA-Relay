@@ -293,14 +293,15 @@ test('maintenance input carries the strict unresolved-receipt override and never
 test('deliberate reconnect automatically replaces only an older owned backend and queries the same durable receipt',async t=>{
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'ab-c-auto-upgrade-')),harness=maintenanceServer(t,{limit:Infinity});
  await harness.listen();const dispatched=[],queries=[];let outcome='unknown',blocked=false;
+ const legacyProbe={...controlledProbe,daemonVersion:'0.6.0-alpha.71-codeagent.3',targetVersion:'0.6.0-alpha.77'};
  let manager=maintenanceManager(directory,{
-  async maintenancePreview(){return {...controlledProbe,daemonVersion:blocked==='newer'?'0.6.0-alpha.15':controlledProbe.daemonVersion,replacementRequired:true,manifestDigest:'a'.repeat(64)};},
+  async maintenancePreview(){return {...legacyProbe,daemonVersion:blocked==='newer'?'0.6.0-alpha.78-codeagent.3':legacyProbe.daemonVersion,replacementRequired:true,manifestDigest:'a'.repeat(64)};},
   async probe(){throw Object.assign(Error('unsupported'),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});},
-  async stageMaintenance(){return {directory:'/controlled-runtime',release:{version:controlledProbe.targetVersion,digest:'d'.repeat(64),manifest:{version:controlledProbe.targetVersion}}};},
+  async stageMaintenance(){return {directory:'/controlled-runtime',release:{version:legacyProbe.targetVersion,digest:'d'.repeat(64),manifest:{version:legacyProbe.targetVersion}}};},
   release(version){return {manifest:{version},digest:'d'.repeat(64)};},
-  bundle(){return {manifest:{version:controlledProbe.targetVersion,compatibleDaemons:[]}};},
+  bundle(){return {manifest:{version:legacyProbe.targetVersion,compatibleDaemons:[]}};},
   async remoteMaintenance(client,input){
-   if(input.action==='query'){queries.push(input.operationId);return {operationId:input.operationId,state:outcome,...(outcome==='rejected'?{error:{code:'DAEMON_BUSY',message:'original task still active'},data:{stopped:false,version:controlledProbe.daemonVersion}}:{})};}
+   if(input.action==='query'){queries.push(input.operationId);return {operationId:input.operationId,state:outcome,...(outcome==='rejected'?{error:{code:'DAEMON_BUSY',message:'original task still active'},data:{stopped:false,version:legacyProbe.daemonVersion}}:{})};}
    dispatched.push(input);return {operationId:input.operationId,state:'unknown'};
   }
  });
@@ -309,7 +310,7 @@ test('deliberate reconnect automatically replaces only an older owned backend an
  const created=await manager.call('machine.createSshDraft',{host:'127.0.0.1',port:harness.server.address().port,username:'fixture',authKind:'password'});
  const c=manager.find(created);const daemonId='12345678-1234-4321-9234-123456789012';
  Object.assign(c,{daemonId,machineId:'ssh-'+daemonId,trustedFingerprint:'controlled-key'});
- c.identity={daemonId,machineId:c.machineId,connectionId:c.connectionId,uid:controlledProbe.uid,profileId:controlledProbe.profileId,installDirectory:controlledProbe.installPath,stateDirectory:controlledProbe.stateDirectory};
+ c.identity={daemonId,machineId:c.machineId,connectionId:c.connectionId,uid:legacyProbe.uid,profileId:legacyProbe.profileId,installDirectory:legacyProbe.installPath,stateDirectory:legacyProbe.stateDirectory};
  const input={operationId:'initial-reconnect-fixture',connectionId:c.connectionId};
  const credentials=()=>manager.call('credential.provide',{connectionId:c.connectionId,secret:'synthetic',save:false});
  await credentials();await assert.rejects(manager.connect(c,input,true),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});assert.equal(dispatched.length,0);
@@ -318,7 +319,7 @@ test('deliberate reconnect automatically replaces only an older owned backend an
  blocked=false;await credentials();
  assert.equal((await manager.call('machine.connectSsh',input)).stage,'maintaining');assert.equal(dispatched.length,1);
  const [sent]=dispatched;assert.equal(sent.action,'replace');assert.equal(sent.confirmReplacement,true);assert.equal(sent.allowUnresolvedReceipts,false);
- assert.equal(sent.daemonId,daemonId);assert.equal(sent.from.version,controlledProbe.daemonVersion);assert.equal(sent.target.version,controlledProbe.targetVersion);
+ assert.equal(sent.daemonId,daemonId);assert.equal(sent.from.version,legacyProbe.daemonVersion);assert.equal(sent.target.version,legacyProbe.targetVersion);
  assert.equal(JSON.parse(fs.readFileSync(manager.file)).lifecycleOperations.find(r=>r.operationId===sent.operationId).remoteLaunched,true);
  await assert.rejects(manager.call('machine.connectSsh',{...input,operationId:'do-not-replay'}),{code:'DAEMON_MAINTENANCE'});
  assert.equal((await manager.call('machine.operation',{operationId:sent.operationId})).state,'unknown');
@@ -326,4 +327,54 @@ test('deliberate reconnect automatically replaces only an older owned backend an
  assert.equal((await manager.call('machine.operation',{operationId:sent.operationId})).error.code,'DAEMON_BUSY');
  assert.deepEqual(queries,[sent.operationId,sent.operationId]);assert.equal(dispatched.length,1);
  assert.equal(c.maintenance.operationId,sent.operationId);assert.equal(c.maintenance.state,'rejected');
+});
+
+test('published legacy suffix ordering permits upgrades but refuses unknown tags and downgrades',()=>{
+ const {olderDaemon}=require('../electron/ssh-host.cjs');
+ for(const [from,to] of [
+  ['0.6.0-alpha.71-codeagent.3','0.6.0-alpha.76'],
+  ['0.6.0-alpha.71-codeagent.3','0.6.0-alpha.76.native.20261223'],
+  ['0.6.0-alpha.76','0.6.0-alpha.77'],
+  ['0.6.0-alpha.51.recovery.2','0.6.0-alpha.77'],
+  ['0.6.0-alpha.71-codeagent.3','0.6.0-alpha.71-codeagent.4'],
+  ['0.6.0-alpha.76','0.6.0-alpha.76.workbench.20261223']
+ ])assert.equal(olderDaemon(from,to),true,from+' < '+to);
+ for(const [from,to] of [
+  ['0.6.0-alpha.78-codeagent.3','0.6.0-alpha.77'],
+  ['0.6.0-alpha.71-mystery.3','0.6.0-alpha.77'],
+  ['0.6.0-alpha.76.native.20261223','0.6.0-alpha.76'],
+  ['0.6.0-alpha.71-codeagent.3','0.6.0-alpha.71.recovery.4'],
+  ['0.6.0-alpha.71-codeagent.3','0.6.0-alpha.71-codeagent.3'],
+  ['0.6.0','0.6.0-alpha.77'],
+ ])assert.equal(olderDaemon(from,to),false,from+' not older than '+to);
+});
+
+test('startup reconnect overrides stale version refusal once only for prior autoReconnect machines',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'ab-c-startup-upgrade-'));
+ const manager=new SshManager({directory,coordinatorId:'coordinator-test',installer:{},openSshFiles:[]});
+ t.after(()=>{manager.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const mk=(id,extra={})=>({connectionId:id,machineId:'machine-'+id,authKind:'agent',autoReconnect:true,stage:'disconnected',error:{code:'SSH_DAEMON_UPGRADE_REQUIRED'},...extra});
+ manager.connections.push(mk('auto'),mk('manual',{autoReconnect:false}),mk('hold',{maintenance:{state:'unknown'}}),mk('removed',{removed:true}));
+ const calls=[];
+ manager.connect=async(c,params,reconnect,allow)=>{calls.push({id:c.connectionId,params,reconnect,allow});throw Object.assign(Error('version refusal'),{code:'SSH_DAEMON_UPGRADE_REQUIRED'});};
+ await manager.start();
+ await new Promise(r=>setTimeout(r,100));
+ assert.equal(calls.length,1);assert.equal(calls[0].id,'auto');assert.equal(calls[0].allow,'startup');assert.equal(calls[0].reconnect,true);
+ assert.equal(calls[0].params.installIfNeeded,false);assert.equal(manager.reconnectTimers.size,0);
+});
+
+test('startup auto-upgrade preserves the original intent across relaunch, and rejects prior terminal receipt replay',async t=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'ab-c-startup-replay-'));
+ const probe={...controlledProbe,daemonVersion:'0.6.0-alpha.71-codeagent.3',targetVersion:'0.6.0-alpha.77',replacementRequired:true};
+ const manager=new SshManager({directory,coordinatorId:'coordinator-test',installer:{},openSshFiles:[],reserveAutomaticUpgrade:()=>()=>{}});
+ t.after(()=>{manager.close();fs.rmSync(directory,{recursive:true,force:true});});
+ const daemonId='12345678-1234-4321-9234-123456789012';
+ const c={connectionId:'startup-replay',daemonId,machineId:'ssh-'+daemonId,trustedFingerprint:'controlled-key',revision:1};
+ c.identity={daemonId,machineId:c.machineId,connectionId:c.connectionId,uid:probe.uid,profileId:probe.profileId,installDirectory:probe.installPath,stateDirectory:probe.stateDirectory};
+ manager.maintenanceEntry=async()=>probe;let launched=0;
+ manager.runMaintenance=async(c,params,fingerprint,override)=>{assert.equal(override,false);assert.equal(params.config.action,'replace');launched++;const row={operationId:params.operationId,state:'rejected'};manager.lifecycleOperations.push(row);return row;};
+ assert.equal(await manager.automaticUpgrade(c,'startup'),true);assert.equal(launched,1);
+ assert.equal(await manager.automaticUpgrade(c,'startup'),false);assert.equal(launched,1);
+ probe.targetVersion='0.6.0-alpha.78';
+ assert.equal(await manager.automaticUpgrade(c,'startup'),true);assert.equal(launched,2);
 });

@@ -1,5 +1,7 @@
 # M04 SSH 接入测试报告
 
+2026-12-23 alpha.77 candidate: 62 controlled Windows SSH tests passed, 2 Linux-only skipped, 0 failed; no company Linux live connection claimed. [Evidence](../../iterations/I08/ssh-auto-upgrade-20261223.md).
+
 2026-11-09：维护未执行确认的受控测试、基线失败和未测边界见[本轮记录](../../iterations/I08/maintenance-unstarted-cleanup.md)。
 
 未发布源码修复 issue #31：维护控制器按原可信目标清单暂存完整运行资源，逐文件验证后限制模块解析在暂存树内并检查加载。启动非零退出的安全错误保留在原 unknown 操作；原 ID 查询仅在依赖缺失时按原版本/摘要修复控制器后查询，不重发维护、不更换 ID。not_found 不足以证明终态，继续保留 unknown。[本次实现、实测与限制](../../iterations/I08/maintenance-controller-recovery.md)
