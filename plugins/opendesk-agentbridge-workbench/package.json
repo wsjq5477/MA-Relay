@@ -1,0 +1,1 @@
+{"name":"opendesk-agentbridge-workbench","version":"0.1.0-preview.5","type":"module","private":true,"dependencies":{"zod":"4.2.1"},"scripts":{"test":"node --test test/*.test.mjs"}}

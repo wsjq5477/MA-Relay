@@ -76,7 +76,7 @@ async function client(file, expectedOrigin) {
   }
   return {rpc, origin: row.origin};
 }
-async function discover(options = {}, {automaticNext = false} = {}) {
+async function discover(options = {}, {automaticNext = false, rc5 = []} = {}) {
   const configured = status(options).items;
   const result = await Promise.all(configured.filter(row => row.enabled).map(async row => {
     const base = {adapter: row.adapter, name: row.adapter === 'dsh-desktop' ? 'DSH Desktop' : 'DSH Web', executable: row.executable};
@@ -96,7 +96,8 @@ async function discover(options = {}, {automaticNext = false} = {}) {
   }
   if ((options.platform || process.platform) === 'win32' && !configured.some(row => row.adapter === 'dsh-desktop')) {
     const local = env.LOCALAPPDATA || path.join(options.home || os.homedir(), 'AppData/Local');
-    for (const name of ['DSH Desktop', 'DeepSeek Harness']) {
+    for(const item of rc5)result.push({adapter:'dsh-desktop',name:'DSH Desktop',executable:item.executable,version:item.version,healthy:false,errorCode:'DSH_CONNECTION_REQUIRED',error:'已验证 DSH Desktop RC5 安装；如需 Web/Desktop 会话控制，请在原生界面开启并显式配置服务地址和 token。'});
+    for (const name of rc5.length?[]:['DSH Desktop', 'DeepSeek Harness']) {
       const directory = path.join(local, 'Programs', name), executable = path.join(directory, name + '.exe');
       const manifest = path.join(directory, 'resources/app/package.json');
       try {

@@ -44,6 +44,9 @@ function windowsCodex(executable,args,environment,platform) {
 }
 function command(executable, args, environment=process.env, platform=process.platform) {
   const native=windowsCodex(executable,args,environment,platform);if(native)return native;
+  // Official bundled Desktop dsh.cmd is not an npm shim; invoke the verified
+  // immutable Desktop Host entry exactly as the official wrapper does.
+  if(platform==='win32'&&path.basename(executable).toLowerCase()==='dsh.cmd'){const dsh=require('./dsh-next-runtime.cjs').rc5Command(executable,args,environment);if(dsh)return dsh;}
   // OpenDesk's npm entry is extensionless JavaScript. Use the same selected
   // installation with the bundled Node, including noninteractive daemon PATHs.
   if (path.basename(executable) === 'opendesk') {
@@ -158,9 +161,20 @@ async function scanTools(options={}) {
   }));
   // command() is also frozen into legacy CLI workers; discovery-only
   // dependencies are loaded exclusively by scanTools().
-  const dshNext = await require('./dsh-next-runtime.cjs').discover(options);
+  const runtime = require('./dsh-next-runtime.cjs');
+  const [dshNext,rc5] = await Promise.all([runtime.discover(options),runtime.discoverRc5(options)]);
   const automaticNext = dshNext.some(row => row.adapter === 'dsh-next');
-  result.push(...dshNext, ...await require('./dsh-connection.cjs').discover(options, {automaticNext}));
+  const dedup=new Set(result.filter(row=>row.adapter==='dsh'&&row.healthy).map(row=>row.executable.toLowerCase()));
+  for(const item of rc5){
+    if(!dedup.has(item.command.toLowerCase())){
+      const stale=result.findIndex(row=>row.adapter==='dsh'&&!row.healthy&&row.executable.toLowerCase()===item.command.toLowerCase());
+      // A failed actual version probe is stronger evidence than package metadata.
+      // Keep the unhealthy result rather than silently presenting a working CLI.
+      if(stale<0)result.push({adapter:'dsh',name:'DeepSeek Harness',executable:item.command,version:item.version,healthy:true});
+    }
+    result.push({adapter:'dsh-acp',name:'DSH ACP',executable:item.executable,version:item.version,...(item.acpVerificationReason?{...runtime.acpUnavailable,error:'无法验证 DeepSeek Harness RC5 的 DSH ACP 组件，请核对官方安装后重新扫描。'}:{healthy:true})});
+  }
+  result.push(...dshNext, ...await require('./dsh-connection.cjs').discover(options, {automaticNext,rc5}));
   result.push(...await require('./opendesk-connection.cjs').discover(options));
   return result.sort((a,b)=>a.adapter.localeCompare(b.adapter));
 }

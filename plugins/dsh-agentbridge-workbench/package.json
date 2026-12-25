@@ -1,0 +1,17 @@
+{
+  "name": "dsh-agentbridge-workbench",
+  "version": "0.1.0-preview.5",
+  "type": "module",
+  "license": "MIT",
+  "description": "Live, owner-scoped AgentBridge connection and task workbench for DSH",
+  "main": "./index.mjs",
+  "exports": {".":"./index.mjs","./client":"./client.js","./package.json":"./package.json"},
+  "files": ["index.mjs","client.js","lib","cordis.patch.yml","README.md"],
+  "engines": {"node":"^24.22.3 || >=26.13.1","dsh":"0.3.0-rc.5"},
+  "dsh": {
+    "manifestVersion":1,
+    "bundle":{"patch":"./cordis.patch.yml"},
+    "client":{"platform":"web","inject":["@deepseek-ai/dsh-client-connection","@deepseek-ai/dsh-client-locale","@deepseek-ai/dsh-client-ui-layout","@deepseek-ai/dsh-client-ui-sidebar","@deepseek-ai/dsh-client-ui-renderer"]}
+  },
+  "scripts":{"test":"node --test test/*.test.mjs"}
+}

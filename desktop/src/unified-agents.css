@@ -1,0 +1,60 @@
+/* Compact product inventory, styled around true machine groups. No routing or tasks. */
+.workbench.product-shell .page-machines .content {background:var(--product-bg);padding:5px max(16px,calc((100% - 1280px)/2)) 24px;}
+.agents-intro {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;}
+.agents-intro p {font-size:12px;line-height:1.5;color:var(--secondary);}
+.workbench .agents-add-machine {display:inline-flex;align-items:center;gap:5px;flex-shrink:0;color:var(--product-muted);font-size:12px;padding:5px 6px;white-space:nowrap;}
+.workbench .agents-add-machine:hover {color:var(--text);}
+.unified-agents.inventory-list {display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:11px;}
+.unified-agents>.inventory-machine,.unified-agents>.inventory-status-filter,.unified-agents>.inventory-status-source,.unified-agents>.inventory-empty,.unified-agents>p {grid-column:1/-1;}
+.compact-inventory-search {display:flex;align-items:center;gap:10px;min-width:0;justify-content:space-between;}
+.compact-inventory-search>span {font-size:11px;color:var(--product-muted);white-space:nowrap;}
+.workbench .compact-inventory-search .ui-search {height:27px!important;min-height:27px!important;max-width:230px;padding:0 7px;border:1px solid var(--product-line);background:var(--product-card);border-radius:6px;}
+.workbench .compact-inventory-search .ui-search input {font-size:11px!important;height:23px!important;min-height:23px!important;line-height:1.3;padding:0!important;}
+.unified-agents>details {position:relative;align-self:start;min-width:0;margin:0;padding:0;border:0;background:transparent;}
+.workbench .compact-filter-trigger {display:flex;align-items:center;gap:5px;list-style:none;padding:5px 7px;background:transparent;border:1px solid var(--product-line);border-radius:6px;font-size:11px;color:var(--product-muted);cursor:pointer;white-space:nowrap;}
+.compact-filter-trigger::-webkit-details-marker {display:none;}
+.unified-agents>details[open] {grid-column:1/-1;border:1px solid var(--product-line);border-radius:8px;background:var(--product-card);padding:9px 11px;}
+.unified-agents>details[open] .compact-filter-trigger {display:inline-flex;margin-bottom:8px;}
+.unified-agents .inventory-status-filter {margin-top:4px;}
+.unified-agents .inventory-status-filter p {font-size:11px;}
+.unified-agents .inventory-machine {border:1px solid var(--product-line);border-radius:9px;background:var(--product-card);box-shadow:none;}
+.unified-agents .inventory-machine-head {background:var(--product-card);padding:9px 13px;border-radius:9px 9px 0 0;align-items:center;grid-template-columns:20px minmax(0,1fr) auto;gap:7px;border-bottom:1px solid var(--product-line);}
+.unified-agents .inventory-machine-title {gap:2px;}
+.unified-agents .inventory-machine-title h2 {font-size:13px;font-weight:600;line-height:1.3;}
+.unified-agents .inventory-machine-meta {font-size:11px;color:var(--product-muted);line-height:1.3;gap:5px;}
+.unified-agents .inventory-machine-icon {color:var(--product-muted);height:20px;width:20px;}
+.unified-agents .inventory-machine-icon svg {width:16px;height:16px;}
+.unified-agents .inventory-machine-actions {gap:6px;}
+.workbench .unified-agents .inventory-machine-actions .btn {background:none;border:none;color:var(--product-muted);font-size:11px;padding:3px 6px;height:25px;min-height:25px;box-shadow:none;}
+.workbench .unified-agents .inventory-machine-actions .btn:not(:disabled):hover {background:var(--product-selected);color:var(--text);}
+.unified-agents .inventory-nodes {padding:0 12px;}
+.unified-agents .inventory-node {padding:7px 1px;align-items:center;grid-template-columns:25px minmax(0,1fr) auto;column-gap:9px;min-height:52px;border-bottom:1px solid var(--product-line);}
+.unified-agents .inventory-node:last-child {border-bottom:0;}
+.unified-agents .inventory-node-icon {width:25px;height:25px;display:grid;place-items:center;}
+.unified-agents .inventory-node-icon img,.unified-agents .inventory-node-icon svg {max-width:24px;max-height:24px;}
+.unified-agents .compact-agent-row {display:flex;flex-direction:column;gap:3px;justify-content:center;min-width:0;}
+.compact-agent-name {display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;}
+.workbench .compact-agent-name h3 {font-size:13px;line-height:1.3;overflow-wrap:anywhere;font-weight:600;margin:0;letter-spacing:0;}
+.compact-agent-name .inventory-agent-alias {font-size:10px;color:var(--product-muted);}
+.compact-agent-metadata {display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:5px;color:var(--product-muted);font-size:11px;line-height:1.3;}
+.compact-agent-state {display:inline-flex;align-items:center;gap:5px;}
+.compact-agent-state i {width:5px;height:5px;border-radius:50%;background:var(--muted);flex-shrink:0;}
+.compact-agent-state[data-tone=success] i {background:var(--green);}
+.compact-agent-state[data-tone=warning] i {background:var(--warning);}
+.compact-agent-state[data-tone=danger] i {background:var(--red);}
+.compact-agent-version {overflow-wrap:anywhere;}
+.unified-agents .inventory-machine-name .ui-status {background:none;padding:0;font-size:11px;}
+.unified-agents .inventory-node-actions {flex-wrap:nowrap;gap:9px;}
+.workbench .unified-agents .inventory-node-actions .btn {height:26px;min-height:26px;padding:3px 8px;font-size:11px;background:var(--product-selected);color:var(--text);border-color:transparent;}
+.workbench .agent-connection-switch {width:32px;height:19px;border:1px solid #b9b9c0;background:#d9d9de;border-radius:12px;display:inline-flex;align-items:center;padding:1px;cursor:pointer;flex-shrink:0;}
+.workbench .agent-connection-switch>span {width:14px;height:14px;background:white;border-radius:50%;box-shadow:0 1px 2px #0002;transition:transform .14s ease;}
+.workbench .agent-connection-switch[aria-checked=true] {background:var(--product-accent);border-color:var(--product-accent);}
+.workbench .agent-connection-switch[aria-checked=true]>span {background:var(--product-card);transform:translateX(13px);}
+.workbench .agent-connection-switch:disabled {opacity:.45;cursor:not-allowed;}
+.unified-agents .inventory-node-actions>.inventory-menu>summary,.unified-agents .inventory-machine-actions>.inventory-menu>summary{width:23px;height:25px;min-height:25px;background:none;border:0;color:var(--product-muted);}
+.unified-agents .compact-agent-details {font-size:11px;color:var(--product-muted);padding:8px;white-space:normal;border-bottom:1px solid var(--product-line);}
+.unified-agents .compact-agent-details strong {color:var(--text);}
+.unified-agents .compact-agent-details code {overflow-wrap:anywhere;max-width:100%;}
+.product-capability-settings {margin-bottom:10px;}
+@media(max-width:650px){.workbench.product-shell .page-machines .content{padding:5px 10px 19px;}.agents-intro{align-items:flex-start;gap:7px;}.agents-intro p{font-size:11px;}.agents-add-machine{font-size:11px!important;}.unified-agents .inventory-machine-head{grid-template-columns:18px minmax(0,1fr);}.unified-agents .inventory-machine-actions{grid-column:2;justify-content:flex-start;}.compact-inventory-search>.ui-search{max-width:145px!important;}.unified-agents .inventory-node{grid-template-columns:23px minmax(0,1fr) auto;gap:6px;padding:7px 0;}.unified-agents .inventory-node-actions{gap:5px;}}
+@media(prefers-reduced-motion:reduce){.agent-connection-switch>span{transition:none;}}

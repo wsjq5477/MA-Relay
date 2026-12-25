@@ -157,7 +157,7 @@ class NativeCliHost {
   }
   call(method, params = {}) { const result = this.chain.then(() => this.handle(method, params)); this.chain = result.catch(() => {}); return result; }
   failLaunch(task, error) { if (!terminal.has(task.status)) { this.finish(task, 'failed', safe(this.name + ' 原生任务未启动：' + error.message), error.code || 'NATIVE_START', false); this.save(); } return this.publicTask(task); }
-  dshNextHome() { return require('./dsh-desktop-config.cjs').nextHome(this.home, this.environment || process.env); }
+  dshNextHome() { return require('./dsh-next-runtime.cjs').nativeHome(this.executable,this.home, this.environment || process.env); }
   conversationView(conversation) {
     const result = clone(conversation); delete result.sessionId; delete result.dshHome;
     const last = this.state.tasks.find(item => item.taskId === conversation.lastTaskId);

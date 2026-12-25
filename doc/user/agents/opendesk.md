@@ -1,5 +1,7 @@
 # OpenDesk
 
+**可选 OpenDesk 原生工具卡片候选**：使用官方插件机制查看已授权 Agent、任务、事件和结果。0.4.3 CLI 原生装载和受控读操作已实测；0.3.9 SDK 契约验证通过，Windows Desktop 实机卡片仍待验证，任意独立侧栏暂无上游公开支持。[候选说明](../../iterations/I08/opendesk-native-workbench-20261224.md)。
+
 OpenDesk CLI和Windows桌面版分别接入，使用它们已有的接口，沿用原生账号、模型、Skills与工具。无需安装Bridge定制的OpenDesk。安装检查与网关连接成功不代表模型可用。
 
 ## 连接 WSL CLI

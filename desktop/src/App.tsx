@@ -2886,6 +2886,7 @@ function ExecutionAuditReceipt({ text }: { text: string }) {
 
 export function TaskDetail({
   task,
+  displayTitle,
   auditOnly = false,
   allowAuditRecovery = true,
   auditRoute,
@@ -2903,6 +2904,7 @@ export function TaskDetail({
   agentLocation,
 }: {
   task: Task;
+  displayTitle?: string;
   auditOnly?: boolean;
   allowAuditRecovery?: boolean;
   auditRoute?: { caller?: string; target: string };
@@ -2929,6 +2931,7 @@ export function TaskDetail({
   const retained = Boolean(sourceRead || workbenchSync);
   const drawerRef = useRef<HTMLElement>(null);
   const verification = isVerificationTask(task);
+  const originalTitle = !verification && displayTitle?.trim() ? displayTitle : undefined;
   const rawEvents = task.events;
   const events = useMemo(() => projectTaskEvents(rawEvents, adapter, verification), [rawEvents, adapter, verification]);
   useDialogFocus(drawerRef, onClose, auditOnly);
@@ -3075,7 +3078,11 @@ export function TaskDetail({
             <span>
               第 {task.turn || 1} 轮 · {time(task.createdAt)}
             </span>
-            <h2>{verification ? "连接验证" : task.message}</h2>
+            <h2>{verification ? "连接验证" : originalTitle || task.message}</h2>
+            {originalTitle && originalTitle !== task.message && <details className="bridge-original-request">
+              <summary>查看完整原生委派内容</summary>
+              <pre>{task.message}</pre>
+            </details>}
           </div>
           {task.status === "unknown" && (
             <div className="uncertainty">

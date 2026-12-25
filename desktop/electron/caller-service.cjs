@@ -1,7 +1,7 @@
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {CollaborationBroker} = require('./collaboration-broker.cjs');
-const methods = new Set(['callers.list', 'callers.create', 'callers.configure', 'callers.openContext', 'callers.closeContext', 'callers.rotateCredential', 'callers.revoke', 'callers.operation']);
+const methods = new Set(['callers.list', 'callers.create', 'callers.configure', 'callers.openContext', 'callers.closeContext', 'callers.rotateCredential', 'callers.revoke', 'callers.operation', 'callers.exportContext']);
 const operations = ['delegate', 'result', 'pending', 'reply', 'cancel'];
 const toolOperation = {delegate:'delegate',task_result:'result',list_delegations:'result',native_session_list:'result',native_session_read:'result',native_session_goal_get:'result',task_pending:'pending',reply_task:'reply',cancel_task:'cancel'};
 const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -102,13 +102,28 @@ class CallerService {
   async call(method,p={}) {
     if(!methods.has(method)||!p||typeof p!=='object'||Array.isArray(p))throw fail('CALLER_INPUT','调用方管理请求不合法。');
     const common=['operationId'];
-    const allowed=method==='callers.list'?[]:method==='callers.operation'?common:method==='callers.create'?[...common,'agentId','allowedAgentIds','operations']
+    const allowed=method==='callers.list'?[]:method==='callers.operation'?common:method==='callers.exportContext'?['principalId','contextId','expectedRevision']:method==='callers.create'?[...common,'agentId','allowedAgentIds','operations']
       :method==='callers.configure'?[...common,'principalId','expectedRevision','allowedAgentIds','operations']
       :method==='callers.openContext'?[...common,'principalId']
       :method==='callers.revoke'?[...common,'principalId','expectedRevision']:[...common,'contextId','expectedRevision'];
     if(Object.keys(p).some(key=>!allowed.includes(key)))throw fail('CALLER_INPUT','调用方管理不接受Agent自报权限、凭据或任务归属。');
     if(method==='callers.list'){
       const state=this.state();return {schema:1,items:state.callers.map(row=>this.view(row)),contexts:state.contexts.map(copy)};
+    }
+    // Administrative re-export from the *existing* current context, without
+    // creating a caller, issuing another credential, or appending a task/receipt.
+    // The original broker may refresh the same private descriptor on disk.
+    if(method==='callers.exportContext'){
+      if(!id(p.principalId)||!id(p.contextId)||!Number.isSafeInteger(p.expectedRevision)||p.expectedRevision<1)
+        throw fail('CALLER_INPUT','请选择原调用身份、上下文和当前修订。');
+      const state=this.state(),context=this.context(state,p.contextId);
+      const caller=this.principal(state,p.principalId,true);
+      if(context.principalId!==caller.principalId)throw fail('CALLER_CONTEXT','原调用上下文不属于此身份。');
+      if(!context.enabled)throw fail('CALLER_REVOKED','原上下文已撤销。');
+      if(context.revision!==p.expectedRevision)throw fail('CALLER_REVISION','原上下文已变化，请刷新后重新选择。');
+      const prepared=await this.configuration({principalId:caller.principalId,contextId:context.contextId,credentialId:context.currentCredentialId,revision:context.revision,callerOperation:true});
+      if(prepared.configurationState!=='prepared')throw fail('CALLER_REVOKED','原上下文配置已撤销或替换。');
+      return {principalId:prepared.principalId,contextId:prepared.contextId,revision:prepared.revision,callerOperation:true,configurationState:'prepared',configuration:prepared.configuration};
     }
     if(method==='callers.operation'){
       const receipt=await this.store.call('team.operation',p);
@@ -170,7 +185,7 @@ class CallerService {
     const operation=toolOperation[name];
     const assertPermission=()=>{const current=assert();if(operation&&!current.caller.operations.includes(operation))throw fail('CALLER_OPERATION_FORBIDDEN','用户未授权此调用操作。');return current;};
     assertPermission();
-    if(['connect_agent','disconnect_agent'].includes(name))throw fail('CALLER_POLICY_USER_ONLY','独立调用方不能修改自己的授权；请由用户配置。');
+    if(methods.has(name)||['connect_agent','disconnect_agent'].includes(name))throw fail('CALLER_POLICY_USER_ONLY','独立调用方不能管理调用身份及配置；请由用户操作。');
     if(name==='list_connectable')return {schema:1,readOnly:true,view:'caller-grants',items:copy(initial.caller.grants),requiresUserConfiguration:true};
     if(name==='delegate'){
       if(Object.hasOwn(args,'workspace'))throw fail('CALLER_RESOURCE_FORBIDDEN','独立调用方当前只使用目标原生默认目录；不能覆盖目录或将其当作沙箱。');

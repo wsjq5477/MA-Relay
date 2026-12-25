@@ -21,7 +21,7 @@ async function fixture(t,adapter='opendesk'){
   server=http.createServer(async(req,res)=>{
    const route=new URL(req.url,'http://local').pathname;let body='';for await(const b of req)body+=b;body=body?JSON.parse(body):undefined;calls.push({method:req.method,route,body});
    const reply=v=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(v));};
-   if(route==='/global/health')return reply({healthy:true,version:'0.3.8'});
+   if(route==='/global/health')return reply({healthy:true,version:'0.3.9'});
    if(req.headers.authorization!=='Basic '+Buffer.from('opencode:secret').toString('base64')){res.writeHead(401);return res.end();}
    if(route==='/session'&&req.method==='POST'){const id='ses_'+randomUUID();messages.set(id,[]);sessions.set(id,{id,directory});return reply(sessions.get(id));}
    const match=/^\/session\/([^/]+)(\/message|\/abort)?$/.exec(route),id=match?.[1];
@@ -33,7 +33,8 @@ async function fixture(t,adapter='opendesk'){
    if(drop){drop=false;req.socket.destroy();}
   });
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  fs.writeFileSync(path.join(root,'service.json'),JSON.stringify({origin:'http://127.0.0.1:'+server.address().port,password:'secret',pid:process.pid,executable:process.execPath,instanceId:randomUUID()}),{mode:0o600});
+  fs.writeFileSync(path.join(root,'service.json'),JSON.stringify({origin:'http://127.0.0.1:'+server.address().port,password:'secret',pid:process.pid,executable:process.execPath,instanceId:randomUUID(),permissionPolicy:require('../electron/opendesk-worker.cjs').permissionPolicy,nativeVersion:'0.3.9'}),{mode:0o600});
+  fs.writeFileSync(path.join(root,'native-service.log'),'fixture native config permission launch');
  }else{
   server=new WebSocketServer({port:0,host:'127.0.0.1'});await new Promise(r=>server.once('listening',r));
   server.on('connection',socket=>{sockets.add(socket);const connId=randomUUID(),map=new Map();socket.send(JSON.stringify({type:'event',event:'connect.challenge',payload:{nonce:'test'}}));
@@ -136,4 +137,79 @@ test('Desktop empty handler final after cancel retains unknown instead of waitin
  await f.host.call('ipc',{op:'cancel',operationId:'cancel-empty',taskId:task.taskId});await until(()=>f.calls.some(c=>c.method==='chat.abort'),Boolean);
  const p=f.pending.get('empty cancel');p.socket.send(JSON.stringify({type:'event',event:'chat',payload:{runId:p.p.idempotencyKey,sessionKey:p.p.sessionKey,seq:3,state:'final'}}));
  await until(()=>f.host.call('ipc',{op:'request',requestId:'empty-cancel'}),r=>r.status==='unknown');
+});
+
+
+test('original CLI help must declare exact native config permission flag; never launch without it',()=>{
+ const {cliServeArgs}=require('../electron/opendesk-worker.cjs');
+ const help='  --mode <mode>\n  --port <port>\n  --hostname <host>\n  --use-config-permissions  Native policy';
+ assert.deepEqual(cliServeArgs(help),['serve','--mode','opencode','--hostname','127.0.0.1','--port','0','--use-config-permissions']);
+ assert.throws(()=>cliServeArgs(help.replace('--use-config-permissions','--use-config-permissions-unverified')),{code:'OPENDESK_NATIVE_PERMISSION'});
+ assert.throws(()=>cliServeArgs(help.split('  --use-config-permissions')[0]),{code:'OPENDESK_NATIVE_PERMISSION'});
+});
+test('old live service missing permission launch marker remains intact and rejects dispatch',async t=>{
+ const f=await fixture(t),file=path.join(f.root,'service.json'),saved=JSON.parse(fs.readFileSync(file,'utf8'));
+ delete saved.permissionPolicy;fs.writeFileSync(file,JSON.stringify(saved));
+ const p={op:'submit',agentId:f.agent.agentId,requestId:'old-policy',message:'never sent'};const task=await f.host.call('ipc',p);
+ const failed=await until(()=>f.host.call('ipc',{op:'request',requestId:'old-policy'}),r=>r.status==='failed');
+ assert.equal(failed.error.code,'OPENDESK_NATIVE_PERMISSION');
+ assert.equal(f.calls.filter(c=>c.method==='POST').length,0);assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),saved);
+ assert.equal(fs.existsSync(path.join(f.context,'runs',task.taskId,'attempted.json')),false);
+ assert.equal((await f.host.call('ipc',p)).taskId,task.taskId);
+});
+test('invalid native permission fallback is rejected before dispatch, not exposed as raw log or fresh session',async t=>{
+ const f=await fixture(t),log=path.join(f.root,'native-service.log');
+ fs.writeFileSync(log,'x'.repeat(65520)+'configured permissions are invalid; falling back to mode permissions: DO_NOT_DISPLAY');
+ const p={op:'submit',agentId:f.agent.agentId,requestId:'invalid-policy',message:'never sent'};const task=await f.host.call('ipc',p);
+ const failed=await until(()=>f.host.call('ipc',{op:'request',requestId:'invalid-policy'}),r=>r.status==='failed');
+ assert.equal(failed.error.code,'OPENDESK_NATIVE_PERMISSION');
+ assert.doesNotMatch(JSON.stringify(failed),/DO_NOT_DISPLAY/);assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+ assert.equal(fs.existsSync(path.join(f.context,'runs',task.taskId,'attempted.json')),false);
+});
+
+test('old CLI lacking native permission option is rejected before service spawn',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ab-opendesk-old-perm-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const executable=path.join(dir,'opendesk');
+ fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'@bitclub.ai/opendesk-cli',bin:{opendesk:'./opendesk'}}));
+ fs.writeFileSync(executable,'#!/usr/bin/env node\nif(process.argv.includes("--help"))console.log(" --mode <mode> --hostname <host> --port <port>");else require("node:fs").writeFileSync(require("node:path").join(__dirname,"spawned"),"ERROR");');
+ const {startCli}=require('../electron/opendesk-worker.cjs');
+ await assert.rejects(startCli({executable,workspace:dir},dir),{code:'OPENDESK_NATIVE_PERMISSION'});
+ assert.equal(fs.existsSync(path.join(dir,'spawned')),false);
+ assert.equal(fs.existsSync(path.join(dir,'service.json')),false);
+});
+
+
+test('unknown version cannot use help alone to assert native default permission safety',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ab-opendesk-future-perm-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const executable=path.join(dir,'opendesk');
+ fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'@bitclub.ai/opendesk-cli',bin:{opendesk:'./opendesk'}}));
+ fs.writeFileSync(executable,'#!/usr/bin/env node\nif(process.argv.includes("--help"))console.log(" --mode <mode> --hostname <host> --port <port> --use-config-permissions");else if(process.argv.includes("--version"))console.log("0.9.9");else require("node:fs").writeFileSync(require("node:path").join(__dirname,"spawned"),"ERROR");');
+ const {startCli,permissionVersion}=require('../electron/opendesk-worker.cjs');
+ assert.equal(permissionVersion('0.3.9'),'0.3.9');assert.equal(permissionVersion('v0.4.3'),'0.4.3');
+ await assert.rejects(startCli({executable,workspace:dir},dir),{code:'OPENDESK_NATIVE_PERMISSION'});
+ assert.equal(fs.existsSync(path.join(dir,'spawned')),false);assert.equal(fs.existsSync(path.join(dir,'service.json')),false);
+});
+
+test('living saved service from a different executable is not replaced',async t=>{
+ const f=await fixture(t),file=path.join(f.root,'service.json'),saved=JSON.parse(fs.readFileSync(file,'utf8'));
+ saved.executable=path.join(f.directory,'old-original-cli');fs.writeFileSync(file,JSON.stringify(saved));
+ const task=await f.host.call('ipc',{op:'submit',agentId:f.agent.agentId,requestId:'changed-cli',message:'never sent'});
+ const failed=await until(()=>f.host.call('ipc',{op:'request',requestId:'changed-cli'}),r=>r.status==='failed');
+ assert.equal(failed.error.code,'OPENDESK_NATIVE_PERMISSION');assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),saved);
+ assert.equal(fs.existsSync(path.join(f.context,'runs',task.taskId,'attempted.json')),false);
+});
+
+test('malformed saved service PID fails closed before any attempt to replace original service',async t=>{
+ const {startCli}=require('../electron/opendesk-worker.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ab-opendesk-corrupt-pid-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const file=path.join(dir,'service.json');
+ for(const pid of [-1,0,1.5,'not-a-pid',null,2147483648]){
+   const original=JSON.stringify({pid,executable:'original-cli',instanceId:'original-instance'});
+   fs.writeFileSync(file,original);
+   await assert.rejects(startCli({executable:'unavailable-cli',workspace:dir},dir),{code:'OPENDESK_NATIVE_PERMISSION'});
+   assert.equal(fs.readFileSync(file,'utf8'),original);
+ }
+ assert.equal(fs.existsSync(path.join(dir,'native-service.log')),false);
 });

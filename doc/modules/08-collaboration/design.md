@@ -1,5 +1,9 @@
 # M08 主 Agent、子 Agent 与协作通道设计
 
+OpenDesk 原生工具卡片候选通过既有授权 descriptor 的 loopback Broker 仅读 Agent、原委派和 task_result；不新增权限或接管会话，复用相同原调用方归属。不冒充独立侧栏。[设计](../../iterations/I08/opendesk-native-workbench-20261224.md)。
+
+DSH 工作台候选通过原生 owner RPC 和现有 MCP `list_agents` / `list_delegations` / `task_result` 显示原授权记录，原身份、原委派及游标保持，只读，不新增协作协议或授权；[设计与验收](../../iterations/I08/dsh-native-workbench-20261224.md)。
+
 最小交接可以由原调用方通过 `result-note` 保存获准的结果正文及有界事件。是否取用笔记、选哪段和委派给哪个获准目标均由调用方决定，继续使用原 `delegate` 授权和稳定请求 ID。报告文件路径本身不表示其他 Agent 已能读取。[用法与验收](../../iterations/I08/current-scope-audit.md#可选-markdown-结果笔记)
 
 M08：当前Windows Codex主对话以代码模式消费真实MCP结果，原WSL Codex同Session正文/续聊与在途恢复已实测；未伪造父模型Task，也未验证桌面原生工具目录安装。已撤权上下文的原生完成由管理员观察，不恢复调用权；不据此扩大递归委派或业务验收。[本轮真实证据与限制](../../iterations/I08/interconnect-development.md#17-原生登录恢复后的真实调用与模型退役门禁)。

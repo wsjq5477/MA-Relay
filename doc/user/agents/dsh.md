@@ -1,5 +1,9 @@
 # DSH
 
+**RC5 发现候选**：官方 Windows 0.3.0-rc.5 DeepSeek Harness 采用新包布局，与旧 DSH NEXT 区分。候选支持官方 CLI 与独立 DSH ACP 发现，以及实际 Windows CLI 版本和 ACP 初始化核对；仍需在公开新版扫描/接入后才能视作节点已接入。[发现证据](../../iterations/I08/dsh-rc5-discovery-20261225.md)。
+
+**可选 RC5 协作工作台候选**：通过原生侧栏读取当前 DSH 已授权 Agent 与任务、实时事件和结果，不需要斜杠命令，不替代原生对话指挥入口。云端 Web host 受控通过，Windows Desktop 待实测。[说明与验证状态](../../iterations/I08/dsh-native-workbench-20261224.md)。
+
 DeepSeek Harness（DSH）支持 DSH NEXT、ACP、CLI、Windows Desktop 和 Linux / WSL Web。Windows 上已安装 DSH NEXT 时，可直接从 Bridge 接入。使用 Desktop 或 Web 服务时，配置对应机器上已运行的服务。
 
 ## 五个入口的区别

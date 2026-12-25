@@ -414,3 +414,10 @@
 .mcp-recovery-plan p { margin: 0; }
 .mcp-recovery-plan ol { margin: 6px 0 0; padding-inline-start: 1.5rem; }
 .mcp-recovery-plan li + li { margin-block-start: 5px; }
+
+.mcp-workbench-guide {
+  border: 1px solid var(--border); border-radius: 10px; padding: 13px 15px; margin: 14px 0;
+}
+.mcp-workbench-guide h3 { font-size: 13px; margin: 0 0 7px; font-weight: 600; }
+.mcp-workbench-guide p { font-size: 12px; color: var(--secondary); line-height: 1.65; margin: 7px 0 0; overflow-wrap: anywhere; }
+.mcp-workbench-guide .mcp-config-path { margin-top: 8px; padding: 10px 0 0; }

@@ -106,6 +106,55 @@ test('context preparation receipts and restart restore original IDs without crea
   await assert.rejects(f.controller.call('callers.openContext',{...params,principalId:'different'}),{code:'TEAM_OPERATION_CONFLICT'});
 });
 
+test('administrative export reuses the selected original context, respects revision and never creates new task or authorization',async t=>{
+  const f=await setup(t);
+  const principalId=f.caller.principalId,contextId=f.opened.contextId;
+  const before=f.controller.state(),originalToken=f.descriptor(f.opened).token;
+  const receipts=()=>f.registry.store.db.prepare('SELECT COUNT(*) n FROM receipts').get().n;
+  const receiptCount=receipts();
+  const params={principalId,contextId,expectedRevision:1};
+  const unauthorized=await f.http(f.descriptor(f.opened),'callers.exportContext',params);
+  assert.equal(unauthorized.error.code,'CALLER_POLICY_USER_ONLY');assert.equal(unauthorized.result,undefined);
+  const exported=await f.controller.call('callers.exportContext',params);
+  assert.equal(exported.contextId,contextId);assert.equal(exported.principalId,principalId);assert.equal(exported.revision,1);
+  assert.deepEqual(exported.configuration,f.opened.configuration);assert.equal(exported.configurationState,'prepared');
+  assert.equal(exported.credentialId,undefined);assert.equal(JSON.stringify(exported).includes(originalToken),false);
+  assert.deepEqual(f.controller.state(),before);assert.equal(f.state.executions,0);assert.equal(receipts(),receiptCount);
+  assert.equal(f.descriptor(exported).token,originalToken);
+  await f.restart();
+  const reopened=await f.controller.call('callers.exportContext',params);
+  assert.deepEqual(reopened.configuration,exported.configuration);assert.equal(f.descriptor(reopened).token,originalToken);
+  const otherIdentity=await f.admin('create',{agentId:(await f.register(f.outsider)).agentId,allowedAgentIds:[],operations:[]});
+  await assert.rejects(f.controller.call('callers.exportContext',{...params,principalId:otherIdentity.principalId}),{code:'CALLER_CONTEXT'});
+  await assert.rejects(f.controller.call('callers.exportContext',{...params,operationId:'unexpected'}),{code:'CALLER_INPUT'});
+  await assert.rejects(f.controller.call('callers.exportContext',{...params,expectedRevision:0}),{code:'CALLER_INPUT'});
+  const rotated=await f.admin('rotateCredential',{contextId,expectedRevision:1});
+  await assert.rejects(f.controller.call('callers.exportContext',params),{code:'CALLER_REVISION'});
+  const latest=await f.controller.call('callers.exportContext',{...params,expectedRevision:2});
+  assert.deepEqual(latest.configuration,rotated.configuration);
+  assert.notEqual(f.descriptor(latest).token,originalToken);
+  await f.admin('closeContext',{contextId,expectedRevision:2});
+  await assert.rejects(f.controller.call('callers.exportContext',{...params,expectedRevision:3}),{code:'CALLER_REVOKED'});
+  assert.equal(f.state.executions,0);
+});
+
+test('administrative export fails closed if the original context is revoked during preparation',async t=>{
+  const f=await setup(t),contextId=f.opened.contextId,principalId=f.caller.principalId;
+  const configure=f.controller.broker.configure.bind(f.controller.broker);
+  let entered,release;
+  const waiting=new Promise(r=>{entered=r;}),gate=new Promise(r=>{release=r;});
+  f.controller.broker.configure=async(...args)=>{entered();await gate;return configure(...args);};
+  const pending=f.controller.call('callers.exportContext',{contextId,principalId,expectedRevision:1});
+  await waiting;
+  await f.admin('closeContext',{contextId,expectedRevision:1});
+  release();
+  await assert.rejects(pending,{code:'CALLER_REVOKED'});
+  assert.equal(f.state.executions,0);
+  const after=f.controller.state();
+  assert.equal(after.contexts.length,1);assert.equal(after.credentials.length,1);
+  assert.equal(after.contexts[0].enabled,false);assert.equal(after.credentials[0].enabled,false);
+});
+
 test('a forged context in the HTTP body cannot borrow another authenticated context task',async t=>{
   const f=await setup(t),other=await f.admin('openContext',{principalId:f.caller.principalId});
   const task=await f.tool('delegate',{agentId:f.target.agentId,requestId:'original',message:'Compile'});

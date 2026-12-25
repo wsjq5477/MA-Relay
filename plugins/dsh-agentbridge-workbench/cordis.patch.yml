@@ -1,0 +1,5 @@
+- insert:
+    - id: agentbridge-workbench
+      name: dsh-agentbridge-workbench
+      config:
+        serverName: agentbridge

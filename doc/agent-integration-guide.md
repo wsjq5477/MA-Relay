@@ -1,5 +1,7 @@
 # Agent 接入方式、选型与快速接入
 
+**统一 Agents 页面（未发布候选）**：打开 Agents 时原协调器自动发现本机受支持的原生工具；登记接入开关与底层扫描、检查、确认断开、SSH 接入、维护和恢复一致。点击本机「添加 Agent」可查看类型及未发现提示，自定义仅限现有 Hermes/Pi/ACP v1 stdio，远端机器在同页选添加远端机器。主从授权、独立 MCP 身份、执行审计移至原关系与审计页。正式公开版本仍使用以下旧入口名称；没有收到新版发布前不推定新 UI 已可用。
+
 安装 DSH NEXT 后，在 Bridge 的「接入配置」中直接点「接入」。DSH NEXT 沿用原生数据目录，headless 模型认证取决于原生 Profile。可选的「AgentBridge 连接」插件从 DSH 左侧栏显示已获准目标及状态。 [DSH NEXT 交付](iterations/I08/alpha76-dsh-release.md)
 
 仅作上层调用方、无需Bridge驱动其Runtime时，可登记 kind=mcp 主体，由用户明确目标/操作授权并发放CallerContext配置。该mode=caller入口不要求安装工具节点；同一明确上下文可跨回合与凭据轮换访问原任务，不自动迁移旧native-parent/connectionId。使用方法及边界见[调用方契约](iterations/I08/interconnect-caller-contract.md)。

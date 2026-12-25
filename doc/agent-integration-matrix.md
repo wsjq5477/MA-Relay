@@ -1,5 +1,11 @@
 # Agent 接入现状与后续目标
 
+**愿景01 未发布候选（界面）**：统一 Agents 接入页显示自动发现/手动类型目录、名称、实际版本、连接及登记开关、远端机器分组等。V1 实际端到端验收优先 DSH/OpenDesk 当主、Codex/OpenCode 当从；其他已有适配不删除，不提前改变执行/调用方向、协议与版本选择。下方原接入矩阵状态保持，不将受控 UI 测试当作真实 Agent 验收。[候选与边界](iterations/I08/vision01-unified-agents-20261225.md)。
+
+**开发候选（尚未发布）**：OpenDesk 0.4.3 原生只读工具卡片/命令已完成 CLI 实装与受控读验证；0.3.9 SDK manifest 通过，真实 Desktop 展示与跨机闭环待。现行公开表不改为已准出。[证据](iterations/I08/opendesk-native-workbench-20261224.md)。
+
+**开发候选（尚未发布）**：DSH RC5 原生只读协作工作台，云端真实宿主 + 受控 MCP 通过；Desktop 与真实跨机闭环未验。现行公开接入表不因此改成已准出。[证据](iterations/I08/dsh-native-workbench-20261224.md)。
+
 ## 当前源码接入总览
 
 AgentBridge 当前适配 **8 种产品、13 个专用入口**，包含 12 个原生入口和 ChatGPT Web。其他 ACP Agent 可[按命令注册](user/agents/index.md#连接其他-acp-agent)。查看[逐入口接入表](#2-每个-agent-已接入的方式)可比较 CLI、API、MCP、ACP、插件和 SDK。用户站的接入表从本页生成，并与源码注册表核对。实际启动命令、续聊、回合中插话、检查点回退和上下文压缩见[启动与会话控制](user/agents/index.md#启动与会话控制)。

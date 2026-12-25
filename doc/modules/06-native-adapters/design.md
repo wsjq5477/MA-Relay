@@ -1,5 +1,7 @@
 # M06 原生 Agent 适配器设计
 
+官方 DSH RC5 包布局与旧 NEXT 分开验证，发现普通 CLI 和独立 ACP；Desktop API 未配置时明确阻塞。包元数据不得覆盖已观察版本探测失败。[设计](../../iterations/I08/dsh-rc5-discovery-20261225.md)。
+
 通用 ACP 仅在 Hermes 握手及原 prompt 明确给出已确认失败标记时报告 `HERMES_ACP_TURN_FAILED`。原生诊断细节留在 Hermes 日志，桌面返回模型与原生日志排查提示。[Windows 验收](../../iterations/I08/windows-second-acp-acceptance.md)
 
 M06-F01：DSH ACP 与 headless 各有独立协议和节点。ACP worker 启动包内 `--profile acp`，声明基本客户端能力并按握手协商原 Session 恢复。模型与凭据由原生 Profile 读取。Bridge 已有原任务工具权限回复，MCP 注入暂未开放。[DSH ACP](../../iterations/I08/dsh-acp.md)

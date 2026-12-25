@@ -110,3 +110,29 @@
 .team-dependency-path ul { margin: 4px 0 0; padding-inline-start: 1.5rem; }
 .team-dependency-path li + li { margin-block-start: 4px; }
 .team-dependency-path .text-btn { max-inline-size: 100%; min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+
+.independent-caller .independent-caller-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:14px 0}.independent-caller-steps span{background:var(--subtle);border:1px solid var(--border);border-radius:9px;padding:11px 12px;color:var(--secondary);font-size:13px;display:flex;align-items:center;gap:8px}.independent-caller-steps b{display:inline-grid;place-items:center;min-width:24px;height:24px;background:var(--orange-soft);border-radius:50%;color:var(--text)}.independent-caller>h3{border-top:1px solid var(--border);padding-top:16px;margin-top:22px}.independent-caller fieldset label:has(input[type=checkbox]){display:flex!important;flex-direction:row;align-items:center;gap:8px}.independent-caller pre{max-width:100%;overflow-wrap:anywhere}.independent-caller .team-card{padding:16px}.independent-caller input[type=checkbox]{accent-color:var(--orange)}
+
+/* Independent callers: compact local controls; never style other team forms. */
+.independent-caller > h2{margin-bottom:8px}
+.independent-caller > p{margin:6px 0}
+.independent-caller .independent-caller-steps{margin:10px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.independent-caller .independent-caller-steps span{padding:7px 10px}
+.independent-caller-register-grid,.independent-caller-owner-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;margin:12px 0;align-items:start}
+.independent-caller .independent-caller-register-grid .team-card,.independent-caller .independent-caller-owner-grid .team-card{margin:0;padding:14px;min-width:0}
+.independent-caller-register h3{margin:0 0 6px}
+.independent-caller-register p,.independent-caller-owner-grid p{margin:5px 0;line-height:1.5}
+.independent-caller-register .team-actions{gap:6px;margin:8px 0}
+.independent-caller-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end}
+.independent-caller .independent-caller-form label{font-size:13px;gap:4px;margin:0;min-width:0}
+.independent-caller .independent-caller-form input,.independent-caller .independent-caller-form select{box-sizing:border-box;min-height:36px;padding:7px 9px;text-overflow:ellipsis}
+.independent-caller-form .caller-span,.independent-caller-form > button{grid-column:1/-1}
+.independent-caller-form > button{justify-self:start;max-width:100%;white-space:normal}
+.independent-caller-pending{background:var(--subtle);border-radius:7px;padding:8px 10px}
+.independent-caller-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:4px 10px}
+.independent-caller .independent-caller-options label{margin:4px 0;min-width:0;overflow-wrap:anywhere}
+.independent-caller-owner-grid h4{margin:0 0 8px;overflow-wrap:anywhere}
+.independent-caller-owner-grid ul{padding-left:18px;margin:6px 0}
+.independent-caller-owner-grid .btn{max-width:100%;white-space:normal;margin:3px 0}
+.independent-caller-owner-grid code{overflow-wrap:anywhere}
+@media(max-width:660px){.independent-caller-form{grid-template-columns:minmax(0,1fr)}}

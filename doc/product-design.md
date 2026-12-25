@@ -1,5 +1,21 @@
 # AgentBridge 整体功能设计
 
+未发布愿景02候选：协作页采用主Agent → AgentBridge → 原Session三列路由，原事件正/反向动画，全部保存关系（预授权未连接明确标记）、下方原任务详情。首次支持DSH/OpenDesk→Codex/OpenCode，原门禁及审计不变，旧状态不伪作成功。实际Windows受控验证十独立目标并发；同一节点仍遵从busy保护。[设计与验证](iterations/I08/vision02-collaboration-routing-20261225.md)。
+
+未发布精致桌面候选：默认 Agents，顶部仅 Agents/协作，去除常驻侧栏。52px紧凑 Agent 行、真实状态/版本、单开关与上下文操作；原任务台、审计、小队与高级能力移入相关操作或设置，仍完整保留。[设计与受控实拍](iterations/I08/vision01-polished-shell-20261225.md)。
+
+未发布愿景01候选：合并 Agent 网络与接入配置为单一 Agents 页，自动发现本机、按机器紧凑展示原版本/健康/登记开关、同页手动类型并添加远端机器。首次委派引导、原授权关系与按Agent审计筛选移到对应原页面；不改底层协议或门禁。[设计与实际受控验证](iterations/I08/vision01-unified-agents-20261225.md)。
+
+未发布桌面任务优先候选：默认工作台以真实原任务的进行中、待处理、已结束为首屏，按机器的 Agent 网络独立入口，连接、原关系授权、审计及设置下沉。任务来源只匹配原收据、原生节点和显式独立身份；原需求/结果和记录耗时保留，工具等待仅展示已核实类型，未知状态不推定成功，不新增模型、提交或授权协议。[设计与验证](iterations/I08/task-first-workbench-20261225.md)。
+
+DSH RC5 发现候选按实际官方包识别普通 DSH CLI 与独立 DSH ACP，不误作 legacy NEXT；已在 DESKTOP 官方真实包自动发现、版本、ACP 初始化验证。[证据](iterations/I08/dsh-rc5-discovery-20261225.md)。
+
+DSH/OpenDesk MCP 配置主面板新增协作工作台接入指引候选：复用有效原授权，OpenDesk 可直接复制现有独立导出文件路径，不显示私有凭据或假定已握手。[验证](iterations/I08/workbench-access-guide-20261225.md)。
+
+OpenDesk 0.3.9/0.4.3 原生候选：使用官方 Tool GUI 工具卡片与命令，只读显示获准 Agent、任务、原事件和结果。官方 SDK 未开放任意独立侧栏；原版 0.4.3 CLI 安装/读取受控数据通过，真实 Desktop 与跨机任务尚待。[证据](iterations/I08/opendesk-native-workbench-20261224.md)。
+
+DSH 原生可选协作工作台候选：侧栏显示获准 Agent、机器与实时原委派状态、等待和结果，不独立发任务。云端官方 RC5 宿主受控 MCP 验收通过，Windows 实机和真实跨机委派仍待。见[第一片](iterations/I08/dsh-native-workbench-20261224.md)。
+
 The alpha.77 candidate repairs previously owned Linux CodeAgent SSH reconnect/automatic upgrade while preserving manual disconnect and live-work protections. [Implementation and evidence](iterations/I08/ssh-auto-upgrade-20261223.md).
 
 执行审计优先展示原任务列表：时间与状态筛选同组，记录对比、收藏、定位码和 CSV 导出归入同一工具栏，导出选项默认收起。

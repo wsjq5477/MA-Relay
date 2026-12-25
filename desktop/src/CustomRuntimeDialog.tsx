@@ -41,7 +41,7 @@ export default function CustomRuntimeDialog({ machine, onClose, onCreated }: {
   return <div className="modal-overlay">
     <form className="modal custom-runtime-dialog" role="dialog" aria-modal="true" aria-labelledby="custom-runtime-title" onSubmit={submit}>
       <div className="modal-head">
-        <h2 id="custom-runtime-title">新建自定义运行时</h2>
+        <h2 id="custom-runtime-title">手动添加 Agent</h2>
         <button type="button" className="icon-btn" aria-label="关闭" disabled={busy} onClick={onClose}><X size={18} /></button>
       </div>
       <div className="modal-body">
@@ -53,7 +53,7 @@ export default function CustomRuntimeDialog({ machine, onClose, onCreated }: {
               <AgentIcon adapter={kind} size={24} /><span>{toolLabel(kind)}</span>
             </button>)}
           </div>
-          <p className="runtime-help">请选择命令实际兼容的协议。</p>
+          <p className="runtime-help">仅支持现有 Hermes、Pi 或 ACP v1 stdio 协议；请选择命令实际兼容的类型。</p>
         </> : <>
           <div className="runtime-selected"><AgentIcon adapter={adapter} size={24} /><span>{toolLabel(adapter)}</span></div>
           <label>显示名称<input value={name} onChange={event => setName(event.target.value)} required maxLength={80} autoFocus /></label>

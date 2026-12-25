@@ -1,0 +1,17 @@
+# OpenDesk 原生执行权限启动契约修正（2026-12-25）
+## 原版事实
+- 官方固定 npm 0.3.9（SHA256 a84f73ac8793a8dc05beb7121c4fd08825850cf90865b1878c30ad837693e19a）与 0.4.3（SHA256 d26ca1dccbd5f9b6540105871d9c86d7060ef24fef7c733af7205b4505e4095d），实际未修改原版 serve --help 均声明 --use-config-permissions：使用 setting.json 中的权限规则，缺失/无效则回退当前 Mode。
+- 两版原包 PermissionRuntime 实现均明确：未传 flag 时不包装原 agent 权限（即配置 permission 不作用于兼容 API 的新 task）；传 flag 时有效原配置生效，缺失走正常原 Mode；无效配置记录固定警告 “configured permissions are invalid; falling back to mode permissions”。两版普通 Agent 默认 standard，原包描述为正常工作区内读写、工作区外询问，并非 unlimited。本变更不把 Standard 称为沙箱，也不假设原生权限可覆盖第三方运行时全部行为。
+- 已实测官方 0.3.9 serve 原普通 Session API 在 AgentBridge MCP connected 后成功，但当前生产 NativeCliHost 对 params.mcp 明确拒绝 ADAPTER_UNSUPPORTED，job.json 无经授权的必要 MCP context/descriptor/目标标识。故不加入无条件 /mcp readiness 检查，不读取用户其他原生 MCP 配置，不把不需要 MCP 的直接任务阻塞在无关服务上。独立主 Agent 的独立 caller/context 与此 Worker 普通被委派任务两个场景保留区别。
+## 最小生产修复
+1. 新建原 CLI 服务之前，检查公开 serve --help 精确支持 --mode、--hostname、--port、--use-config-permissions；--version 必须是已核验 0.3.9 或 0.4.3。正式启动只添加原生 --use-config-permissions，不设置 --allow-everything、不覆盖用户 Mode/权限/模型。服务器健康接口报告版本必须与已核验 CLI 版本一致。未知版本仅凭帮助不能证明缺失权限的 Standard 回退，明确 OPENDESK_NATIVE_PERMISSION 准备失败、零派发；未来版本需重新原版验收（若未来能取得有效原权限实施证据可另行兼容）。
+2. 自己启动的原 service.json 保存 nativeVersion 和 permissionPolicy=native-config-requested-v1。此标志证明已请求原生配置权限启动选项，不冒充有效自定义规则或安全沙箱的证明。只复用同原身份且上述版本核对通过的服务。对于尚在运行的旧服务（缺标志/未知版本），不杀旧进程、改写其配置、新建替代服务或向其发新消息。原历史、已发原任务和只读恢复逻辑不变。用户可以在正常原生/Bridge 生命周期结束原服务后从新版入口启动新任务；旧原生 session 不以新服务身份偷换。若原服务仍存在但无法核对、原 CLI 路径变化或进程探测 EPERM（可能仍存续），也不启动替代服务；需用户正常停止/重新连接旧服务，不自动重建。
+3. 原有权限无效的官方固定警告必须失败；检查本 Worker 自己启动的 native-service.log，仅检索该固定字符串（跨读块，不返回或保存日志内容），未核对/过大日志亦准备失败，避免将明确 invalid fallback 冒充成功应用。启动并健康、复用前、实际写 attempted.json 前再次检查。若无效历史警告仍留在同一原服务日志，则保守阻塞后续新提交；用户需修复原配置并正常重新启动原服务，不能清日志伪造核对成功。缺失权限配置而无官方无效警告，已核验两版允许官方正常原 Mode。如已经写 attempted.json，则保留原请求 unknown/原占用，绝不因权限后变或传输错误重发。
+4. 原 OpenDesk Desktop 网关路径不变。没有修改原生 setting.json 或重绑任何用户会话，也没有新增生产授权。
+## 实测
+- 云端 desktop/tests/opendesk.test.cjs，19/19 PASS（15.38s）。原 native session/同一实例续聊、丢 ACK/unknown、读式恢复不重复、取消一次等既有回归保持；缺 marker 原活服务/原活服务路径变化/未知版本/缺 flag 旧 CLI/invalid 原警告均 fail closed、无 POST/session/message 或实际 native spawn，原记录未改，无原日志内容泄露。普通 fixture 没有 /mcp endpoint 仍正常完成，证明未引入无关 readiness gate。
+- 云端 plugins/opendesk-agentbridge-workbench/test/native-worker-permission.test.mjs：0.3.9 与 0.4.3 官方原版各 1/1 PASS（88.13s、65.66s）。每版三个全新隔离空 profile：缺 permission 原默认启动、有效 '{"*":"deny"}' 请求原权限启动；实际 marker 与 nativeVersion 对齐、认证只读 /session 空列表、复用 exact 原 service instanceId/PID、本人测试进程正常关闭；显式 invalid native permission 实际产生官方固定 fallback 警告，生产 startCli 拒绝准备且不产生 service marker。测试无任何 Session 创建/消息/模型调用，故不宣称测试了单个工具 deny 的实际执行效果；源代码说明有效规则应用路径。两版均未观察到外部代理请求，拒绝代理绝不转发；无真实配置/凭据。
+- 日志 .workbench-test/opendesk-native-permission-worker-v3.log、.workbench-test/opendesk-worker-permission-real039.log、.workbench-test/opendesk-worker-permission-real043.log（仅合成 fixture/状态，不提交私有描述文件）。执行实际 test entry 时应以 env -i PATH=... OPENDESK_TEST_ENTRY=/absolute/installed/@bitclub.ai/opendesk-cli/opendesk NODE_PATH=<existing deps> node --test plugins/opendesk-agentbridge-workbench/test/native-worker-permission.test.mjs；未指定 entry 不算实际 native 通过。
+真实 Codex 原失败任务未重派，未操作 Windows/现运行生产服务。本次仅云端源码候选和原版隔离测试，未发布。
+
+根复核补充：原 service.json PID 格式错误（非正整数、超出Windows/Linux进程标识范围）或进程探测错误不是明确 ESRCH 时，不能推断原服务退出；直接原范围准备失败、保留原记录，不启动替代服务。新增恶化记录 fixture，完整 opendesk.test.cjs 20/20 PASS（15.96s），云端原版两版本空模型启动证据仍如上。

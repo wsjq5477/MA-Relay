@@ -1,5 +1,7 @@
 # M06 原生 Agent 适配器测试报告
 
+2026-12-25：RC5 Windows 原包自动发现、真实 CLI 版本与实际 ACP stdio initialize 通过；相关受控串行42/42。未发送真实模型 prompt、未发布。[证据](../../iterations/I08/dsh-rc5-discovery-20261225.md)。
+
 Windows DSH NEXT 2.0.24-next 原生模型通过 ACP 产生真实 PowerShell 权限询问。针对原工具上报的通用类型，worker 定向测试 11/11，覆盖完整命令和缺命令时只能拒绝。[本轮开发与验收](../../iterations/I08/windows-dsh-first-use-acceptance.md)
 
 2026-11-23，受控 ACP 选项、异会话、取消和断线用例通过。Windows DSH NEXT 2.0.24-next 已派发的实际请求保持 unknown，尚未观测真实权限弹窗。 [ACP 原操作与验收](../../iterations/I08/acp-permission-reply.md)

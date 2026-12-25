@@ -1,3 +1,4 @@
+import TaskWorkbench, { uniqueTaskRows, useIndependentCallerNames } from "./TaskWorkbench";
 import DelegationActivityBoard from "./DelegationActivityBoard";
 import MachinePins from "./MachinePins";
 import { matchesAuditBookmark, resolveAuditBookmark, type AuditBookmark } from "./AuditBookmarks";
@@ -17,7 +18,7 @@ import {
   ArrowRight,
   Check,
 } from "lucide-react";
-import { bridge, call, invoke, isVerificationConversation, isVerificationTask } from "./api";
+import { bridge, call, invoke, isVerificationConversation, isVerificationTask, isTerminal } from "./api";
 import { TaskDetail } from "./App";
 import DaemonDialog, {
   type BlockedOperationResult,
@@ -28,11 +29,17 @@ import CustomRuntimeDialog from "./CustomRuntimeDialog";
 import { useMachineManagement, type MachineAction } from "./machine-management";
 import AgentGraph from "./AgentGraph";
 import ConnectionPolicyPanel from "./ConnectionPolicyPanel";
+import CollaborationRoutingPage from "./CollaborationRoutingPage";
+import {exactRoutingDetail,routingTargetAdapter} from "./collaboration-routing";
+import IndependentCallerPanel from "./IndependentCallerPanel";
+import "./team.css";
 import RelationConflictPanel from './RelationConflictPanel';
 import AppShell, { type Page } from "./AppShell";
 import MachineInventory from "./MachineInventory";
 import { indexDelegationEvidence } from "./delegation-evidence";
 import AgentIcon from "./AgentIcon";
+import AgentCapabilityComparison from "./AgentCapabilityComparison";
+import { agentTools } from "./agent-tools";
 import { TasksPage, ConversationsPage, type ExecutionAuditStatus } from "./WorkspacePages";
 import {useGraphRecovery,mergeRecoveryRows,executionRecoveryReason,relationRecoveryReason,querySummaryText,type ManagementLane} from './management-recovery';
 import { useNodeManagement, type NodeAction } from "./node-management";
@@ -128,6 +135,7 @@ const nodeStatus = (n: AgentNode) =>
 type DetailSelection = {
   id: string; machineId?: string;
   teamIdentity?: { requestId: string; nodeId: string };
+  routingOriginal?: Task;
   locatorIdentity?: { nodeId: string; verification: boolean };
   auditBookmark?: AuditBookmark;
 };
@@ -260,6 +268,7 @@ export default function NetworkApp() {
   const executionLocked = busy || !!error || loading || graphExecutionLocked;
   const machineSearch = useRef<HTMLInputElement>(null);
   const [customRuntimeOpen, setCustomRuntimeOpen] = useState(false);
+  const [addAgentType, setAddAgentType] = useState<string>("all");
   const [addAgent, setAddAgent] = useState<Machine | null>(null),
     [nodeDialog, setNodeDialog] = useState<{
       node: AgentNode;
@@ -271,6 +280,8 @@ export default function NetworkApp() {
     machine?: Machine;
     editing?: boolean;
   } | null>(null);
+  useEffect(()=>setAddAgentType("all"),[addAgent?.machineId]);
+  const liveAddMachine = addAgent ? (data.machines ?? []).find(m=>m.machineId===addAgent.machineId && !m.removed) : undefined;
   const updating = useRef<Promise<void> | null>(null),
     lastSuccessAt = useRef<number | null>(null),
     nextAclRead = useRef(0),
@@ -306,6 +317,15 @@ export default function NetworkApp() {
       revision: 0,
     };
   const [policyOpen,setPolicyOpen]=useState(false);
+  const [callerOpen,setCallerOpen]=useState(false);
+  const [routingAdvanced,setRoutingAdvanced]=useState(false);
+  const [routingLeaderId,setRoutingLeaderId]=useState<string>();
+  const routingCallerArea=useRef<HTMLDivElement>(null);
+  const routingAdvancedArea=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(page!=="relations")setRoutingAdvanced(false);},[page]);
+  useEffect(()=>{if(callerOpen)routingCallerArea.current?.scrollIntoView({block:"start"});},[callerOpen]);
+  useEffect(()=>{if(routingAdvanced)routingAdvancedArea.current?.scrollIntoView({block:"start"});},[routingAdvanced]);
+  useEffect(()=>setCallerOpen(false),[page,data.directory]);
   const machineName = useCallback((id?: string) =>
     allMachines.find((m) => m.machineId === id)?.name || "原机器", [allMachines]);
   const nodeName = (id?: string) =>
@@ -374,6 +394,8 @@ export default function NetworkApp() {
         const meta=savedTask ?? (teamIdentity
           ? findTeamOriginalTask({taskId:id,...teamIdentity},snapshot.tasks,snapshot.nodes??[],snapshot.machines??[])
           : snapshot.tasks.find(t=>t.taskId===id&&t.machineId===source));
+        if(selection.routingOriginal&&(!meta||!exactRoutingDetail(selection.routingOriginal,reply)||!exactRoutingDetail(selection.routingOriginal,meta)||readGeneration!==syncFailureGeneration.current))
+          throw Object.assign(Error("原路由执行身份待核对。"),{code:"RECEIPT_MISMATCH"});
         if(teamIdentity&&(!meta||meta.machineId!==source||reply.requestId!==teamIdentity.requestId
           ||(reply.nodeId&&reply.nodeId!==teamIdentity.nodeId)))
           throw Object.assign(Error("原任务身份待核对。"),{code:"RECEIPT_MISMATCH"});
@@ -742,11 +764,11 @@ export default function NetworkApp() {
     setPage("conversations");
     await refresh();
   }
-  async function openTask(t: Task, fromTeam = false, auditBookmark?: AuditBookmark) {
+  async function openTask(t: Task, fromTeam = false, auditBookmark?: AuditBookmark, routing = false) {
     if (data.directory !== latestSnapshot.current.directory) return;
     if (fromTeam && (!t.nodeId || !t.machineId || !t.requestId)) return;
     taskSelection.current = { id: t.taskId, machineId: t.machineId, auditBookmark,
-      teamIdentity: fromTeam && t.nodeId ? { requestId: t.requestId, nodeId: t.nodeId } : undefined };
+      teamIdentity: fromTeam && t.nodeId ? { requestId: t.requestId, nodeId: t.nodeId } : undefined, routingOriginal: routing?t:undefined };
     setTaskRead({id:t.taskId,machineId:t.machineId,status:"loading"});
     setTask(t);
     await refresh();
@@ -827,7 +849,7 @@ export default function NetworkApp() {
       && delegationEvidence.hasOriginal(item))
     : undefined,
   [data.tasks, data.delegations, delegationEvidence]);
-  const successfulDelegation = page === "machines" ? firstSuccessfulDelegation : undefined;
+  const successfulDelegation = page === "relations" ? firstSuccessfulDelegation : undefined;
   const firstUse = successfulDelegation ? 3 : hasCompatibleRelation ? 2 : hasCompatiblePair ? 1 : 0;
   const firstUseConnectionHint = !connected.length
     ? "先接入至少两个 Agent：一个可调用 Bridge MCP，另一个可接收委派。可在机器列表添加，或扫描本机已安装的工具。"
@@ -849,6 +871,7 @@ export default function NetworkApp() {
     if (node.removed || node.supersededBy || owner[0]?.removed) return { reason: "原 Agent 仅保留历史记录。" } as const;
     return { machineId, nodeId } as const;
   }
+  const callerNames = useIndependentCallerNames(data, snapshotReady && !loading && !error);
   const taskAgent = task ? originalAgentLocation(task) : null;
   const taskAgentNode = task ? nodeFor(task) : undefined;
   const liveLocator = locatedAgent && page === "machines" && locatedAgent.directory === data.directory
@@ -937,6 +960,7 @@ export default function NetworkApp() {
       connectionError={privateDirectoryFailure}
       counts={{
         machines: machines.length,
+        home: uniqueTaskRows(data.tasks).filter(task=>!isTerminal(task)).length,
         board: running,
         conversations: data.conversations.filter(
           (c) => c.kind !== "verification",
@@ -992,6 +1016,12 @@ export default function NetworkApp() {
       </div>)}
       {managementSummary&&<div className="notice-banner" role="status">{managementSummary}</div>}
       {graphRecovery.error&&<div className="notice-banner" role="status">管理台账读取失败，原未知记录与保护保留；请稍后查询原操作。</div>}
+      {page === "home" && (
+        <TaskWorkbench data={data} callerNames={callerNames} ready={snapshotReady} current={snapshotReady && !loading && !error}
+          onOpen={task => { if (machineFilter !== "all") setMachineFilter("all"); void openTask(task); }}
+          onConnect={() => { setMachineFilter("all"); setPage("machines"); }}
+          onNetwork={() => { setMachineFilter("all"); setPage("machines"); }} onAudit={() => { setMachineFilter("all"); setPage("board"); }} />
+      )}
       {!snapshotReady && (page === "teams" || page === "board" || page === "conversations") && (
         <p className="notice-banner" role="status">
           {loading ? "正在读取后台数据" : "后台数据尚未读取"}
@@ -1019,66 +1049,11 @@ export default function NetworkApp() {
         ))}
       {page === "machines" && (
         <>
-          <div className="page-heading">
-            <div>
-              <h1>接入配置</h1>
-            </div>
-            <div className="page-heading-actions">
-              <button className="btn primary" disabled={!snapshotReady} onClick={() => setSshDialog({})}>
-                <Plus size={15} />
-                添加 Linux 机器
-              </button>
-            </div>
+          <div className="agents-intro">
+            <h1 className="sr-only">Agents</h1>
+            <p>打开接入开关，连接本机已安装的 Agent。原账号、模型和会话保留。</p>
+            <button className="agents-add-machine" disabled={!snapshotReady || !!error || loading || busy} onClick={() => setSshDialog({})}><Plus size={14}/>添加远端机器</button>
           </div>
-          {snapshotReady && (
-            <section className="access-guide" aria-labelledby="access-guide-title">
-              <div className="access-guide-main">
-                <h2 id="access-guide-title">首次委派</h2>
-                <ol>
-                  {["接入 Agent", "配置关系", "从原生会话委派"].map((step, index) => (
-                    <li key={step} aria-current={index === firstUse ? "step" : undefined}>
-                      <span className="access-step-mark" aria-hidden="true">
-                        {index < firstUse ? <Check size={12} /> : index + 1}
-                      </span>
-                      {step}
-                      {index < firstUse && <span className="sr-only">，已完成</span>}
-                    </li>
-                  ))}
-                </ol>
-                <p>{[
-                  firstUseConnectionHint,
-                  "为能调用 Bridge MCP 的主 Agent 与能接收委派的子 Agent 保存授权，再检查主 Agent 的 MCP 加载。",
-                  "在主 Agent 的原生会话中发起一次只读连通测试，再到执行审计查看原任务。",
-                  "已记录一条成功的委派。",
-                ][firstUse]}</p>
-                {firstUse === 2 && <FirstDelegationExample />}
-              </div>
-              {firstUse === 1 && <button className="btn small" onClick={() => setPage("relations")}>
-                设置授权 <ArrowRight size={14} />
-              </button>}
-              {firstUse === 2 && <button className="btn small" onClick={() => setPage("board")}>
-                查看执行审计 <ArrowRight size={14} />
-              </button>}
-              {successfulDelegation && <button className="btn small" onClick={() => {
-                setPage("board");
-                void openTask(successfulDelegation);
-              }}>查看原任务 <ArrowRight size={14} /></button>}
-            </section>
-          )}
-          {snapshotReady && (
-            <DelegationPreflight
-              key={JSON.stringify([data.directory, machineFilter])}
-              nodes={nodes}
-              allNodes={allNodes}
-              machines={allMachines}
-              machineFilter={machineFilter}
-              relations={data.relations}
-              readState={error || loading ? "stale"
-                : graphExecutionLocked || relationReason ? "authorization-unresolved" : "current"}
-              blocked={node => node.busy || !!executionReason(node.machineId, node.nodeId)
-                || !!managementReason(node.machineId, node.nodeId)}
-            />
-          )}
           {!snapshotReady ? (
             <div className="ui-empty" role="status">
               <Monitor size={24} aria-hidden="true" />
@@ -1086,9 +1061,31 @@ export default function NetworkApp() {
             </div>
           ) : (
             <>
-              <div className="workspace-toolbar inventory-toolbar">
-                {filters}
-                <label className="ui-search">
+                <MachineInventory
+                  directory={data.directory}
+                  openSettings={() => showSettings('recovery')}
+                  configure={configureAgent}
+                  locatedAgent={liveLocator}
+                  onClearLocate={() => { setLocatedAgent(null); machineSearch.current?.focus(); }}
+                  machines={machines}
+                  nodes={nodes}
+                  relation={relationship}
+                  filter={machineFilter}
+                  machineScopeUnavailable={machineScopeUnavailable}
+                  query={machineQuery}
+                  stale={!!error || loading}
+                  executionLocked={executionLocked}
+                  busy={busy}
+                  metadataBusy={managementLocked}
+                  managementReason={managementReason}
+                  executionReason={executionReason}
+                  managementSupported={!!data.nodeManagement}
+                  machineManagementSupported={!!data.machineManagement}
+                  daemonManagementSupported={!!data.daemonManagement}
+                  blocked={blocked}
+                  configurationOnly
+                  compact
+                  compactSearch={<label className="ui-search">
                   <Search size={15} />
                   <input
                     ref={machineSearch}
@@ -1116,38 +1113,11 @@ export default function NetworkApp() {
                       <X size={14} />
                     </button>
                   )}
-                </label>
-              </div>
-                <MachineInventory
-                  directory={data.directory}
-                  openSettings={() => showSettings('recovery')}
-                  configure={configureAgent}
-                  locatedAgent={liveLocator}
-                  onClearLocate={() => { setLocatedAgent(null); machineSearch.current?.focus(); }}
-                  openAgentAudit={(node, name) => {
-                    setAgentAudit({ directory: data.directory, machineId: node.machineId, nodeId: node.nodeId, label: name + " / " + node.name });
-                    setPage("board");
-                  }}
-                  machines={machines}
-                  nodes={nodes}
-                  relation={relationship}
-                  filter={machineFilter}
-                  machineScopeUnavailable={machineScopeUnavailable}
-                  query={machineQuery}
-                  stale={error?.lastSuccessAt != null}
-                  executionLocked={executionLocked}
-                  busy={busy}
-                  metadataBusy={managementLocked}
-                  managementReason={managementReason}
-                  executionReason={executionReason}
-                  managementSupported={!!data.nodeManagement}
-                  machineManagementSupported={!!data.machineManagement}
-                  daemonManagementSupported={!!data.daemonManagement}
-                  blocked={blocked}
-                  configurationOnly
-                  attach={(id) => {
-                    const n = nodes.find((n) => n.nodeId === id);
-                    if (n) void management.run(n.nodeId, n.machineId, "attach");
+                </label>}
+                  compactMachineFilters={filters}
+                  attach={(id, machineId) => {
+                    const matching = nodes.filter(n => n.nodeId === id && n.machineId === machineId);
+                    if (matching.length === 1) void management.run(id, machineId!, "attach");
                   }}
                   nodeAction={nodeAction}
                   addAgent={setAddAgent}
@@ -1159,22 +1129,67 @@ export default function NetworkApp() {
       )}
       {page === "relations" && (
         <>
-          <div className="page-heading">
-            <h1>关系与授权</h1>
-            <div className="page-heading-actions">
-              <button className="btn primary" disabled={!snapshotReady || !data.directory} onClick={() => setPolicyOpen(true)}>
-                <ShieldCheck size={15} />连接策略与确认
-              </button>
-            </div>
-          </div>
-          {snapshotReady ? <div className="machine-filterbar">{filters}</div> : (
-            <div className="ui-empty" role="status">
-              {loading ? "正在读取关系与授权" : "关系与授权尚未读取"}
-            </div>
+          <CollaborationRoutingPage key={data.directory||"routing-pending"} data={data} ready={snapshotReady} current={!error&&!loading&&snapshotReady}
+            authorizationLocked={!!relationReason||graphExecutionLocked||busy}
+            onOpen={t=>void openTask(t,true,undefined,true)} onAudit={()=>setPage("board")}
+            onNativeAuthorization={m=>{setRoutingLeaderId(m?.node?.nodeId);setPolicyOpen(true);}}
+            onIndependentAuthorization={()=>setCallerOpen(v=>!v)} onAdvanced={()=>setRoutingAdvanced(v=>!v)}/>
+          {callerOpen&&data.directory&&<div ref={routingCallerArea} className="routing-advanced-wrap"><div className="routing-panel-head"><h2>独立主身份 · 原授权</h2><button className="routing-btn" onClick={()=>setCallerOpen(false)}>关闭</button></div>
+            <div className="team-workspace"><IndependentCallerPanel key={data.directory} directory={data.directory} routingMode online={!error&&!loading} nativeNodes={nodes.filter(n=>n.connected&&n.online&&canReceiveDelegation(n)&&routingTargetAdapter(n.adapter)).map(n=>({nodeId:n.nodeId,name:n.name,machineId:n.machineId,machineName:machineName(n.machineId),adapter:n.adapter}))}/></div></div>}
+          {routingAdvanced&&<div className="routing-advanced-wrap" ref={routingAdvancedArea}><div className="routing-panel-head"><h2>高级 · 原关系与操作核对</h2><button className="routing-btn" onClick={()=>setRoutingAdvanced(false)}>收起高级</button></div></div>}
+          {snapshotReady && routingAdvanced && !callerOpen && (
+            <section className="access-guide" aria-labelledby="access-guide-title">
+              <div className="access-guide-main">
+                <h2 id="access-guide-title">首次委派</h2>
+                <ol>
+                  {["发现并接入", "连接与授权", "验证原任务"].map((step, index) => (
+                    <li key={step} aria-current={index === firstUse ? "step" : undefined}>
+                      <span className="access-step-mark" aria-hidden="true">
+                        {index < firstUse ? <Check size={12} /> : index + 1}
+                      </span>
+                      {step}
+                      {index < firstUse && <span className="sr-only">，已完成</span>}
+                    </li>
+                  ))}
+                </ol>
+                <p>{[
+                  firstUseConnectionHint,
+                  "为能调用 Bridge MCP 的主 Agent 与能接收委派的子 Agent 保存授权，再检查主 Agent 的 MCP 加载。",
+                  "在主 Agent 的原生会话中发起一次只读连通测试，再到执行审计查看原任务。",
+                  "已记录一条成功的委派。",
+                ][firstUse]}</p>
+                {firstUse === 2 && <FirstDelegationExample />}
+              </div>
+              <button className="btn small" disabled={!snapshotReady || !data.directory} onClick={() => setCallerOpen(true)}>接入独立主 Agent <ArrowRight size={14} /></button>
+              {firstUse === 1 && <button className="btn small" onClick={() => setPolicyOpen(true)}>
+                设置授权 <ArrowRight size={14} />
+              </button>}
+              {firstUse === 2 && <button className="btn small" onClick={() => setPage("board")}>
+                查看执行审计 <ArrowRight size={14} />
+              </button>}
+              {successfulDelegation && <button className="btn small" onClick={() => {
+                setPage("board");
+                void openTask(successfulDelegation);
+              }}>查看原任务 <ArrowRight size={14} /></button>}
+            </section>
+          )}
+          {snapshotReady && routingAdvanced && !callerOpen && (
+            <DelegationPreflight
+              key={JSON.stringify([data.directory, machineFilter])}
+              nodes={nodes}
+              allNodes={allNodes}
+              machines={allMachines}
+              machineFilter={machineFilter}
+              relations={data.relations}
+              readState={error || loading ? "stale"
+                : graphExecutionLocked || relationReason ? "authorization-unresolved" : "current"}
+              blocked={node => node.busy || !!executionReason(node.machineId, node.nodeId)
+                || !!managementReason(node.machineId, node.nodeId)}
+            />
           )}
         </>
       )}
-      {policyOpen&&data.directory&&<ConnectionPolicyPanel directory={data.directory} nodes={nodes} machineName={machineName} online={!error&&!loading} onClose={()=>setPolicyOpen(false)}/>}
+      {policyOpen&&data.directory&&<ConnectionPolicyPanel directory={data.directory} nodes={nodes} machineName={machineName} online={!error&&!loading} routingMode={page==="relations"&&!routingAdvanced} preferredLeaderId={routingLeaderId} onClose={()=>setPolicyOpen(false)}/>}
       {data.directory && (
         <AgentGraph
           key={data.directory}
@@ -1184,7 +1199,7 @@ export default function NetworkApp() {
           relation={relationship}
           relationReason={relationReason}
           onExecutionLockChange={setGraphExecutionLocked}
-          hidden={page !== "relations"}
+          hidden={page !== "relations" || !routingAdvanced || callerOpen}
           filter={machineFilter}
           online={!error && !loading}
           busy={busy}
@@ -1206,11 +1221,11 @@ export default function NetworkApp() {
           configure={configureAgent}
         />
       )}
-      {snapshotReady && page === "relations" && !!data.delegations?.length && data.directory && (
+      {snapshotReady && page === "relations" && routingAdvanced && !!data.delegations?.length && data.directory && (
         <DelegationActivityBoard key={"delegation-activity:" + data.directory} data={data} evidence={delegationEvidence}
           current={!error && !loading} onOpen={openBookmarkedTask} />
       )}
-      {snapshotReady && page === "relations" && !!data.delegations?.length && (
+      {snapshotReady && page === "relations" && routingAdvanced && !!data.delegations?.length && (
         <DelegationHistory key={"delegation-history:" + data.directory} delegations={data.delegations} evidence={delegationEvidence}
           nodeName={nodeName} stale={!!error}
           open={(original) => { setPage("board"); void openTask(original); }} />
@@ -1218,7 +1233,14 @@ export default function NetworkApp() {
       {snapshotReady && page === "board" && (
         <TasksPage
           auditHeadingRef={taskAuditHeading}
-          scope={<>{filters}{agentScope && <div className="audit-agent-scope">
+          scope={<>{filters}<label className="inventory-adapter-filter">执行 Agent
+            <select aria-label="执行 Agent" value={agentScope ? JSON.stringify([agentScope.machineId,agentScope.nodeId]) : ""} onChange={event=>{
+              const node=nodes.find(n=>JSON.stringify([n.machineId,n.nodeId])===event.target.value);
+              if(node && nodes.filter(n=>n.machineId===node.machineId&&n.nodeId===node.nodeId).length===1)
+                setAgentAudit({directory:data.directory,machineId:node.machineId,nodeId:node.nodeId,label:machineName(node.machineId)+" / "+node.name});
+              else setAgentAudit(null);
+            }}><option value="">全部 Agent</option>{nodes.filter(n=>nodes.filter(other=>other.machineId===n.machineId&&other.nodeId===n.nodeId).length===1).map(n=><option key={JSON.stringify([n.machineId,n.nodeId])} value={JSON.stringify([n.machineId,n.nodeId])}>{machineName(n.machineId)} / {n.name}</option>)}</select>
+          </label>{agentScope && <div className="audit-agent-scope">
             <span>仅查看此 Agent：{agentScope.label}</span>
             <button className="text-btn" type="button" onClick={() => {
               setAgentAudit(null);
@@ -1279,6 +1301,7 @@ export default function NetworkApp() {
           blocked={blocked}
         />
       )}
+      {snapshotReady && page === "settings" && <section className="product-capability-settings"><AgentCapabilityComparison key={data.directory} machines={machines} nodes={nodes} filter="all" stale={!!error || loading}/></section>}
       {page === "settings" && (
         <Suspense fallback={<p className="notice-banner" role="status">正在加载设置…</p>}>
           <SettingsPage
@@ -1366,7 +1389,7 @@ export default function NetworkApp() {
               <button
                 className="btn"
                 disabled={
-                  busy || !addAgent.online
+                  busy || !!error || loading || !liveAddMachine?.online
                 }
                 onClick={() =>
                   void act(
@@ -1379,13 +1402,20 @@ export default function NetworkApp() {
                 重新扫描 Agent
               </button>
               {data.nodeManagement && (
-                <button type="button" className="btn" disabled={busy || !addAgent.online || blocked(addAgent.machineId)} onClick={() => setCustomRuntimeOpen(true)}>
-                  新建自定义运行时
+                <button type="button" className="btn" disabled={busy || !!error || loading || !liveAddMachine?.online || blocked(addAgent.machineId)} onClick={() => setCustomRuntimeOpen(true)}>
+                  手动添加 Agent
                 </button>
               )}
+              <label className="agent-picker-type">Agent 类型
+                <select aria-label="添加 Agent 类型" value={addAgentType} onChange={event=>setAddAgentType(event.target.value)}>
+                  <option value="all">全部已发现的 Agent</option>
+                  {Object.entries(agentTools).map(([kind,tool])=><option key={kind} value={kind}>{tool.fullName}{allNodes.some(n=>!n.supersededBy && n.machineId===addAgent.machineId && n.adapter===kind) ? " · 已发现" : " · 未发现"}</option>)}
+                </select>
+              </label>
+              <p className="runtime-help">类型目录不代表所选机器已安装或已验证。若未自动发现，可手动添加受支持的 Agent。</p>
               <div className="node-picker">
                 {allNodes
-                  .filter((n) => !n.supersededBy && n.machineId === addAgent.machineId)
+                  .filter((n) => !n.supersededBy && n.machineId === addAgent.machineId && (addAgentType === "all" || n.adapter===addAgentType))
                   .map((n) => (
                     <div className="agent-candidate" key={n.nodeId}>
                       <strong>
@@ -1401,6 +1431,7 @@ export default function NetworkApp() {
                           !!managementReason(n.machineId,n.nodeId) || busy ||
                           graphExecutionLocked ||
                           !data.nodeManagement ||
+                          !!error || loading || !liveAddMachine?.online ||
                           !n.online ||
                           !n.healthy ||
                           !n.executionSupported ||
@@ -1425,10 +1456,9 @@ export default function NetworkApp() {
                     </div>
                   ))}
               </div>
-              {!allNodes.some((n) => !n.supersededBy && n.machineId === addAgent.machineId) && (
+              {!allNodes.some((n) => !n.supersededBy && n.machineId === addAgent.machineId && (addAgentType==="all" || n.adapter===addAgentType)) && (
                 <p>
-                  没有发现受支持的
-                  Agent。请先在这台机器安装并登录原生工具，再重新扫描。
+                  当前未发现所选类型的 Agent。请在目标机器安装并登录，再重新扫描。
                 </p>
               )}
             </div>
@@ -1723,10 +1753,11 @@ export default function NetworkApp() {
         <TaskDetail
           key={JSON.stringify([task.machineId,task.taskId,taskSelection.current?.teamIdentity?.requestId,taskSelection.current?.auditBookmark])}
           auditOnly
-          allowAuditRecovery={!taskSelection.current?.teamIdentity && !taskSelection.current?.auditBookmark}
+          allowAuditRecovery={(!taskSelection.current?.teamIdentity && !taskSelection.current?.auditBookmark)||!!(taskSelection.current?.routingOriginal&&taskRead?.status==="ready"&&!error&&!loading&&!task.historical&&taskRead.id===task.taskId&&taskRead.machineId===task.machineId&&exactRoutingDetail(taskSelection.current.routingOriginal,task))}
           task={task}
+          displayTitle={source?.message}
           auditRoute={{
-            caller: source ? allNodes.find(node => node.nodeId === source.leaderId)?.name : undefined,
+            caller: source?.callerPrincipalId ? callerNames?.get(source.callerPrincipalId) ?? "独立主身份（名称未核对）" : source && allNodes.filter(node => node.nodeId === source.leaderId).length === 1 ? allNodes.find(node => node.nodeId === source.leaderId)?.name : undefined,
             target: task.machineId && task.nodeId
               ? machineName(task.machineId) + " / " + (taskAgentNode?.name ?? task.nodeId)
               : task.targetAgent,

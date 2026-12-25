@@ -1,5 +1,7 @@
 # 接入方式比较
 
+**当前新增候选仅是接入前端整合**：V1 优先真实 DSH、OpenDesk 主 Agent → Codex、OpenCode 执行 Agent 的端到端验证，已有其他入口保留；CLI、API、MCP、ACP、插件、SDK 技术取舍待独立验收，本次不选择或实现新协议。
+
 选择接入方式前，先区分两件事：Bridge 是否能驱动 Agent 执行任务，以及 Agent 是否能主动调用 Bridge。前者需要原生执行接口；后者目前使用 MCP。
 
 ## 当前 Agent 使用哪些方式

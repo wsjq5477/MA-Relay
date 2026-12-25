@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  ChevronRight,
+  SlidersHorizontal,
   Bot,
   Crown,
   GitBranch,
@@ -25,6 +27,7 @@ import { toolLabel } from "./agent-tools";
 import {canExecuteNode,connectionCapabilitySummary,dshServicePendingLabel} from "./connection-capabilities";
 import type { NodeAction } from "./node-management";
 import type { AgentNode, Collaboration, Machine } from "./types";
+import "./unified-agents.css";
 
 type MachineAction =
   | "scan"
@@ -61,7 +64,10 @@ interface Props {
   blocked: (machineId?: string, nodeId?: string) => boolean;
   start?: (node: AgentNode) => void;
   configurationOnly?: boolean;
-  attach: (id: string) => void;
+  compact?: boolean;
+  compactSearch?: ReactNode;
+  compactMachineFilters?: ReactNode;
+  attach: (id: string, machineId?: string) => void;
   nodeAction: (node: AgentNode, action: NodeAction) => void;
   addAgent: (machine: Machine) => void;
   machineAction: (machine: Machine, action: MachineAction, returnFocus?: HTMLElement) => void;
@@ -371,7 +377,7 @@ export default function MachineInventory(props: Props) {
     const matching = effectiveAttention ? group.attention : group.scoped;
     const limit = (reveal.key === revealKey ? reveal.limits.get(group.machine.machineId) : undefined) ?? routineCardsPerBatch;
     let regular = 0;
-    const visible = query || attentionOnly || props.stale || matching.length <= limit ? matching : matching.filter(({node, state}) => {
+    const visible = props.compact || query || attentionOnly || props.stale || matching.length <= limit ? matching : matching.filter(({node, state}) => {
       const needsImmediateView = !node.online || !node.connected || !node.available || !node.healthy ||
         state.needsAttention || state.tone !== "success" || node.busy || node.waiting || node.unconfirmed ||
         node.uncertain || !!node.activeTasks || !!node.error || !!node.errorCode || !!node.lastError || roles.has(node.nodeId) ||
@@ -380,7 +386,7 @@ export default function MachineInventory(props: Props) {
       return regular++ < limit;
     });
     const unrevealed = matching.length - visible.length;
-    return {...group, visible, unrevealed, showReveal: !query && !attentionOnly && !props.stale && (unrevealed > 0 || limit > routineCardsPerBatch)};
+    return {...group, visible, unrevealed, showReveal: !props.compact && !query && !attentionOnly && !props.stale && (unrevealed > 0 || limit > routineCardsPerBatch)};
   });
   const mountedCount = groups.reduce((count, group) => count + group.visible.length, 0);
   const matchingCount = attentionOnly ? attentionCount : scopeCount;
@@ -411,7 +417,7 @@ export default function MachineInventory(props: Props) {
   return (
     <div
       ref={menuRoot}
-      className="inventory-list"
+      className={"inventory-list" + (props.compact ? " unified-agents" : "")}
       aria-label="机器与 Agent 列表"
       onFocusCapture={event => setFocusedCardId(event.target.closest<HTMLElement>("[data-inventory-node-id]")?.dataset.inventoryNodeId ?? null)}
       onBlurCapture={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setFocusedCardId(null); }}
@@ -430,10 +436,15 @@ export default function MachineInventory(props: Props) {
           button.closest("details.inventory-menu")?.removeAttribute("open");
       }}
     >
+      {props.compact && <div className="compact-inventory-search"><span>{located ? "正在定位原 Agent" : scopeCount+" 个 Agent"}{props.stale ? " · 上次记录" : ""}</span>{props.compactSearch}</div>}
       {located ? <div className="inventory-status-filter">
         <p role="status">仅显示原 Agent，清单筛选未改变。</p>
         <button className="text-btn" type="button" onClick={props.onClearLocate}>返回清单筛选结果</button>
-      </div> : <div className="inventory-status-filter">
+      </div> : (() => {
+        const FiltersContainer = props.compact ? "details" : Fragment;
+        return <FiltersContainer>{props.compact && <summary className="compact-filter-trigger"><SlidersHorizontal size={13}/> 筛选{adapterActive || attentionOnly || onlyFavorites || props.filter!=="all" ? " · 已筛选" : ""}</summary>}
+        {props.compact && props.compactMachineFilters}
+        <div className="inventory-status-filter">
         <label className="inventory-adapter-filter">
           Agent 类型{" "}
           <select aria-label="Agent 类型"
@@ -478,8 +489,9 @@ export default function MachineInventory(props: Props) {
           “待设置或异常”仅匹配清单中在线的机器与 Agent。
           {props.stale && "依据上次读取的清单，当前状态可能已变化。"}
         </p>
-      </div>}
-      {!located && <AgentCapabilityComparison key={JSON.stringify([props.directory, props.filter])} machines={props.machines} nodes={props.nodes} filter={props.filter} unavailable={props.machineScopeUnavailable} stale={props.stale} />}
+      </div></FiltersContainer>;
+      })()}
+      {!located && !props.compact && <AgentCapabilityComparison key={JSON.stringify([props.directory, props.filter])} machines={props.machines} nodes={props.nodes} filter={props.filter} unavailable={props.machineScopeUnavailable} stale={props.stale} />}
       {canClearAgentFilters && (
         <div className="inventory-status-source">
           <p role="status">当前类型、状态或收藏筛选隐藏了按 ID 找到的 Agent。</p>
@@ -575,14 +587,14 @@ export default function MachineInventory(props: Props) {
                   <span
                     className="ui-status"
                     data-tone={
-                      machine.online
+                      props.stale ? "neutral" : props.compact && observationWarning ? "warning" : machine.online
                         ? "success"
                         : machine.error
                           ? "danger"
                           : "neutral"
                     }
                   >
-                    {machineStatus}
+                    {props.stale ? "状态待刷新" : props.compact && observationWarning ? "连接待核对" : machineStatus}
                   </span>
                 </div>
                 <div className="inventory-machine-meta">
@@ -594,8 +606,8 @@ export default function MachineInventory(props: Props) {
                   )}
                   <span>
                     {visible.length === owned.length
-                      ? `${owned.length} 个工具`
-                      : `${visible.length} / ${owned.length} 个工具`}
+                      ? `${owned.length} 个 Agent`
+                      : `${visible.length} / ${owned.length} 个 Agent`}
                   </span>
                   {machine.kind === "wsl" && machine.parentMachineId && (
                     <span>
@@ -621,7 +633,7 @@ export default function MachineInventory(props: Props) {
                 <button
                   className="btn small"
                   title="只检查已安装工具，不重发原请求"
-                  disabled={props.busy || !machine.online}
+                  disabled={props.busy || !machine.online || (props.compact && props.stale)}
                   onClick={() => props.machineAction(machine, "scan")}
                   aria-label={`重新扫描 · ${machine.name}`}
                 >
@@ -638,7 +650,8 @@ export default function MachineInventory(props: Props) {
                   <Plus size={14} />
                   添加 Agent
                 </button>
-                <details className="inventory-menu">
+                {props.compact && machine.kind === "ssh" && !machine.online && <button className="btn small" disabled={props.busy || !!metadataReason || props.stale} title={metadataReason || "重新连接原机器"} onClick={event => props.machineAction(machine, "reconnect", event.currentTarget)}>重连</button>}
+                {(!props.compact || machine.kind==="ssh") && <details className="inventory-menu">
                   <summary aria-label={`${machine.name} 的更多操作`}>
                     <MoreHorizontal size={18} />
                   </summary>
@@ -660,7 +673,7 @@ export default function MachineInventory(props: Props) {
                         >
                           连接详情
                         </button>
-                        <button
+                        {(!props.compact || machine.online) && <button
                           title={metadataReason}
                           disabled={
                             props.busy ||
@@ -680,7 +693,7 @@ export default function MachineInventory(props: Props) {
                             : machine.connectionState === "needs_credentials"
                               ? "输入凭据"
                               : "重新连接"}
-                        </button>
+                        </button>}
                         <button
                           title={metadataReason || (machineEditLocked?"来源机器仍有未结束或待核对的原执行。":"")}
                           disabled={machineEditLocked}
@@ -708,7 +721,7 @@ export default function MachineInventory(props: Props) {
                       </>
                     )}
                   </div>
-                </details>
+                </details>}
               </div>
             </header>
             <div className="inventory-machine-body">
@@ -740,7 +753,7 @@ export default function MachineInventory(props: Props) {
                       : props.relation.memberIds.includes(node.nodeId)
                         ? "子 Agent"
                         : "";
-                  const stateLabel = props.configurationOnly && state.label === "可开始会话"
+                  const stateLabel = props.compact && props.stale ? "连接状态待刷新" : props.configurationOnly && state.label === "可开始会话"
                     ? "已接入"
                     : state.label;
                   const resourceBlocked = props.blocked(
@@ -749,6 +762,7 @@ export default function MachineInventory(props: Props) {
                   );
                   const nodeManagementReason=props.managementReason?.(machine.machineId,node.nodeId)??metadataReason;
                   const nodeManagementLocked = props.busy||props.executionLocked||!!nodeManagementReason||!props.managementSupported||!machine.online||!node.online||node.busy||resourceBlocked;
+                  const switchLocked = !!props.stale || nodeManagementLocked || !!node.unconfirmed || !!node.waiting || !!node.uncertain || pairCounts.get(favoriteKey(node)) !== 1;
                   const needsAttach = !node.connected || node.status === "needs_check";
                   const canAttach = needsAttach && !nodeManagementLocked && node.healthy
                     && (canExecuteNode(node) || node.status === "needs_check");
@@ -783,7 +797,7 @@ export default function MachineInventory(props: Props) {
                           setAliasEditMatch(null);
                         }
                       }}
-                      aria-label={`${node.name} · ${role || "Agent"} · ${stateLabel}`}
+                      aria-label={`${node.name} · ${props.compact ? "Agent" : role || "Agent"} · ${stateLabel}`}
                     >
                       <div
                         className="inventory-node-icon"
@@ -792,7 +806,10 @@ export default function MachineInventory(props: Props) {
                         <AgentIcon adapter={node.adapter} size={28} />
                       </div>
                       <div className="inventory-node-body">
-                        <div className="inventory-node-name">
+                        {props.compact ? <div className="compact-agent-row">
+                          <div className="compact-agent-name"><h3>{node.name}</h3>{alias && <span className="inventory-agent-alias" title="本机别名">{alias}</span>}</div>
+                          <div className="compact-agent-metadata"><span className="compact-agent-state" data-tone={props.stale ? "neutral" : state.tone}><i aria-hidden="true"/>{stateLabel}</span><span aria-hidden="true">·</span><span className="compact-agent-version">{node.version || "版本未知"}</span></div>
+                        </div> : <><div className="inventory-node-name">
                           <h3>{node.name}</h3>
                           {alias && <span className="inventory-agent-alias" title="本机别名">别名：{alias}</span>}
                           {role && (
@@ -819,8 +836,8 @@ export default function MachineInventory(props: Props) {
                             <p>{node.connected ? "已接入" : "未接入"} · {connectionCapabilitySummary(node)}</p>
                             <code>{node.executable || "未提供安装位置"}</code>
                           </details>
-                        </div>
-                        {(node.error || !sshNodeState(node) && node.lastError) && (
+                        </div></>}
+                        {!props.compact && (node.error || (!sshNodeState(node) && node.lastError)) && (
                           <p className="inventory-node-error" role="status">
                             {node.error || node.lastError?.message}
                           </p>
@@ -844,8 +861,12 @@ export default function MachineInventory(props: Props) {
                         )}
                       </div>
                       <div className="inventory-node-actions">
-                        {canAttach ? (
-                          <button className="btn small primary" onClick={() => props.attach(node.nodeId)}>
+                        {props.compact ? <>
+                          {node.status === "needs_check" && <button className="btn small" disabled={!canAttach || switchLocked} onClick={() => props.attach(node.nodeId,node.machineId)}>验证接入</button>}
+                          <button type="button" role="switch" className="agent-connection-switch" aria-label={`接入 ${machine.name} / ${node.name}`} aria-checked={node.connected} disabled={switchLocked || (!node.connected && !canAttach)} title={switchLocked ? nodeManagementReason || "当前状态或原操作限制接入变更" : node.connected ? "断开已接入 Agent（需确认）" : canAttach ? "接入已发现的 Agent" : "此入口尚不可接入，请检查配置"}
+                            onClick={() => node.connected ? props.nodeAction(node,"disconnect") : props.attach(node.nodeId,node.machineId)}><span aria-hidden="true" /></button>
+                        </> : canAttach ? (
+                          <button className="btn small primary" onClick={() => props.attach(node.nodeId,node.machineId)}>
                             <Plug size={14} />{attachLabel}
                           </button>
                         ) : showConfigure ? (
@@ -869,9 +890,10 @@ export default function MachineInventory(props: Props) {
                           <summary
                             aria-label={`${machine.name} / ${node.name} 的更多操作`}
                           >
-                            <MoreHorizontal size={18} />
+                            {props.compact ? <ChevronRight size={15}/> : <MoreHorizontal size={18} />}
                           </summary>
                           <div className="inventory-menu-content">
+                            {props.compact && <><div className="compact-agent-details"><strong>接入详情</strong><p>{node.connected ? "已登记接入" : "未接入"} · {connectionCapabilitySummary(node)}</p><code>{node.executable || "未提供安装位置"}</code>{(node.error || node.lastError) && <p>{node.error || node.lastError?.message}</p>}</div><button aria-label={`配置 ${machine.name} / ${node.name}`} disabled={!props.configure || props.stale} onClick={()=>props.configure?.(node)}><Pencil size={14}/>配置</button></>}
                             {showAliasEditor(node) && <LocalAgentAliasEditor
                               key={JSON.stringify([props.directory, node.machineId, node.nodeId])}
                               label={alias} disabled={props.stale === true}
@@ -891,17 +913,17 @@ export default function MachineInventory(props: Props) {
                               type="button" onClick={() => props.openAgentAudit?.(node, machine.name)}>
                               查看该 Agent 的执行审计
                             </button>}
-                            {!showConfigure && props.configure && (
+                            {!props.compact && !showConfigure && props.configure && (
                               <button onClick={() => props.configure?.(node)}><Pencil size={14} />配置</button>
                             )}
-                            {needsAttach && !canAttach && (
+                            {!props.compact && needsAttach && !canAttach && (
                               <button disabled title={nodeManagementReason || "请查看 Agent 的配置和检查结果。"}>
                                 <Plug size={14} />{attachLabel}
                               </button>
                             )}
-                            {node.connected && (
+                            {!props.compact && node.connected && (
                               <button
-                                title={nodeManagementReason} disabled={nodeManagementLocked}
+                                title={nodeManagementReason} disabled={nodeManagementLocked || (props.compact && props.stale)}
                                 onClick={() =>
                                   props.nodeAction(node, "disconnect")
                                 }
@@ -911,7 +933,7 @@ export default function MachineInventory(props: Props) {
                             )}
                             <button
                               className="inventory-danger"
-                              title={nodeManagementReason} disabled={nodeManagementLocked}
+                              title={nodeManagementReason} disabled={nodeManagementLocked || (props.compact && props.stale)}
                               onClick={() => props.nodeAction(node, "remove")}
                             >
                               移除 Agent

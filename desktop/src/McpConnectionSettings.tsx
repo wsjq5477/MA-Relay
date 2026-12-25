@@ -30,6 +30,7 @@ import {
 import type { AgentNode, McpStatus } from "./types";
 import McpReadinessCopy from "./McpReadinessCopy";
 import McpRecoveryPlan from "./McpRecoveryPlan";
+import { workbenchAccess, type WorkbenchAccess } from "./workbench-access";
 
 const summaryTitles = {
   unconfigured: "尚未配置 Bridge MCP",
@@ -48,7 +49,7 @@ function CheckIcon({ tone }: { tone: "ok" | "unknown" | "failed" }) {
     />
   );
 }
-function McpConfigPath({ configPath }: { configPath?: string }) {
+function McpConfigPath({ configPath, label = "原生配置路径", copyLabel = "复制" }: { configPath?: string; label?: string; copyLabel?: string }) {
   const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
   const attempt = useRef(0);
   async function copy() {
@@ -64,17 +65,34 @@ function McpConfigPath({ configPath }: { configPath?: string }) {
     <>
       <div className="mcp-config-path">
         <div>
-          <span>原生配置路径</span>
+          <span>{label}</span>
           <code title={configPath || undefined}>{configPath || "暂无配置路径"}</code>
         </div>
         <button className="btn small" disabled={!configPath} onClick={() => void copy()}>
           <Copy size={14} />
-          复制
+          {copyLabel}
         </button>
       </div>
-      {feedback === "copied" && <p className="mcp-feedback" role="status">已复制原生配置路径。</p>}
+      {feedback === "copied" && <p className="mcp-feedback" role="status">已复制{label}。</p>}
       {feedback === "failed" && <p className="mcp-feedback mcp-tone-failed" role="alert">复制失败，请从路径中手动复制。</p>}
     </>
+  );
+}
+export function McpWorkbenchGuide({access, source}: {access: WorkbenchAccess | null; source: string}) {
+  if (!access) return null;
+  return (
+    <section className="mcp-workbench-guide" aria-label="协作工作台插件">
+      <h3>协作工作台插件（候选）</h3>
+      <p>沿用当前 AgentBridge 授权，只读查看 Agent、委派状态、事件及结果。不会创建新授权；不代表原生连接已验证。</p>
+      {access.state === "ready" && access.kind === "opendesk" ? (
+        <>
+          <McpConfigPath key={JSON.stringify([source, access.connectionFile])} configPath={access.connectionFile} label="OpenDesk 插件接入路径" copyLabel="复制接入路径" />
+          <p>在该 Agent 所在机器的 OpenDesk 插件配置粘贴到 connectionFile。路径不包含 Token；不需要寻找私有凭据文件。</p>
+        </>
+      ) : access.state === "ready" && access.kind === "dsh" ? (
+        <p>在已接入此配置的 DSH 原生侧栏打开工作台，默认 MCP 服务名 <code>{access.serverName}</code>，无需再建立连接。</p>
+      ) : access.state === "unavailable" ? <p role="status">{access.reason}</p> : null}
+    </section>
   );
 }
 export default function McpConnectionSettings({
@@ -130,6 +148,7 @@ export default function McpConnectionSettings({
         "当前后台未提供 OpenDesk 安全退出检查，请升级来源后台后再添加。"
     : "";
   const view = mcpConnectionView(status, now);
+  const workbench = workbenchAccess(node, statusRead.source === evidenceSource ? status : null);
   const busy = action !== null;
   const params = () => ({
     nodeId: node.nodeId,
@@ -502,6 +521,7 @@ export default function McpConnectionSettings({
           </dl>
         </section>
         <McpConfigPath key={JSON.stringify([source, status?.configPath])} configPath={status?.configPath} />
+        <McpWorkbenchGuide access={workbench} source={evidenceSource} />
         {notice && (
           <p className="mcp-feedback" role="status">
             {notice}

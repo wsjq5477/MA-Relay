@@ -1,5 +1,9 @@
 # 迭代路线与当前交付
 
+DSH preview.3 已完成 Windows 官方 RC5 Web profile 安装、受控多任务 UI 实机验证，preview.4 修复发现的问题。OpenDesk 0.4.3 官方 CLI 已实装原生工具卡片候选（0.3.9 SDK 兼容），独立侧栏 API 未开放；真实任务和 Desktop 仍未准出。[DSH](iterations/I08/dsh-native-workbench-20261224.md) · [OpenDesk](iterations/I08/opendesk-native-workbench-20261224.md)。
+
+2026-12-24 新增 DSH 原生协作工作台云端候选（基线 alpha.77）：9 项单测及官方 RC5 受控宿主 RPC 通过；先完成 DSH/OpenDesk 真实委派回传及实机界面，后做增强 SuperAgent。[验收状态](iterations/I08/dsh-native-workbench-20261224.md)。
+
 当前发展顺序遵循[产品约束](product-constraints.md)：先完成原生入口中的新建/原绑定续聊与可靠恢复，再按需增加上下文交接、工作区及记忆扩展。范围确认、源码实现、真实验收与发布各自记录。
 
 ## 1. 当前基线

@@ -11,6 +11,52 @@ const emit = (directory,event) => fs.appendFileSync(path.join(directory,'events.
 const unknown = directory => emit(directory,{kind:'unknown',text:'OpenDesk 原执行缺少可确认的终态，保留原请求与占用；不会自动重发。'});
 const text = value => (value?.parts || value?.message?.content || []).filter(p=>p.type==='text').map(p=>p.text||'').join('\n');
 const valid = value => typeof value==='string' && /^[\w-]{1,256}$/.test(value);
+// This marker records the proven launch option, not a claim that a custom
+// native policy exists. A missing policy uses OpenDesk's normal default Mode.
+const permissionPolicy='native-config-requested-v1';
+// Only these official releases have verified config-fallback Standard Mode.
+const verifiedPermissionVersions=new Set(['0.3.9','0.4.3']);
+const permissionError=(message)=>Object.assign(Error(message),{code:'OPENDESK_NATIVE_PERMISSION'});
+const invalidPermissionWarning='configured permissions are invalid; falling back to mode permissions';
+function permissionVersion(value){
+  const version=typeof value==='string'?value.trim().replace(/^v/,''):'';
+  if(!verifiedPermissionVersions.has(version))throw permissionError('当前 OpenDesk CLI 版本的原生权限回退规则尚未验收，需求未发送；请使用已核验的 0.3.9 或 0.4.3。');
+  return version;
+}
+async function assertNativePermissionVersion(client,expected){
+  const reported=permissionVersion((await client.request('/global/health')).version);
+  if(reported!==expected)throw permissionError('原 OpenDesk 服务版本与已核验权限启动标记不一致，需求未发送。');
+}
+
+function cliServeArgs(help){
+  const option=name=>new RegExp('(?:^|\\s)'+name+'(?:\\s|$)','m').test(help);
+  if(!['--mode','--hostname','--port','--use-config-permissions'].every(option))
+    throw permissionError('当前 OpenDesk CLI 未声明原生权限配置入口 --use-config-permissions，需求未发送；请升级原 CLI。');
+  return ['serve','--mode','opencode','--hostname','127.0.0.1','--port','0','--use-config-permissions'];
+}
+// Scan only our own native serve log for the upstream fixed fallback warning.
+// Do not expose raw native log (it may contain unrelated user data). Include
+// chunk-boundary overlap, reject unbounded/unreadable logs rather than guessing.
+function assertNativePermissionLog(log){
+  let fd;
+  try{
+    fd=fs.openSync(log,'r');
+    const stat=fs.fstatSync(fd),limit=64*1024*1024;
+    if(!stat.isFile()||stat.size>limit)throw permissionError('无法核对原 OpenDesk 服务权限记录，需求未发送。');
+    const needle=Buffer.from(invalidPermissionWarning),buf=Buffer.alloc(64*1024);
+    let tail=Buffer.alloc(0),offset=0;
+    while(offset<stat.size){
+      const size=fs.readSync(fd,buf,0,Math.min(buf.length,stat.size-offset),offset);
+      if(!size)throw permissionError('原 OpenDesk 服务权限记录变化，需求未发送。');
+      offset+=size;const data=Buffer.concat([tail,buf.subarray(0,size)]);
+      if(data.includes(needle))throw permissionError('原 OpenDesk 权限配置无效，原生服务已回退 Mode；请修复配置并正常重新启动，需求未发送。');
+      tail=Buffer.from(data.subarray(Math.max(0,data.length-needle.length+1)));
+    }
+  }catch(error){
+    if(error.code==='OPENDESK_NATIVE_PERMISSION')throw error;
+    throw permissionError('无法读取原 OpenDesk 服务权限记录，需求未发送。');
+  }finally{if(fd!==undefined)fs.closeSync(fd);}
+}
 function beat(directory){write(path.join(directory,'heartbeat.json'),{time:new Date().toISOString(),pid:process.pid});}
 function matches(job,binding){return binding?.requestId===job.requestId&&binding.workspace===job.workspace&&(!job.sessionId||job.sessionId===binding.sessionId)&&(!job.instanceId||job.instanceId===binding.instanceId);}
 function responseOutcome(binding,response,messages) {
@@ -28,16 +74,34 @@ function responseOutcome(binding,response,messages) {
 }
 async function startCli(job,root) {
   const file=path.join(root,'service.json'),saved=read(file,null);
-  if(saved&&saved.executable===fs.realpathSync(job.executable)){
-    try{process.kill(saved.pid,0);const c=await connection.httpClient(saved,job.workspace);return {...saved,c};}catch{}
+  if(saved){
+    let alive=false,c;
+    if(!Number.isSafeInteger(saved.pid)||saved.pid<=0||saved.pid>2147483647)
+      throw permissionError('原 OpenDesk 服务进程标识无法核对，保留原服务记录，不启动替代服务，需求未发送。');
+    try{process.kill(saved.pid,0);alive=true;}
+    catch(error){if(error.code==='EPERM')alive=true;else if(error.code!=='ESRCH')throw permissionError('无法确认原 OpenDesk 服务已退出，保留原服务记录，不启动替代服务，需求未发送。');}
+    // A living original service cannot be replaced to evade an unverified
+    // permission launch. Historical read-only observation uses its old binding.
+    if(alive){
+      if(saved.executable!==fs.realpathSync(job.executable))throw permissionError('原 OpenDesk 服务仍存在且原 CLI 路径已变化，保留原服务，不启动替代服务，需求未发送。');
+      if(saved.permissionPolicy!==permissionPolicy||!verifiedPermissionVersions.has(saved.nativeVersion))throw permissionError('原 OpenDesk 服务未核对原生权限启动选项，保留原会话与服务；请正常关闭旧服务后用新版入口启动，需求未发送。');
+      try{c=await connection.httpClient(saved,job.workspace);}catch{}
+      if(!c)throw Error('原 OpenDesk CLI 服务仍存在但无法核对，未启动替代服务。');
+      await assertNativePermissionVersion(c,saved.nativeVersion);
+      assertNativePermissionLog(path.join(root,'native-service.log'));
+      return {...saved,c};
+    }
   }
   if(job.sessionId)throw Error('原 CLI 服务不可达，不能新建服务替代原会话。');
   const command=require('./tool-discovery.cjs').command;
   const probe=command(job.executable,['serve','--help']);
   const help=await new Promise((resolve,reject)=>execFile(probe.executable,probe.args,{env:probe.env,windowsHide:true,timeout:15000,maxBuffer:65536},(e,out)=>e?reject(e):resolve(out)));
-  if(!help.includes('--mode')||!help.includes('--hostname'))throw Error('当前 OpenDesk CLI 未提供所需 serve 接口。');
+  const serveArgs=cliServeArgs(help);
+  const versionProbe=command(job.executable,['--version']);
+  const versionOutput=await new Promise((resolve,reject)=>execFile(versionProbe.executable,versionProbe.args,{env:versionProbe.env,windowsHide:true,timeout:15000,maxBuffer:65536},(e,out)=>e?reject(e):resolve(out)));
+  const nativeVersion=permissionVersion(versionOutput);
   const password=randomBytes(32).toString('base64url'),log=path.join(root,'native-service.log');
-  const launch=command(job.executable,['serve','--mode','opencode','--hostname','127.0.0.1','--port','0'],{...process.env,OPENCODE_SERVER_PASSWORD:password,OPENCODE_SERVER_USERNAME:'opencode'});
+  const launch=command(job.executable,serveArgs,{...process.env,OPENCODE_SERVER_PASSWORD:password,OPENCODE_SERVER_USERNAME:'opencode'});
   const fd=fs.openSync(log,'w',0o600);let child,error;
   try{child=spawn(launch.executable,launch.args,{cwd:job.workspace,env:launch.env,windowsHide:true,detached:true,stdio:['ignore',fd,fd]});child.once('error',e=>{error=e;});child.unref();}finally{fs.closeSync(fd);}
   const deadline=Date.now()+90000;
@@ -45,8 +109,9 @@ async function startCli(job,root) {
     while(Date.now()<deadline&&!error&&child.exitCode===null&&!child.signalCode){
       const output=fs.readFileSync(log,'utf8').slice(-65536),match=output.match(/(?:http:\/\/127\.0\.0\.1:)(\d+)/);
       if(match){
-        const service={origin:'http://127.0.0.1:'+match[1],password,pid:child.pid,ownerPid:process.pid,instanceId:randomUUID(),executable:fs.realpathSync(job.executable)};
-        const c=await connection.httpClient(service,job.workspace);write(file,service);return {...service,c};
+        assertNativePermissionLog(log);
+        const service={permissionPolicy,nativeVersion,origin:'http://127.0.0.1:'+match[1],password,pid:child.pid,ownerPid:process.pid,instanceId:randomUUID(),executable:fs.realpathSync(job.executable)};
+        const c=await connection.httpClient(service,job.workspace);await assertNativePermissionVersion(c,nativeVersion);assertNativePermissionLog(log);write(file,service);return {...service,c};
       }
       await delay(200);
     }
@@ -54,7 +119,10 @@ async function startCli(job,root) {
   }catch(e){try{child.kill('SIGTERM');}catch{}throw e;}
 }
 async function cliTurn(directory,job,service) {
+  if(service.permissionPolicy!==permissionPolicy||!verifiedPermissionVersions.has(service.nativeVersion))throw permissionError('原 OpenDesk 权限启动策略未经核对，需求未发送。');
+  assertNativePermissionLog(path.join(job.controlRoot,'native-service.log'));
   const c=await connection.httpClient(service,job.workspace);
+  await assertNativePermissionVersion(c,service.nativeVersion);
   if(job.instanceId&&job.instanceId!==service.instanceId)throw Error('原 CLI 服务身份已变化。');
   let sessionId=job.sessionId;
   if(!sessionId){const session=await c.request('/session',{title:'AgentBridge'});sessionId=session?.id;}
@@ -66,6 +134,7 @@ async function cliTurn(directory,job,service) {
   const binding={protocol:job.profile,sessionId,instanceId:service.instanceId,workspace:job.workspace,requestId:job.requestId,message:job.message,baseline:baseline.map(m=>m.info.id)};
   write(path.join(directory,'binding.json'),binding);emit(directory,{kind:'native',sessionId,instanceId:service.instanceId});
   if(fs.existsSync(path.join(directory,'cancel.json'))){emit(directory,{kind:'terminal',status:'cancelled',nativeExited:false,text:'需求发送前已取消。'});return;}
+  assertNativePermissionLog(path.join(job.controlRoot,'native-service.log'));
   write(path.join(directory,'attempted.json'),{requestId:job.requestId});
   let response,error,done=false;
   const pending=c.request(route+'/message',{parts:[{type:'text',text:job.message}]},{timeout:6*60*60*1000}).then(value=>{response=value;write(path.join(directory,'native-response.json'),{response:value,instanceId:service.instanceId,requestId:job.requestId});}).catch(e=>{error=e;}).finally(()=>{done=true;});
@@ -191,7 +260,7 @@ async function run(directory,{observe:readOnly=false}={}) {
           }
         }catch(error){
           if(fs.existsSync(path.join(target,'attempted.json')))unknown(target);
-          else emit(target,{kind:'terminal',status:'failed',nativeExited:false,code:'OPENDESK_PREPARATION',text:'OpenDesk 准备失败，需求未发送。请核对原服务、会话和工作目录。'});
+          else emit(target,{kind:'terminal',status:'failed',nativeExited:false,code:error.code==='OPENDESK_NATIVE_PERMISSION'?error.code:'OPENDESK_PREPARATION',text:error.code==='OPENDESK_NATIVE_PERMISSION'?error.message:'OpenDesk 准备失败，需求未发送。请核对原服务、会话和工作目录。'});
         }finally{current=null;lastWork=Date.now();}
       }
       state.connected=job.adapter==='opendesk'||!!c&&!c.dead;
@@ -205,4 +274,4 @@ async function run(directory,{observe:readOnly=false}={}) {
     try{if(read(lock,null)?.pid===process.pid)fs.unlinkSync(lock);}catch{}
   }
 }
-module.exports={run,responseOutcome,startCli};
+module.exports={run,responseOutcome,startCli,cliServeArgs,assertNativePermissionLog,permissionPolicy,permissionVersion};

@@ -1,0 +1,1 @@
+{"id":"agentbridge-workbench","displayName":{"zh":"AgentBridge 协作工作台","en":"AgentBridge Workbench"},"description":{"zh":"只读查看获准 Agent、原委派任务和事件","en":"Read authorized agents, original delegation status and events"},"version":"0.1.0-preview.5","minOpenDeskVersion":"0.3.9","entry":"./index.mjs","apiVersion":1,"capabilities":["tool","command"]}

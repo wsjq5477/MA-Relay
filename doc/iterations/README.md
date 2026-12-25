@@ -1,5 +1,17 @@
 # 迭代资料目录
 
+- 2026-12-25：[愿景01：统一 Agents 发现与接入](I08/vision01-unified-agents-20261225.md)：4种V1入口受控自动发现、一页接入、断开确认与原工作台受控回归通过，尚未真实四Agent闭环及发布。
+
+- 2026-12-25：[桌面任务优先工作台重构](I08/task-first-workbench-20261225.md)：真实生产渲染器 + 原协调器受控验收，待独立 Windows 候选打包，未发布。
+
+- 2026-12-25：[官方 DSH RC5 发现与 CLI/ACP 实机验证](I08/dsh-rc5-discovery-20261225.md)：实际原包自动识别，CLI 版本、ACP 初始化，受控42/42。
+
+- 2026-12-25：[原 MCP 配置主面板的工作台易用指引](I08/workbench-access-guide-20261225.md)：25项受控前端回归通过，尚未发布。
+
+- 2026-12-25：[OpenDesk 原生工具卡片候选](I08/opendesk-native-workbench-20261224.md)：原版CLI安装/受控读取通过，独立侧栏不受支持。
+
+- 2026-12-24：[DSH 原生协作工作台云端候选](I08/dsh-native-workbench-20261224.md)：原生 owner RPC 和受控 MCP 验收；Desktop 与真实委派仍待。
+
 - 2026-12-23: [SSH automatic upgrade from legacy CodeAgent backend](I08/ssh-auto-upgrade-20261223.md).
 
 ## 2026-12-15：执行审计首屏优化
@@ -467,3 +479,7 @@
 
 ## 2026-12-22：Codex 原生会话管理候选
 [设计与测试证据](I08/codex-native-session-supervisor-20261222.md)
+
+- [I08 愿景01精致接入与双主体导航](I08/vision01-polished-shell-20261225.md)
+
+- [I08 愿景02真实协作路由与原事件](I08/vision02-collaboration-routing-20261225.md)
